@@ -657,7 +657,8 @@ dialog.vault-manager:has(.vm-tabs) .dialog-inner{display:flex;flex-direction:col
 .rules-kept{margin:8px 0;padding:10px 12px;border-radius:10px;background:var(--soft,var(--hover))}
 .rules-kept p{margin:6px 0 8px;font-size:12px;white-space:pre-wrap;color:var(--ink)}
 .paper-item:has(>.batch-check:checked){background:var(--pale)}
-.vault-file.multi-selected{background:var(--pale);color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
+/* Files chosen together look as one chosen file does: the fill alone, no bar at the edge. */
+.vault-file.multi-selected{background:var(--pale);color:var(--accent)}
 .nb-memo-open,.nb-mention{border:0;background:none;padding:0;color:#b45309;font:inherit;font-weight:600;cursor:pointer;text-align:left}
 .nb-memo-body{overflow:hidden;margin-top:2px}.nb-memo-body>:first-child{margin-top:0}
 .nb-mentions{position:absolute;left:2px;bottom:-1.6em;display:flex;gap:6px;font-size:11px;white-space:nowrap}

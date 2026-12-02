@@ -33,6 +33,15 @@ const root = path.resolve(__dirname, '..');
     assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMenuBarVisible()), false, 'no menu row of the system');
     const geom = await p.evaluate(() => ({ bar: Math.round(document.querySelector('.app-titlebar').getBoundingClientRect().height), app: Math.round(document.querySelector('#app > *').getBoundingClientRect().top), drag: getComputedStyle(document.querySelector('.app-titlebar')).webkitAppRegion, button: getComputedStyle(document.querySelector('[data-titlebar-menu]')).webkitAppRegion }));
     assert.deepEqual(geom, { bar: 34, app: 34, drag: 'drag', button: 'no-drag' }, 'the app under the bar; the bar drags the window, its menus do not');
+    // The library under the bar: its 자료 목록으로 건너뛰기 is out of sight (no edge of it over the menus) until it has
+    // the focus, and then below the bar.
+    const vault = path.join(temp, 'vault'); await fs.mkdir(vault);
+    await app.evaluate(({ dialog }, v) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [v] }); }, vault);
+    await p.locator('[data-action="storage"]').first().click(); await p.locator('.library').waitFor();
+    const skip = () => p.locator('.skip-link').evaluate(n => { const r = n.getBoundingClientRect(), s = getComputedStyle(n); return { bottom: Math.round(r.bottom), top: Math.round(r.top), clipped: s.clipPath !== 'none' }; });
+    const hidden = await skip(); assert.ok(hidden.bottom <= 0 && hidden.clipped, JSON.stringify(hidden));
+    await p.locator('.skip-link').focus(); const shown = await skip(); assert.ok(shown.top >= 34 && !shown.clipped, JSON.stringify(shown));
+    await p.evaluate(() => document.activeElement?.blur());
     // The window buttons are the bar's own (no box of Electron's over it): they minimize, maximize or restore, and close.
     assert.deepEqual(await p.locator('.titlebar-room [data-window-control]').evaluateAll(list => list.map(b => b.dataset.windowControl)), ['minimize', 'maximize', 'close']);
     assert.equal(await p.locator('.titlebar-room').evaluate(n => getComputedStyle(n).webkitAppRegion), 'no-drag');

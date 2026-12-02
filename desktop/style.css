@@ -130,7 +130,8 @@ dialog:has(.llm-section){width:560px}.llm-section{border-top:1px solid var(--lin
 .translation-status .translation-state.failed{color:#b91c1c;font-weight:600}.translation-status .translation-state.stopped{color:var(--ink)}
 body.dark .translation-status .translation-state.failed{color:#fca5a5}
 .api-result{margin:6px 0 0;font-size:13px;line-height:1.5}.api-result.checking{color:var(--ink)}.api-result.failed{color:#b91c1c;font-weight:600}body.dark .api-result.failed{color:#fca5a5}
-.skip-link{position:absolute;left:8px;top:-60px;z-index:1000;padding:8px 12px;border-radius:6px;background:var(--surface);color:var(--ink);border:2px solid var(--accent);font-size:13px}.skip-link:focus{top:8px}
+/* Out of sight until it has the focus, however far down its box starts (under the drawn title bar the shell starts 34px lower: 60px above it left the link's bottom edge over the menus). */
+.skip-link{position:absolute;left:8px;top:8px;z-index:1000;padding:8px 12px;border-radius:6px;background:var(--surface);color:var(--ink);border:2px solid var(--accent);font-size:13px}.skip-link:not(:focus){top:-200px;clip-path:inset(50%);pointer-events:none}
 body.dark .star{color:var(--orange)} /* the star's light-theme orange (#a15c07) was 2.4:1 on a dark selected row */
 /* Tool buttons whose grey is written as a colour of the light theme (#4e5968) take the theme's own on a dark screen:
    that grey on the dark toolbar was 2.3:1 (메모 추가, 그림 설명, 주석 추가). */

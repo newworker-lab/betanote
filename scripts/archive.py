@@ -19,7 +19,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 # What changed in this release (the same whatever the app is called).
-CHANGES = """## 1.1.9에서 달라진 것
+CHANGES = """## 1.1.10에서 달라진 것
+
+- Windows · Linux: 자료 목록 화면 왼쪽 위, 제목 줄의 `파일` 메뉴 위에 파란 상자 테두리가 보이던 것을 고쳤습니다(키보드로 쓰는 `자료 목록으로 건너뛰기` 링크의 가장자리였습니다). 이제 키보드로 그 링크에 왔을 때만 제목 줄 아래에 보입니다.
+- 왼쪽 폴더 트리에서 Ctrl · Shift로 여러 파일을 고르면 왼쪽에 굵은 파란 막대가 생기던 것을 없앴습니다. 하나를 고를 때처럼 연한 바탕만 칠해집니다.
+- 릴리스 노트의 버전별 "달라진 것"을 접어 두었습니다. 이번 버전은 펼쳐 있고, 이전 버전은 제목을 누르면 열립니다.
+
+## 1.1.9에서 달라진 것
 
 - AI가 한 번에 보는 논문 양을 늘렸습니다(120,000자 → 400,000자, ChatGPT 계정과 OpenAI · Claude · Gemini API). 긴 논문의 AI 요약이 중간까지만 되던 것이 이제 100쪽 안팎까지 한 번에 됩니다. 그래도 넘치면 참고문헌을 먼저 빼고 요약합니다. 다른 OpenAI 호환 서비스와 로컬 모델은 지금 양을 그대로 씁니다.
 - AI 탭 질문에 논문의 모든 쪽을 그림으로도 함께 보냅니다(웹의 Claude가 PDF를 읽는 방식과 같음, 100쪽까지, 그림을 받는 모델에만). 수식 · 그래프 · 표 · 그림으로 된 수식과 스캔된 쪽도 보고 답합니다. 쪽 그림은 AI 탭을 열 때 미리 만들어 두어 첫 질문이 기다리지 않고, 같은 논문에 이어 물을 때는 캐시로 비용이 줄어듭니다. 한 요청에 들어가는 그림의 양은 연결마다 다르게 맞춥니다(Claude API 24MB · 100장, OpenAI API 40MB, Gemini API 14MB, ChatGPT 계정 20MB, 그 밖의 서비스 15MB · 50장, 로컬 모델은 문맥 크기에 따라 1–10장). 다 들어가지 않으면 질문이 가리키는 쪽과 질문의 낱말이 나오는 쪽부터 보내고, 모델이 그림을 받지 않는다고 거절하면 글만 다시 보냅니다(그 모델은 앱을 다시 켤 때까지 글만). 요청이 너무 크다고 거절하면 절반만 다시 보냅니다.
@@ -300,7 +306,25 @@ def release_notes(name, version, commit, root=ROOT):
 - macOS: `shasum -a 256 -c SHA256SUMS-macos.txt --ignore-missing` — 받은 파일마다 `OK`가 나오면 같습니다.
 - Linux: `sha256sum -c SHA256SUMS.txt --ignore-missing` — 받은 파일마다 `OK`가 나오면 같습니다.
 
-""" + name_change(name, root) + CHANGES)
+""" + name_change(name, root) + fold_changes(CHANGES))
+
+
+def fold_changes(text):
+    """Each "## <version>에서 달라진 것" section as a section folded on the release page (<details>): the newest open,
+    the earlier ones closed, each opened by its heading. Other sections stay as they are."""
+    out, open_section, first = [], False, True
+    for line in text.split('\n'):
+        heading = re.match(r'^## (.+에서 달라진 것)\s*$', line)
+        if line.startswith('## ') and open_section:
+            out += ['', '</details>', '']; open_section = False
+        if heading:
+            out += [f'<details{" open" if first else ""}>', f'<summary><h2>{heading.group(1)}</h2></summary>', '']
+            open_section, first = True, False
+            continue
+        out.append(line)
+    if open_section:
+        out += ['', '</details>']
+    return re.sub(r'\n{3,}', '\n\n', '\n'.join(out))
 
 
 def main(root=ROOT):

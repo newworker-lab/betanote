@@ -22,7 +22,7 @@
 | `desktop/diagnostics.cjs` | 로컬 진단 기록(userData의 `logs/`): 무엇이 실패했는지를 경로·키·본문 없이 남긴다 |
 | `scripts/build.mjs` | `desktop/`·`core/`의 화면 파일과 PDF.js·KaTeX·글꼴을 `dist/`로 조립한다. `dist/`는 생성물이다 |
 | `scripts/dev.mjs` | 개발 실행과 변경 감시 |
-| `scripts/package.mjs`, `scripts/archive.py`, `.github/workflows/release.yml` | 배포 패키지·압축·릴리스. 이름은 모두 이름 파일(`core/app-name.json`)에서 읽는다. `archive.py --dry-run`은 패키지 이름과 릴리스 노트를 JSON으로 보여 준다. 이름 변경 안내는 `docs/release/name-change.md`가 있을 때만 넣는다. 릴리스 노트의 지원·미지원 문장은 실제 기능과 맞춘다(OCR은 영어, 수식·표는 다시 조판하지 않음, 동기화는 공유 폴더). `BUILD-INFO.json`의 `verification`은 고정 글이 아니라 릴리스 단계가 넘기는 `APP_RELEASE_VERIFICATION`(워크플로는 실제로 한 시험을 적는다)이고, 없으면 '기록 없음'이다. `tests/release-docs.test.cjs`가 릴리스 노트의 OCR 문장과 문서가 가리키는 파일 경로를 확인한다 |
+| `scripts/package.mjs`, `scripts/archive.py`, `.github/workflows/release.yml` | 배포 패키지·압축·릴리스. 이름은 모두 이름 파일(`core/app-name.json`)에서 읽는다. `archive.py --dry-run`은 패키지 이름과 릴리스 노트를 JSON으로 보여 준다. 이름 변경 안내는 `docs/release/name-change.md`가 있을 때만 넣는다. 버전마다 "## <버전>에서 달라진 것" 절은 릴리스 페이지에서 접히는 `<details>`로 만든다(`fold_changes`). 가장 새 버전은 펼친 채로, 이전 버전은 접힌 채로 두고, 제목을 누르면 열린다. 릴리스 노트의 지원·미지원 문장은 실제 기능과 맞춘다(OCR은 영어, 수식·표는 다시 조판하지 않음, 동기화는 공유 폴더). `BUILD-INFO.json`의 `verification`은 고정 글이 아니라 릴리스 단계가 넘기는 `APP_RELEASE_VERIFICATION`(워크플로는 실제로 한 시험을 적는다)이고, 없으면 '기록 없음'이다. `tests/release-docs.test.cjs`가 릴리스 노트의 OCR 문장과 문서가 가리키는 파일 경로를 확인한다 |
 | `scripts/check-dist.cjs` | `dist/` 스크립트를 한 전역 범위에 적재해 문법 오류·전역 이름 충돌을 찾는다 |
 | `scripts/third-party-notices.mjs` | `THIRD_PARTY_NOTICES.md` 생성(`npm run notices`, 점검은 `npm run notices -- --check`) |
 | `tests/` | 단위 시험과 Electron 스모크 시험 |
@@ -603,7 +603,7 @@ PDF의 실제 경로는 첨부파일 속성이다. 파일명·폴더 위치와 �
 - **파일 추가**: 선택한 실제 폴더로 PDF를 추가하고 새 논문 항목을 만든다.
 - **폴더로 옮기기(왼쪽 사이드바)**: 파일 트리의 PDF를 다른 폴더(맨 위 저장소 포함)로 끌어다 놓으면 실제 파일이 그 폴더로 옮겨진다(이름 유지, 옮기기 전 메타데이터 백업). 목록의 논문(체크한 여러 개 포함)을 폴더로 끌어다 놓으면 각 논문의 대표 원문이 옮겨진다. 끝나면 알림의 `되돌리기`로 원래 폴더로 돌린다. 같은 이름이 이미 있거나 번역 중이면 옮기지 않고 이유를 보여 준다. 사이드바 아이콘은 저장소를 상자, 폴더를 폴더, 즐겨찾기를 목록과 같은 별로 구분하고, 폴더 펼침 표시는 섹션 제목과 같은 삼각형이다.
 - **끌어 놓을 자리의 표시**(`renderer.js`의 `dropZone`·dragover, `library.js`의 `dropTarget`, `style.css`의 `.pdf-drop-overlay`·`.pdf-drop-hint`): 끌어 놓으면 들어갈 **한 곳만** 표시한다(놓을 수 있는 모든 줄에 점선을 두르지 않는다). 폴더 줄은 연한 바탕과 가는 테두리로 표시하고(`drop-target`, 바깥 파일은 `file-drop-target`), 트리의 파일 위에서는 그 파일이 든 폴더 줄이 표시된다. 바깥에서 PDF를 끌어 올 때 목록·첨부 영역은 점선 틀과 가운데 안내 한 줄로 표시하되 아래 내용이 비쳐 보이고, 폴더 줄에서는 줄이 좁아 안내를 줄 **옆**에 한 줄로 띄운다(`.beside`). 높이 160px·너비 300px보다 작은 영역(열람 화면의 첨부 목록)은 카드 없이 틀이 영역을 덮고 글만 놓는다(`.compact`).
-- **트리의 선택 표시**(`style.css`): 고른 파일은 연한 바탕(왼쪽 강조선 없음), 폴더만 고른 때는 폴더 줄에 연한 바탕. 파일을 고른 동안 그 폴더 줄은 같은 바탕을 쓰지 않고 강조색·굵은 글씨만 남긴다(파일과 폴더가 똑같이 칠해져 무엇을 골랐는지 흐려졌다).
+- **트리의 선택 표시**(`style.css`, 여러 개는 `library.css`의 `.multi-selected`): 고른 파일은 하나든 Ctrl·Shift로 여럿이든 연한 바탕(왼쪽 강조선 없음), 폴더만 고른 때는 폴더 줄에 연한 바탕. 파일을 고른 동안 그 폴더 줄은 같은 바탕을 쓰지 않고 강조색·굵은 글씨만 남긴다(파일과 폴더가 똑같이 칠해져 무엇을 골랐는지 흐려졌다).
 - **첨부파일**: 첨부마다 한 줄(이름 · 역할 · 대표 원문)이며 줄을 누르면 연다. 파일이 없으면 줄에 `다시 연결`이 보인다. 그 밖의 작업은 줄의 `⋯` 메뉴에 있다: `대표 원문으로 지정`, `이동·이름 바꾸기…`, 대표 원문의 `파일 이름 정리 (저자_연도_제목)`, `첨부 제거…`. 머리글의 `+ PDF 첨부`로 다른 버전·보충자료·번역 PDF를 더한다. 논문 항목 전체에 대한 작업(`기존 논문 항목과 병합…`, `휴지통으로 이동…`)은 첨부 목록이 아니라 논문 제목 옆 `⋯`에 있다.
 - **서지정보 자동 채우기**: 빈 칸만 채우고 입력한 값은 바꾸지 않는다(파일 이름 그대로인 제목은 빈 칸으로 본다). 새 PDF를 추가할 때, 그리고 저장소를 열 때 저자·연도가 비었거나 제목이 파일 이름인 항목마다 이 컴퓨터에서 한 번씩 백그라운드로 채운다(저장소 관리에서 끔). 찾는 순서는 다음과 같다.
   1. PDF의 DOI: XMP(prism:doi 등)·문서 정보(Subject 등)·첫 쪽의 doi.org 링크·첫 3쪽 본문. arXiv 번호(arXiv:2101.01234)는 DOI 10.48550/arXiv.… 로 본다. Crossref에서 찾고, 없으면 DataCite(arXiv·Zenodo 등)에서 찾는다.
