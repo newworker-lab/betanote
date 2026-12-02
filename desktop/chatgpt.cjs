@@ -169,6 +169,8 @@ class ChatGPT {
     this.modelRequest=request;return request.promise;
   }
   translate(model, blocks, signal, context = {}, onUnit) { return translateBlocks(this, model, blocks, signal, context, onUnit); }
+  // Page images a question takes at once (insight.cjs imageBudgetOf): the service does not publish its limit.
+  get imageBudget() { return { bytes: 20_000_000, count: 100 }; }
   imageMessage(text, images) { return { role: 'user', content: [{ type: 'input_text', text }, ...images.map(url => ({ type: 'input_image', image_url: url, detail: 'auto' }))] }; }
   async explainFigure(model,image,context,signal,language){
     return this.respond(model,[{role:'user',content:[{type:'input_text',text:JSON.stringify(context)},{type:'input_image',image_url:image,detail:'high'}]}],
@@ -188,6 +190,10 @@ class ChatGPT {
         if (event.type === 'response.output_text.delta') { output += event.delta || ''; onDelta?.(output); }
         if (output.length > 2e6) throw Error(tr('번역 응답이 허용 크기를 초과했습니다.'));
         if (event.type === 'response.completed') completed = true;
+        // Cut at the output limit, or stopped by the content filter: the translation asks again for smaller parts.
+        const stopped = event.type === 'response.incomplete' ? event.response?.incomplete_details?.reason : '';
+        if (stopped === 'content_filter') throw Object.assign(Error(tr('ChatGPT가 내용 정책으로 응답을 막았습니다.')), { code: 'APP_REPLY_REFUSED' });
+        if (stopped === 'max_output_tokens') throw Object.assign(Error(tr('ChatGPT 응답이 출력 길이 한도에서 잘렸습니다. 완료된 번역으로 저장하지 않았습니다.')), { code: 'APP_REPLY_CUT' });
         if (['response.failed', 'response.incomplete', 'error'].includes(event.type)) throw oauthError(400, event.response?.error?.code || event.error?.code || event.code);
       }
     };

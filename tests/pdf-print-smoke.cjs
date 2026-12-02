@@ -25,19 +25,23 @@ const root=path.resolve(__dirname,'..');
     const ui=await app.firstWindow();
     const images=await ui.evaluate(pages=>pages.map((p,i)=>{const c=document.createElement('canvas');c.width=p.width;c.height=p.height;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);if(i===2){x.fillStyle='#f0f0f0';x.fillRect(267,120,500,300);}return c.toDataURL('image/png');}),pages);
     const output=await app.evaluate(async({app,BrowserWindow},{pages,images,temp})=>{
-      const require=process.getBuiltinModule('module').createRequire(app.getAppPath()+'/package.json'),fs=require('node:fs/promises'),path=require('node:path'),{pathToFileURL}=require('node:url');
+      const require=process.getBuiltinModule('module').createRequire(app.getAppPath()+'/package.json'),fs=require('node:fs/promises'),path=require('node:path'),{uiUrl,printPage}=require('./desktop/ui-protocol.cjs');
       const {exportHtml}=require('./desktop/translation.cjs'),{preparePrintDocument,printText}=require('./core/pdf-print.cjs'),{backgroundSample,emphasis,MIN_FIT,MIN_FIT_LINE}=require('./core/pdf-layout.js');
       const fontDir=path.join(app.getAppPath(),'dist/fonts');
-      const fontCss=(await fs.readFile(path.join(fontDir,'font.css'),'utf8')).replace(/url\(\.\/files\/([^)]*)\)/g,(_,name)=>`url("${pathToFileURL(path.join(fontDir,'files',name)).href}")`);
-      const html=exportHtml(pages,images).replace('</style>',fontCss+'</style>');await fs.writeFile(path.join(temp,'print.html'),html);
+      const fontCss=(await fs.readFile(path.join(fontDir,'font.css'),'utf8')).replace(/url\(\.\/files\/([^)]*)\)/g,(_,name)=>`url("${uiUrl('fonts/files/'+name)}")`);
+      // As main.cjs printPdf does: the page is served at app://ui/print/<token>, the fonts from app://ui (its CSP's 'self').
+      const html=exportHtml(pages,images).replace('</style>',fontCss+'</style>'),page=printPage(html);
       const printer=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
       try{
-        await printer.loadFile(path.join(temp,'print.html'));
+        await printer.loadURL(page.url);
         const adjustments=await printer.webContents.executeJavaScript(`(${preparePrintDocument.toString()})(${backgroundSample.toString()},${emphasis.toString()},${JSON.stringify({body:MIN_FIT,line:MIN_FIT_LINE})},${JSON.stringify(printText())})`);
         const layout=await printer.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.page')).map(p=>({source:p.dataset.sourcePage,continuation:p.dataset.continuationFor,index:p.dataset.continuationIndex,emptyMasks:Array.from(p.querySelectorAll('.block')).filter(b=>!b.textContent.trim()).length,width:parseFloat(p.style.width),height:parseFloat(p.style.height),blocks:Array.from(p.querySelectorAll('.block')).filter(b=>b.textContent).map(b=>({id:b.dataset.blockId,role:b.dataset.typography,text:b.textContent,strong:b.querySelector('strong')?.textContent||'',x:parseFloat(b.style.left),y:parseFloat(b.style.top),width:parseFloat(b.style.width),height:parseFloat(b.style.height),font:parseFloat(getComputedStyle(b).fontSize),leading:parseFloat(getComputedStyle(b).lineHeight),weight:getComputedStyle(b).fontWeight,background:getComputedStyle(b).backgroundColor,overflow:b.scrollHeight>b.clientHeight+1||b.scrollWidth>b.clientWidth+1,subs:b.querySelectorAll('sub').length,sups:b.querySelectorAll('sup').length}))}))`);
+        // The Korean text is set in the bundled font: it loaded under the page's Content-Security-Policy.
+        const fonts=await printer.webContents.executeJavaScript(`document.fonts.ready.then(()=>Array.from(document.fonts).filter(f=>f.status==='loaded').map(f=>f.family.replace(/["']/g,'')))`);
+        if(!fonts.includes('Noto Sans KR'))throw Error('the print page did not load Noto Sans KR: '+JSON.stringify(fonts));
         const bytes=await printer.webContents.printToPDF({printBackground:true,preferCSSPageSize:true,margins:{top:0,bottom:0,left:0,right:0}});await fs.writeFile(path.join(temp,'output.pdf'),bytes);
         return {adjustments,layout,bytes:Array.from(bytes)};
-      }finally{printer.destroy();}
+      }finally{page.done();printer.destroy();}
     },{pages,images,temp});
     const {layout}=output;
     assert.ok(output.adjustments.some(a=>a.page===1&&a.addedPages>=2));assert.ok(output.adjustments.some(a=>a.page===3&&a.addedPages>=1));

@@ -4,6 +4,7 @@
 //   1. collectBundle: what to send, read from the sending vault (records as JSON, files as a list to read from);
 //   2. planTransfer: what each paper becomes in the receiving vault (new, merged, skipped, replaced; new ids; places);
 //   3. applyTransfer: written into the receiving vault all or nothing, then checked; a move removes what arrived.
+const { localPath, diskPath, samePath } = require('./local-names.cjs'); // a recorded name Windows cannot make, as it is written there
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
@@ -72,7 +73,7 @@ async function collectBundle(library, paperIds, { except = [], signal } = {}) {
   for (const paper of papers) for (const a of paper.attachments) {
     // The PDF: where the attachment says (a translation PDF lives under translations/).
     const translated = a.role === 'translated';
-    await add({ kind: translated ? 'translated-pdf' : 'pdf', path: a.path, internal: false, paperId: paper.id, attachmentId: a.id }, path.join(library.root, ...String(a.path).split('/')));
+    await add({ kind: translated ? 'translated-pdf' : 'pdf', path: a.path, internal: false, paperId: paper.id, attachmentId: a.id }, diskPath(library.root, String(a.path)));
     if (!/^[-a-zA-Z0-9]+$/.test(a.id)) continue;
     // Its ink (one folder of logs and states), AI results and corrections.
     for (const name of (await fs.readdir(inside('ink', a.id)).catch(() => [])).filter(n => placeAllowed(`ink/${a.id}/${n}`, true))) await add({ kind: 'ink', path: `ink/${a.id}/${name}`, internal: true, paperId: paper.id, attachmentId: a.id }, inside('ink', a.id, name));
@@ -121,9 +122,9 @@ function sourceReader(root) {
   const resolve = async entry => {
     const relative = String(entry.path);
     if (!relative || relative.startsWith('/') || relative.includes('\\') || relative.split('/').some(part => !part || part === '.' || part === '..')) throw Error(tr('보낼 파일의 자리가 저장소 밖을 가리킵니다: {name}', { name: relative }));
-    const base = entry.internal ? path.join(root, VAULT_DIR) : root, file = path.join(base, ...relative.split('/'));
+    const base = entry.internal ? path.join(root, VAULT_DIR) : root, disk = entry.internal ? relative : localPath(relative), file = path.join(base, ...disk.split('/'));
     const real = await fs.realpath(file), realBase = await fs.realpath(base);
-    if (real !== path.join(realBase, ...relative.split('/'))) throw Error(tr('보낼 파일의 자리가 저장소 밖을 가리킵니다: {name}', { name: relative }));
+    if (!samePath(real, path.join(realBase, ...disk.split('/')))) throw Error(tr('보낼 파일의 자리가 저장소 밖을 가리킵니다: {name}', { name: relative }));
     return file;
   };
   return {
@@ -253,7 +254,7 @@ async function planTransfer(bundle, target, { existing = 'skip', folder = '', ke
   // The receiving side's PDFs by what they hold now (read in pieces; a missing file or a link holds nothing).
   const contents = new Map();
   const content = async relative => {
-    if (!contents.has(relative)) { const file = path.join(target.root, ...String(relative).split('/')); contents.set(relative, await fs.lstat(file).then(info => info.isFile() ? hashFile(file) : null, () => null).catch(() => null)); }
+    if (!contents.has(relative)) { const file = diskPath(target.root, String(relative)); contents.set(relative, await fs.lstat(file).then(info => info.isFile() ? hashFile(file) : null, () => null).catch(() => null)); }
     return contents.get(relative);
   };
   const usedPapers = new Set(data.papers.map(p => p.id)), attachmentOwner = new Map(), joinedBefore = new Map();
@@ -343,7 +344,7 @@ async function planTransfer(bundle, target, { existing = 'skip', folder = '', ke
   }
   // Files and their places.
   const placedPaths = new Set(data.papers.flatMap(p => p.attachments.map(a => a.path))), files = [], images = new Map();
-  const rootTaken = relative => placedPaths.has(relative) || fsSync.existsSync(path.join(target.root, ...relative.split('/')));
+  const rootTaken = relative => placedPaths.has(relative) || fsSync.existsSync(diskPath(target.root, relative));
   for (const entry of bundle.files) {
     const row = entry.paperId !== undefined ? sent.get(entry.paperId) : null;
     if (entry.paperId !== undefined && !row) continue; // a skipped paper's files
@@ -354,7 +355,7 @@ async function planTransfer(bundle, target, { existing = 'skip', folder = '', ke
         const b = replacedAttachment.get(entry.attachmentId);
         if (!entry.sha256) continue;
         const now = await content(b.path);
-        files.push({ entry, to: b.path, internal: false, reuse: now === entry.sha256, replace: now !== entry.sha256 && fsSync.existsSync(path.join(target.root, ...String(b.path).split('/'))) }); continue;
+        files.push({ entry, to: b.path, internal: false, reuse: now === entry.sha256, replace: now !== entry.sha256 && fsSync.existsSync(diskPath(target.root, String(b.path))) }); continue;
       }
       if (reuse.has(entry.attachmentId)) { files.push({ entry, to: reuse.get(entry.attachmentId).path, internal: false, reuse: true }); continue; }
       const to = freeName(newPlace(entry), rootTaken); placedPaths.add(to); files.push({ entry, to, internal: false, reuse: false }); continue;
@@ -510,7 +511,7 @@ async function applyTransfer(plan, bundle, target, reader, { onProgress, signal,
   let staged = 0; const moves = [];
   for (const f of plan.files) if (!f.reuse && f.entry.sha256) moves.push({ staged: String(++staged), to: f.to, internal: f.internal, replace: Boolean(f.replace), entry: f.entry });
   for (const n of notebooks) moves.push({ staged: String(++staged), to: `notebooks/${n.id}.json`, internal: true, replace: plan.notebookReplaced.has(n.id), notebook: n });
-  const baseOf = move => move.internal ? vault : target.root, placeOf = move => path.join(baseOf(move), ...move.to.split('/'));
+  const baseOf = move => move.internal ? vault : target.root, placeOf = move => path.join(baseOf(move), ...(move.internal ? move.to : localPath(move.to)).split('/'));
   for (const move of moves) if (!placeAllowed(move.to, move.internal)) throw refusedBundle(move.to);
   const newAttachments = sent.flatMap(r => bundle.papers.find(p => p.id === r.from).attachments.filter(a => !plan.reuse.has(a.id) && !plan.replacedAttachments.has(a.id)).map(a => attachmentTo(a.id)));
   const newAnnotations = bundle.annotations.filter(a => sentFrom.has(a.paperId)).map(a => plan.ids.annotations.get(a.id) ?? a.id).filter(id => !plan.replacedAnnotations.has(id));
@@ -642,13 +643,13 @@ async function verifyTransfer(target, plan, bundle, copied, written = new Map())
   const vault = path.join(target.root, VAULT_DIR);
   for (const [key, hash] of copied) {
     const internal = key.startsWith('i:'), to = key.slice(2), entry = plan.files.find(f => f.internal === internal && f.to === to)?.entry;
-    const file = internal ? path.join(vault, ...to.split('/')) : path.join(target.root, ...to.split('/'));
+    const file = internal ? path.join(vault, ...to.split('/')) : diskPath(target.root, to);
     const actual = await hashFile(file).catch(() => null);
     if (actual !== hash || (entry && entry.sha256 !== hash)) throw Error(tr('받는 저장소에 놓은 파일을 확인하지 못했습니다: {name}', { name: to }));
   }
   // A file used again from the receiving side is the file that was sent too.
   for (const f of plan.files) if (f.reuse && f.entry.sha256) {
-    const file = f.internal ? path.join(vault, ...f.to.split('/')) : path.join(target.root, ...f.to.split('/'));
+    const file = f.internal ? path.join(vault, ...f.to.split('/')) : diskPath(target.root, f.to);
     if (await hashFile(file).catch(() => null) !== f.entry.sha256) throw Error(tr('받는 저장소에 놓은 파일을 확인하지 못했습니다: {name}', { name: f.to }));
   }
   const ids = new Set(data.papers.map(p => p.id)), annotations = new Set(data.annotations.map(a => a.id));

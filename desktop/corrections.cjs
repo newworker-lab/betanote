@@ -8,6 +8,10 @@ const {tr}=require('../core/i18n.js');
 const { atomicJson, readJson } = require('./storage.cjs');
 const { VAULT_DIR } = require('./legacy.cjs');
 const { vaultDirectory } = require('./vault-folder.cjs');
+// A correction remembers the paragraph's source text by a fingerprint (the text with its spacing folded), so it goes
+// on that paragraph even when an update numbers the paragraphs differently (p3-b5 may be another one then).
+const crypto = require('node:crypto');
+const sourceKey = text => crypto.createHash('sha256').update(String(text || '').replace(/\s+/g, ' ').trim()).digest('hex').slice(0, 24);
 
 class CorrectionStore {
   constructor(library) { this.library = library; this.chain = Promise.resolve(); }
@@ -17,17 +21,28 @@ class CorrectionStore {
   async apply(paperId, attachmentId, record) {
     if (!record) return record;
     const { entries } = await this.read(paperId, attachmentId), pages = [];
-    let applied = 0, stale = 0;
+    let applied = 0, stale = 0, unplaced = 0;
+    // Where each correction goes: by its paragraph's source text when it remembers it (the same page first, then any
+    // page), else by the paragraph's id as before; one whose paragraph is not found is left out, not put elsewhere.
+    const place = new Map(), blocks = record.pages.flatMap((page, index) => (page?.blocks || []).map(block => ({ block, index })));
+    const keys = new Map(), keyOf = b => { let key = keys.get(b); if (key === undefined) { key = sourceKey(b.block.text); keys.set(b, key); } return key; };
+    for (const [id, entry] of Object.entries(entries)) {
+      if (entry.sourceHash !== record.sourceHash) continue;
+      if (!entry.source) { place.set(id, entry); continue; }
+      const byId = blocks.find(b => b.block.id === id), same = b => keyOf(b) === entry.source;
+      const found = byId && same(byId) ? byId : blocks.find(b => same(b) && b.index === byId?.index) || blocks.find(same);
+      if (found && !place.has(found.block.id)) place.set(found.block.id, entry); else unplaced++;
+    }
     for (const page of record.pages) {
       if (!page) { pages.push(page); continue; }
       pages.push({ ...page, blocks: page.blocks.map(block => {
-        const entry = entries[block.id];
-        if (!entry || entry.sourceHash !== record.sourceHash) return block;
+        const entry = place.get(block.id);
+        if (!entry) return block;
         applied++; const changed = entry.aiText !== (block.translation || ''); if (changed) stale++;
         return { ...block, translation: entry.text, corrected: true, aiTranslation: block.translation || '', ...(changed ? { correctionStale: true } : {}), warnings: [], missingTranslation: false };
       }) });
     }
-    return { ...record, pages, corrections: { applied, stale } };
+    return { ...record, pages, corrections: { applied, stale, ...(unplaced ? { unplaced } : {}) } };
   }
   set(paperId, attachmentId, blockId, value) {
     const task = this.chain.then(async () => {
@@ -36,7 +51,7 @@ class CorrectionStore {
       // History includes corrections that were reverted for this paragraph.
       const reverted = old ? [] : (data.removed || []).filter(r => r.blockId === blockId).flatMap(r => [...(r.history || []), { text: r.text, aiText: r.aiText, at: r.at }]);
       const at = new Date().toISOString(), history = [...reverted, ...(old?.history || []), ...(old ? [{ text: old.text, aiText: old.aiText, at: old.at }] : [])].slice(-20);
-      data.entries[blockId] = { text: value.text.trim(), aiText: value.aiText, sourceHash: value.sourceHash, at, history };
+      data.entries[blockId] = { text: value.text.trim(), aiText: value.aiText, sourceHash: value.sourceHash, ...(typeof value.sourceText === 'string' && value.sourceText.trim() ? { source: sourceKey(value.sourceText.slice(0, 24000)) } : {}), at, history };
       await atomicJson(file, data); return data.entries[blockId];
     });
     this.chain = task.catch(() => {}); return task;

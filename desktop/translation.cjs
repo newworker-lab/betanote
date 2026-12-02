@@ -18,12 +18,9 @@ async function sourceHash(library, paperId, attachmentId) {
   return library.hashFile ? library.hashFile(file) : crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex');
 }
 const {PROMPT_VERSION,USER_RULES_NOTE,REFERENCE_IMAGES_NOTE,PAGE_IMAGE_NOTE}=require('../core/translation-policy.cjs');
-const {DEFAULT_CONNECTION,connectionOf,notConnected}=require('./llm.cjs');
+const {DEFAULT_CONNECTION,connectionOf,notConnected,pause}=require('./llm.cjs');
 // ChatGPT keys carry no connection, so caches written before connections existed still match.
 const pageChunks=(page,context,model,hash,connection=DEFAULT_CONNECTION)=>corePageChunks(page,context,model,hash,connection===DEFAULT_CONNECTION?undefined:connection);
-function pause(ms, signal) {
-  return new Promise((resolve,reject)=>{signal.throwIfAborted();const abort=()=>{clearTimeout(timer);reject(signal.reason)};const timer=setTimeout(()=>{signal.removeEventListener('abort',abort);resolve()},ms);signal.addEventListener('abort',abort,{once:true});});
-}
 class TranslationJobs {
   // clients: one client (kept as this.auth), or connection id => client.
   constructor(clients, commit = fn => fn()) { if(typeof clients==='function')this.clientFor=clients;else{this.auth=clients;this.clientFor=()=>this.auth;}this.writes=Promise.resolve();this.commit=fn=>{const task=this.writes.then(()=>commit(fn));this.writes=task.catch(()=>{});return task;};this.jobs=new Map(); }
@@ -95,8 +92,9 @@ class TranslationJobs {
     if(job.textLength+length>1500000)throw Error(tr('자료 본문이 번역 가능한 크기를 초과했습니다.'));
     job.textLength+=length;for(const block of page.blocks)job.blockIds.add(block.id);job.received.add(pageNumber);
     const safeContext={title:String(context.title||'').slice(0,250),previous:String(context.previous||'').slice(-600),next:String(context.next||'').slice(0,600),...(job.rules?{userRules:job.rules,userRulesNote:USER_RULES_NOTE}:{}),...(job.images.length?{referenceImages:job.imageHashes,referenceImagesNote:REFERENCE_IMAGES_NOTE}:{}),...(image?{pageImage:crypto.createHash('sha256').update(image).digest('hex'),pageImageNote:PAGE_IMAGE_NOTE}:{})};
-    const chunks=pageChunks(page,safeContext,job.model,job.hash,job.connection),entry={page,pageNumber,image,remaining:chunks.length,translated:new Map(),partial:new Map(),unitCounts:new Map(),missingUnits:new Set(),missingReasons:new Map()};
+    const chunks=pageChunks(page,safeContext,job.model,job.hash,job.connection),entry={page,pageNumber,image,remaining:chunks.length,translated:new Map(),partial:new Map(),unitCounts:new Map(),missingUnits:new Set(),missingReasons:new Map()};if(image)job.pictures=(job.pictures||0)+1;
     for(const chunk of chunks)for(const unit of chunk.units)entry.unitCounts.set(unit.blockId,(entry.unitCounts.get(unit.blockId)||0)+1);
+    for(const chunk of chunks)(job.chunkKeys||=new Set()).add(chunk.key);
     job.total+=chunks.length;
     if(job.force&&job.targets.size!==job.totalPages){for(const chunk of chunks)delete job.cache[chunk.key];job.invalidation=this.commit(()=>atomicJson(this.file(job.library,job.paperId,job.attachmentId).replace('.json','.chunks.json'),this.checkpoint(job)));job.invalidation.catch(()=>{});}
     if(!chunks.length){this.pageReady(job,entry);return;}
@@ -113,7 +111,10 @@ class TranslationJobs {
       if(block.flowIds&&block.flowIds.some(id=>{const member=stored(id);return member&&member.flowHead!==block.id;})){delete block.flowIds;delete block.flowText;}
     }
   }
+  // backlog: how many pages with a picture (OCR) wait to be translated. The window asks before it sends the next picture
+  // and sends it only when few do (renderer.js), so a slow model does not pile a scanned book's pictures up in this process.
   append(id,pageNumber,page,context){const job=this.jobs.get(id);if(!job)throw Error(tr('번역 작업을 찾을 수 없습니다.'));this.addPage(job,pageNumber,page,context);return this.public(job);}
+  backlog(id){const job=this.jobs.get(id);return job&&job.state==='running'?job.pictures||0:0;}
   prioritize(id,pageNumber){const job=this.jobs.get(id);if(!job||job.state!=='running'||!Number.isInteger(pageNumber)||pageNumber<1||pageNumber>job.totalPages)return;const rank=n=>(n-pageNumber+job.totalPages)%job.totalPages;job.queue.sort((a,b)=>rank(a.entry.pageNumber)-rank(b.entry.pageNumber));}
   seal(id){const job=this.jobs.get(id);if(!job||job.state!=='running')throw Error(tr('번역 작업이 종료됐습니다.'));if(job.received.size!==job.targets.size)throw Error(tr('분석하지 못한 페이지가 있습니다.'));job.sealed=true;this.pump(job);return this.public(job);}
   // Streamed units: a page is published with every paragraph whose units
@@ -142,7 +143,8 @@ class TranslationJobs {
     job.output[entry.pageNumber-1]={...entry.page,blocks,partial:true};job.revision++;job.pageRevisions.set(entry.pageNumber-1,job.revision);
     return true;
   }
-  pageReady(job,entry){if(job.state!=='running'||job.controller.signal.aborted)return;entry.ready=true;entry.layout=null;clearTimeout(entry.publishTimer);for(const [index,block] of layoutBlocks(entry.page).entries()){const count=entry.unitCounts.get(block.id)||0,parts=entry.translated.get(block.id)||[],incomplete=!block.sourceOnly&&count>0&&Array.from({length:count},(_,i)=>parts[i]).some(p=>typeof p!=='string'||!p.trim());block.translation=block.sourceOnly?block.text:incomplete?'':parts.join(' ');if(incomplete){block.missingTranslation=true;block.missingReason=entry.missingReasons.get(block.id)||'missing';}block.warnings=block.sourceOnly?(formulaLike(block.text)?['수식 포함 영역은 원문으로 보존했습니다.']:[]):block.flowHead?[]:[...(block.preserveSource?['수식이 포함된 문단입니다. 원문을 보존하고 번역은 섹션 보기와 PDF 연속 페이지에 표시합니다.']:[]),...reviewTranslation(block.flowText||block.text,block.translation)];if(incomplete)block.warnings=[`번역 응답을 확인하지 못한 문단입니다(${MISSING_REASONS[block.missingReason]||MISSING_REASONS.missing}). 이 페이지를 다시 번역하세요.`];delete block.sourceOnly;delete block.sectionContext;delete block.flowText;entry.page.blocks[index]=block;}entry.page.translatedBy={connection:job.connection,model:job.model};job.output[entry.pageNumber-1]=entry.page;job.readyPages++;job.revision++;job.pageRevisions.set(entry.pageNumber-1,job.revision);if(job.metrics.firstPageMs===null&&entry.page.blocks.length)job.metrics.firstPageMs=Date.now()-job.metrics.startedAt;} // i18n:keep — the warning saved with the translation is Korean whatever the screen (pdf-layout warningText names it)
+  // A page's picture is let go once the page is translated (it went with its requests only).
+  pageReady(job,entry){if(entry.image){entry.image=null;job.pictures=Math.max(0,(job.pictures||0)-1);}if(job.state!=='running'||job.controller.signal.aborted)return;entry.ready=true;entry.layout=null;clearTimeout(entry.publishTimer);for(const [index,block] of layoutBlocks(entry.page).entries()){const count=entry.unitCounts.get(block.id)||0,parts=entry.translated.get(block.id)||[],incomplete=!block.sourceOnly&&count>0&&Array.from({length:count},(_,i)=>parts[i]).some(p=>typeof p!=='string'||!p.trim());block.translation=block.sourceOnly?block.text:incomplete?'':parts.join(' ');if(incomplete){block.missingTranslation=true;block.missingReason=entry.missingReasons.get(block.id)||'missing';}block.warnings=block.sourceOnly?(formulaLike(block.text)?['수식 포함 영역은 원문으로 보존했습니다.']:[]):block.flowHead?[]:[...(block.preserveSource?['수식이 포함된 문단입니다. 원문을 보존하고 번역은 섹션 보기와 PDF 연속 페이지에 표시합니다.']:[]),...reviewTranslation(block.flowText||block.text,block.translation)];if(incomplete)block.warnings=[`번역 응답을 확인하지 못한 문단입니다(${MISSING_REASONS[block.missingReason]||MISSING_REASONS.missing}). 이 페이지를 다시 번역하세요.`];delete block.sourceOnly;delete block.sectionContext;delete block.flowText;entry.page.blocks[index]=block;}entry.page.translatedBy={connection:job.connection,model:job.model};job.output[entry.pageNumber-1]=entry.page;job.readyPages++;job.revision++;job.pageRevisions.set(entry.pageNumber-1,job.revision);if(job.metrics.firstPageMs===null&&entry.page.blocks.length)job.metrics.firstPageMs=Date.now()-job.metrics.startedAt;} // i18n:keep — the warning saved with the translation is Korean whatever the screen (pdf-layout warningText names it)
   pump(job){
     if(job.state!=='running')return;
     // An error no retry can fix (a refused key, a used-up quota) stops sending the rest of the paper.
@@ -157,7 +159,8 @@ class TranslationJobs {
       const {texts,missing}=await this.translateUnits(job,task,task.units,0);signal.throwIfAborted();
       result=task.units.filter(u=>texts.has(u.id)).map(u=>({id:u.id,text:texts.get(u.id)}));
       // Only a chunk with every paragraph translated is reused later.
-      if(!missing.size){job.cache[task.key]=result;const keys=Object.keys(job.cache);for(const key of keys.slice(0,Math.max(0,keys.length-2000)))delete job.cache[key];this.saveCheckpoint(job,signal);}
+      // Kept for 이어 하기: every chunk of this job (a book has more than 2,000), and of earlier runs as room allows.
+      if(!missing.size){job.cache[task.key]=result;const keys=Object.keys(job.cache),over=keys.length-Math.max(2000,job.chunkKeys?.size||0);if(over>0){let left=over;for(const key of keys){if(left<=0)break;if(!job.chunkKeys?.has(key)){delete job.cache[key];left--;}}}this.saveCheckpoint(job,signal);}
       for(const [id,kind] of missing){const unit=task.units.find(u=>u.id===id);task.entry.missingUnits.add(id);task.entry.missingReasons.set(unit.blockId,kind);job.missingUnits=(job.missingUnits||0)+1;}
       this.armIdle(job);
     }
@@ -177,13 +180,20 @@ class TranslationJobs {
     let replies=null;
     for(let attempt=0;;attempt++){
       signal.throwIfAborted();
-      try{job.metrics.requests++;replies=await job.client.translate(job.model,request.blocks,AbortSignal.any([signal,AbortSignal.timeout(job.client.requestTimeout||180000)]),job.images.length||task.entry.image?{...request.context,images:[...job.images,...(task.entry.image?[task.entry.image]:[])]}:request.context,(id,text)=>this.partialUnit(job,request,id,text));break;}
+      try{job.metrics.requests++;replies=await job.client.translate(job.model,request.blocks,AbortSignal.any([signal,AbortSignal.timeout(job.client.requestTimeout||180000)]),job.images.length||task.entry.image?{...request.context,images:[...job.images,...(task.entry.image?[task.entry.image]:[])]}:request.context,(id,text)=>this.partialUnit(job,request,id,text));
+        // After a rate limit cut the job to one request at a time, ten answers in a row bring one more back, up to
+        // what the connection takes (it stayed at one for the rest of the paper before).
+        if(job.concurrency<(job.client.concurrency||6)&&++job.calmRequests>=10){job.concurrency++;job.calmRequests=0;queueMicrotask(()=>this.pump(job));}
+        break;}
       catch(error){
         if(signal.aborted)throw error;
         // A malformed reply is not asked again whole: what it holds (or what
         // streamed before it broke) is checked paragraph by paragraph below.
-        if(error.code==='APP_REPLY_INVALID'){replies=error.replies||[];break;}
-        const limited=error.status===429||/usage_limit|rate_limit/.test(error.message),transient=limited||error.status>=500||error.name==='TimeoutError'||error.name==='TypeError';if(limited)job.concurrency=1;
+        // A reply cut at the output limit, or refused for what it was sent (a context too long on a local model too), is
+        // treated the same: its paragraphs are asked again in halves, then one by one, and one that still fails stays
+        // untranslated, so the paper is saved with the rest.
+        if(['APP_REPLY_INVALID','APP_REPLY_CUT','APP_REPLY_REFUSED'].includes(error.code)){replies=error.replies||[];break;}
+        const limited=error.status===429||/usage_limit|rate_limit/.test(error.message),transient=limited||error.status>=500||error.name==='TimeoutError'||error.name==='TypeError';if(limited){job.concurrency=1;job.calmRequests=0;}
         if(error.fatal||!transient||attempt>=2)throw error;job.metrics.retries++;
         // The cause stays visible while waiting; a rate limit may ask for up to a minute.
         job.message=tr('요청 오류로 잠시 기다린 뒤 다시 시도합니다: {reason}',{reason:error.name==='TimeoutError'?tr('응답 시간이 초과됐습니다.'):error.message});await pause(Math.min(limited?60000:10000,error.retryAfterMs||1000*2**attempt),signal);

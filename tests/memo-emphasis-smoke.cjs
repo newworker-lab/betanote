@@ -101,6 +101,22 @@ const styleOf = ([scope, word]) => {
     if (await p.locator('.note-editor-body').getAttribute('data-view') !== 'live') await p.locator('[data-md-view="live"]').first().click();
     await p.locator('.note-editor-body .md-live .cm-content').waitFor();
     await check(p, 'noteEditor.live.view', '.note-editor-body .md-live', 'wide editor');
+    // A table and a ``` text block are drawn in place, as the reading view draws them (bold and math in the cells, the
+    // code as written); the cursor in one shows its source lines.
+    const blocks = '앞 문단\n\n| 항목 | 값 |\n| --- | --- |\n| **굵게** | $x^2$ |\n\n``` text\n코드 **그대로** | 줄\n```\n\n뒤 문단';
+    await put(p, 'noteEditor.live.view', blocks, blocks.length);
+    const live = '.note-editor-body .md-live';
+    await p.locator(`${live} .cm-md-table table`).waitFor();
+    assert.deepEqual(await p.locator(`${live} .cm-md-table`).evaluate(n => [[...n.querySelectorAll('th')].map(c => c.textContent), n.querySelectorAll('td strong').length, n.querySelectorAll('td .katex').length]), [['항목', '값'], 1, 1]);
+    assert.equal(await p.locator(`${live} .cm-md-codeBlock pre code`).textContent(), '코드 **그대로** | 줄');
+    assert.equal(await p.locator(`${live} .cm-line`).filter({ hasText: '---' }).count(), 0, 'no table source shown');
+    assert.equal(await p.locator(`${live} .cm-line`).filter({ hasText: '```' }).count(), 0, 'no fence shown');
+    await run(p, 'noteEditor.live.view', 'view.dispatch({ selection: { anchor: arg } });', blocks.indexOf('항목'));
+    await p.locator(`${live} .cm-table-source-line`).first().waitFor(); assert.equal(await p.locator(`${live} .cm-md-table`).count(), 0, 'the cursor in the table shows its source');
+    assert.equal(await p.locator(`${live} .cm-md-codeBlock`).count(), 1, 'the code block stays drawn');
+    await run(p, 'noteEditor.live.view', 'view.dispatch({ selection: { anchor: arg } });', blocks.indexOf('코드'));
+    await p.locator(`${live} .cm-code-source-line`).first().waitFor(); assert.equal(await p.locator(`${live} .cm-md-table`).count(), 1);
+    if (process.env.APP_LIVE_SHOT) { await run(p, 'noteEditor.live.view', 'view.dispatch({ selection: { anchor: arg } });', blocks.length); await p.waitForTimeout(200); await p.locator('.note-editor-body').screenshot({ path: process.env.APP_LIVE_SHOT }); }
     await put(p, 'noteEditor.live.view', 'xyz 낱말 끝', 4, 6);
     await p.locator('.md-toolbar [data-md="mark"]').click(); await p.locator('.md-toolbar [data-md="bold"]').click();
     assert.equal(await run(p, 'noteEditor.live.view', 'return view.state.doc.toString();'), 'xyz ==**낱말**== 끝');

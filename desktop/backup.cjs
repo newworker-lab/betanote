@@ -1,6 +1,7 @@
 // Full vault backup: every attached PDF plus the vault's records, ink,
 // translation bases and caches, with a manifest of SHA-256 hashes. The
 // manifest is written last, so a folder without one is an unfinished backup.
+const { localPath, diskPath } = require('./local-names.cjs'); // the files are listed by their names on this disk (local-names.cjs)
 const fs = require('node:fs/promises');
 const {tr}=require('../core/i18n.js');
 const path = require('node:path');
@@ -41,7 +42,7 @@ async function createFullBackup(library, parent) {
     }
     for (const relative of await walk(path.join(library.root, VAULT_DIR), '')) if (keepInternal(VAULT_DIR + '/' + relative)) files.add(VAULT_DIR + '/' + relative);
     const manifest = { version: VERSION, kind: BACKUP_KIND, createdAt: new Date().toISOString(), vaultId: library.data.id, vaultName: path.basename(library.root), files: [], missing: [] };
-    for (const paper of library.data.papers) for (const attachment of paper.attachments) if (!files.has(attachment.path)) manifest.missing.push({ paperId: paper.id, attachmentId: attachment.id, path: attachment.path });
+    for (const paper of library.data.papers) for (const attachment of paper.attachments) if (!files.has(localPath(attachment.path))) manifest.missing.push({ paperId: paper.id, attachmentId: attachment.id, path: attachment.path });
     for (const relative of [...files].sort()) {
       const source = path.join(library.root, ...relative.split('/')), target = path.join(temp, 'vault', ...relative.split('/'));
       await fs.mkdir(path.dirname(target), { recursive: true }); await fs.copyFile(source, target, constants.COPYFILE_EXCL);
@@ -87,7 +88,7 @@ async function restoreFullBackup(folder, target, verified = null) {
     // Written straight into the new layout: a backup an earlier app made lists its files under its own
     // folder name (legacy.cjs adoptBackupPath), so no rename is left to fail after the copy.
     for (const file of manifest.files) {
-      const destination = path.join(target, ...adoptBackupPath(file.path).split('/'));
+      const destination = diskPath(target, adoptBackupPath(file.path));
       await fs.mkdir(path.dirname(destination), { recursive: true });
       await fs.copyFile(path.join(folder, 'vault', ...file.path.split('/')), destination, constants.COPYFILE_EXCL);
       if (await sha(destination) !== file.sha256) throw Error(tr('복원한 파일의 해시가 다릅니다: {path}',{path:file.path}));

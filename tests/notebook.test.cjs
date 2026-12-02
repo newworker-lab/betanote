@@ -68,6 +68,25 @@ test('notebooks keep pages, items, strokes and source cards; images are stored o
   await store.remove(notebook.id); assert.deepEqual(await store.list(), []);
   await assert.rejects(store.save(reopened), /찾을 수 없습니다/);
 });
+test('a notebook file is checked as it is read: pages, items and strokes not in shape are left out', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), `${appName.id}-nb-read-`)); t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.mkdir(path.join(dir, 'vault')); await fs.writeFile(path.join(dir, 'a.pdf'), pdf);
+  const library = await Library.open(path.join(dir, 'vault')), [{ paperId, attachmentId }] = await library.importFiles([path.join(dir, 'a.pdf')]);
+  const store = new NotebookStore(library), notebook = await store.create('노트', paperId), file = path.join(dir, 'vault', appName.vaultDir, 'notebooks', notebook.id + '.json');
+  // A file written elsewhere (a synced folder): a page whose template is markup, a card whose page and paper are markup.
+  const raw = JSON.parse(await fs.readFile(file, 'utf8'));
+  raw.pages[0].items.push({ id: 'card-0001', type: 'source', x: 40, y: 60, w: 300, h: 80, quote: 'q', source: { paperId: '1"><img src=x onerror=alert(1)>', attachmentId, page: '2"><svg onload=alert(1)>', title: 't' } }, { id: 'text-0001', type: 'text', x: 40, y: 200, w: 200, h: 60, text: '남는 상자' });
+  raw.pages[0].strokes.push({ id: 'stroke-01', tool: 'pen', color: 'red;background:url(x)', width: 1, points: [0, 0, 1, 0] });
+  raw.pages.push({ id: 'page-0002', template: '"><script>alert(1)</script>', width: 595, height: 842, items: [], strokes: [] });
+  await fs.writeFile(file, JSON.stringify(raw));
+  const read = await store.get(notebook.id);
+  assert.equal(read.pages.length, 1, 'the page whose template is not one of the three is left out');
+  assert.deepEqual(read.pages[0].items.map(i => i.id), ['text-0001'], 'the card with markup for its page and paper is left out');
+  assert.equal(read.pages[0].strokes.length, 0);
+  // Nothing in shape at all: not opened.
+  raw.pages = [{ id: 'x', template: 'none' }]; await fs.writeFile(file, JSON.stringify(raw));
+  await assert.rejects(store.get(notebook.id), /노트북 형식을 확인하세요/);
+});
 test('notes export as Markdown with bibliography and page references', () => {
   const paper = { id: 7, title: 'Paper', authors: 'Jane Doe', year: '2024', journal: 'J', doi: '10.1/x', tags: [] };
   const md = notesMarkdown(paper, { '7-summary-0': '질문 [p.1]', '7-메모': '메모 내용' }, [{ paperId: 7, page: 4, body: '주석', quote: 'quoted' }, { paperId: 8, page: 1, body: 'other' }], 'Doe, J. (2024). Paper. J.');

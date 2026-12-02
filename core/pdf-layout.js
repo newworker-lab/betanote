@@ -111,7 +111,21 @@
     const panel=Boolean(best&&luma(best)<110&&best[0]>=total*.4&&glyphs>0&&blend<=Math.max(glyphs*2,total*.02)&&stray<=Math.min(total*.15,Math.max(glyphs*2,total*.02))&&total-best[0]-glyphs-tones<=total*.08);
     const safe=Boolean(best&&lightAll/total>=.5&&luma(best)>=150&&count(field)/lightBackground>=.72)||panel;
     const mean=list=>[1,2,3].map(k=>Math.round(list.reduce((n,b)=>n+b[k],0)/Math.max(1,count(list))));
-    return {color:best?'rgb('+(safe&&!panel?mean(field):best.slice(1).map(n=>Math.round(n/best[0]))).join(', ')+')':'rgb(255, 255, 255)',safe,...(panel?{ink:'rgb(255, 255, 255)'}:{})};
+    // The colour the text itself is set in, on a plain background: the samples furthest from the background are the
+    // strokes' cores (those nearer are their anti-aliased edges), and their colour is the text's when it is not the
+    // usual black: a slide's dimmed entry, a title in blue, a green or red label. Words of another colour inside black
+    // text leave it black (the black is furthest). The translation is set in that colour (inkColor).
+    let textInk=panel?'rgb(255, 255, 255)':null;
+    if(safe&&!panel&&best){
+      const ground=mean(field),far=b=>Math.hypot(...[1,2,3].map(k=>b[k]/b[0]-ground[k-1]));
+      const strokes=[...buckets.values()].filter(b=>far(b)>48).sort((a,b)=>far(b)-far(a)),all=count(strokes);
+      if(all>=4&&all<=total*.5){
+        const core=[];for(const b of strokes){core.push(b);if(count(core)>=Math.max(2,all*.15))break;}
+        const colour=mean(core),dark=Math.max(...colour)<=70&&Math.max(...colour)-Math.min(...colour)<=40;
+        if(!dark&&Math.abs((colour[0]+colour[1]+colour[2])/3-(ground[0]+ground[1]+ground[2])/3)>=30||!dark&&Math.max(...colour)-Math.min(...colour)>=60)textInk='rgb('+colour.join(', ')+')';
+      }
+    }
+    return {color:best?'rgb('+(safe&&!panel?mean(field):best.slice(1).map(n=>Math.round(n/best[0]))).join(', ')+')':'rgb(255, 255, 255)',safe,...(textInk?{ink:textInk}:{})};
   }
   function backgroundColor(pixels,box){return backgroundSample(pixels,box).color;}
   // LaTeX spans are opaque document data. Their contents are never translated.
@@ -121,8 +135,13 @@
   const GRAPHIC=/⟦g:(\d+):(\d+):(\d+):(\d+):(\d+)⟧/g;
   function graphicToken(page,x,y,width,height){return '⟦g:'+[page,x,y,width,height].map(v=>Math.max(0,Math.round(v))).join(':')+'⟧';}
   function graphicSpans(text){return [...String(text).matchAll(GRAPHIC)].map(m=>({index:m.index,text:m[0],page:Number(m[1]),x:Number(m[2]),y:Number(m[3]),width:Number(m[4]),height:Number(m[5])}));}
+  // Inline $…$ as TeX and Pandoc read it: the opening $ is not followed by a space and the closing one does not follow
+  // a space nor come before a digit. One that begins with a digit is a formula ($10^{-3}$, $2n+1$) unless it holds
+  // words with spaces between and nothing a formula is written with, so money ("cost $5 million … from $41,000 to
+  // $48,500", "$5 or 5$") is prose.
+  const MONEY=/^\$\d/,FORMULA_SIGN=/[\\^_{}=<>+*/|]/;
   function mathSpans(text){
-    return [...String(text).matchAll(/\\begin\{(equation\*?|align\*?|alignat\*?|flalign\*?|gather\*?|multline\*?|eqnarray\*?|aligned|gathered|split|cases|[pbBvV]?matrix|displaymath|math)\}[\s\S]*?\\end\{\1\}|\$\$[\s\S]*?\$\$|(?<!\\)\$(?!\$)(?:\\.|[^$\\])+\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)/g)].map(m=>({index:m.index,text:m[0]}));
+    return [...String(text).matchAll(/\\begin\{(equation\*?|align\*?|alignat\*?|flalign\*?|gather\*?|multline\*?|eqnarray\*?|aligned|gathered|split|cases|[pbBvV]?matrix|displaymath|math)\}[\s\S]*?\\end\{\1\}|\$\$[\s\S]*?\$\$|(?<!\\)\$(?![\s$])(?:\\.|[^$\\])+?(?<!\s)\$(?!\d)|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)/g)].map(m=>({index:m.index,text:m[0]})).filter(m=>!(MONEY.test(m.text)&&/\s/.test(m.text)&&!FORMULA_SIGN.test(m.text)));
   }
   // Pieces of tall brackets, braces and integrals (⎧ ⎪ ⎩ ⎡ ⌠) and under/over
   // braces (︸ ⏟) are drawn only in formulas.
@@ -524,7 +543,7 @@
     // fills at most four fifths of the source box's lines keeps that box, and
     // its mask stays on the source text (a flat mask grown over a shaded
     // slide panel shows; grown over a drawing it could hide it).
-    const emsOf=b=>{const t=String(b.translation||'').replace(/<\/?su[bp]>/g,'');if(!t.trim()||b.pending||b.missingTranslation)return 0;let ems=0;for(const c of t)ems+=/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF\u2E80-\u9FFF]/u.test(c)?1:.55;return ems;};
+    const emsOf=b=>{const t=String(b.translation||'').replace(/<\/?(?:su[bp]|b|tt|i)>/g,'');if(!t.trim()||b.pending||b.missingTranslation)return 0;let ems=0;for(const c of t)ems+=/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF\u2E80-\u9FFF]/u.test(c)?1:.55;return ems;};
     const pitchOf=b=>b.linePitch||b.fontSize*1.2,capacity=(b,width,height)=>width*Math.max(1,Math.round(height/pitchOf(b)))*.8;
     const roomy=b=>{const ems=emsOf(b);return ems>0&&ems*b.fontSize<=capacity(b,b.width,b.height);};
     // layoutBlocks adds a leading allowance under each box when no block is
@@ -542,6 +561,24 @@
       return b;
     });
     blocks.splice(0,blocks.length,...ruled);
+    // One short line with the same blank room to its left and right, each ending at ink that is no other block's
+    // text (a box's border, a cell's rules: "drop it" in its frame), stands in the middle of a shape: it is centred,
+    // so a translation longer or shorter than the source stays in the middle too.
+    const framed=blocks.map(b=>{
+      if(b.sourceOnly||b.align!=='start'||b.rows||b.bullet||b.label||String(b.text).length>60||b.height>b.fontSize*1.8)return b;
+      const limit=Math.round(b.fontSize*8);
+      const sample=backgroundSample(pixels,{x:b.x*sx,y:b.y*sy,width:b.width*sx,height:b.height*sy});if(!sample.safe)return b;
+      const blankAt=strips(sample.color.match(/\d+/g).map(Number),[b.y,b.y+b.height],true);
+      let left=0,right=0;
+      while(left<limit&&b.x-left-1>=0&&blankAt(b.x-left-1,1))left++;
+      while(right<limit&&b.x+b.width+right+1<=page.width&&blankAt(b.x+b.width+right,1))right++;
+      // The room ends at a shape's line on both sides, not at another block's text (two captions side by side, each in
+      // its own frame, are each centred; a word between two others is not).
+      const beside=x=>blocks.some(n=>n!==b&&n.y<b.y+b.height&&n.y+n.height>b.y&&x>=n.x-2&&x<=n.x+n.width+2);
+      if(beside(b.x-left-1)||beside(b.x+b.width+right))return b;
+      return left<limit&&right<limit&&left>=b.fontSize*.25&&Math.abs(left-right)<=Math.max(1.5,b.fontSize*.2)?{...b,align:'center'}:b;
+    });
+    blocks.splice(0,blocks.length,...framed);
     const grown=blocks.map(b=>{
       if(b.sourceOnly||b.preserveSource||b.mappingUncertain||b.kind==='table'||roomy(b))return b;
       const sample=backgroundSample(pixels,{x:b.x*sx,y:b.y*sy,width:b.width*sx,height:b.height*sy});
@@ -602,6 +639,14 @@
           if(y<b.y&&y-1>=top)y=Math.min(b.y,y+2);
           height+=b.y-y;
         }
+      }
+      // A centred block keeps its middle: it takes as much blank room on its left as it found on its right (and no
+      // more on the right than the left gives), up to the blocks beside it.
+      if(b.align==='center'&&x===b.x&&width>b.width){
+        const more=width-b.width,leftEdge=Math.max(12,...blocks.filter(n=>n!==b&&n.x+n.width<=b.x&&n.y<b.y+height&&n.y+n.height>b.y).map(n=>n.x+n.width+2)),blankLeft=strips(color,[b.y,b.y+height],true);
+        let given=0;while(given<more&&b.x-given-1>=leftEdge&&blankLeft(b.x-given-1,1))given++;
+        if(given<more&&given>=2)given-=2;
+        x=b.x-given;width=b.width+2*given;
       }
       const sides={right:width-(b.x-x)>b.width,bottom:height-(b.y-y)>b.height,left:x<b.x,top:y<b.y};
       return {...b,x,y,width,height,...(Object.values(sides).some(Boolean)?{grown:sides}:{})};
@@ -777,15 +822,95 @@
   // the request, cut from the page where it shows). Math is a word with a math
   // sign, an operator or a function's bracket, a symbol read for a Greek
   // letter, a lone letter other than a, A or I (a variable), a primed letter,
-  // one or two characters read with confidence under 40 ("9" for θ), and a
-  // word read with confidence under 60 beside such a word. Code ("self.fc = nn.Linear(…)")
-  // keeps its text.
+  // one or two characters read with confidence under 40 ("9" for θ, "gg," for σ₀,), a
+  // word read with confidence under 60 beside such a word, and one read under 60 that ends
+  // in a question mark before a lower-case word ("logo? on the same": log σ², no question).
+  // Code ("self.fc = nn.Linear(…)") keeps its text.
   const OCR_MATH_SIGN=/[=≈~∼|^∑Σ∫√±×⊙∈∉→←⇒⇔‖≤≥<>{}\[\]∂∇∞∝∀∃α-ωΑ-Ω′″]/u;
-  const ocrMathWord=w=>{const t=String(w.text);return t!=='•'&&(OCR_MATH_SIGN.test(t)||/^[-+−–—*/·]+$/.test(t)||t.length<=2&&w.confidence<40||/(?<![\p{L}.])\p{L}{1,3}\(|\d\)|\(\d|\)\)/u.test(t)||/^[^\x00-\x7F\uac00-\ud7a3\u2010-\u2015\u2026•]$/u.test(t)||/^[b-zB-HJ-Z][,.:;]?$/.test(t)||/^[\p{L}\d][′'’][,.:;]?$/u.test(t));};
+  const ocrMathWord=w=>{const t=String(w.text);return t!=='•'&&(OCR_MATH_SIGN.test(t)||/^[-+−–—*/·]+$/.test(t)||t.replace(/[,.:;]$/,'').length<=2&&w.confidence<40||/(?<![\p{L}.])\p{L}{1,3}\(|\d\)|\(\d|\)\)/u.test(t)||/^[^\x00-\x7F\uac00-\ud7a3\u2010-\u2015\u2026•]$/u.test(t)||/^[b-zB-HJ-Z][,.:;]?$/.test(t)||/^[\p{L}\d][′'’][,.:;]?$/u.test(t));};
   function ocrMath(words){
-    const math=words.map(ocrMathWord);
+    const math=words.map((w,i)=>ocrMathWord(w)||w.confidence<60&&/^\p{L}+\?$/u.test(String(w.text))&&/^\p{Ll}/u.test(String(words[i+1]?.text||'')));
     for(let changed=true;changed;){changed=false;words.forEach((w,i)=>{if(!math[i]&&w.text!=='•'&&w.confidence<60&&(math[i-1]||math[i+1])){math[i]=true;changed=true;}});}
     return math;
+  }
+  // A line OCR read across a drawing and the text beside it (a slide's diagram left of its bullets) holds the drawing's
+  // misread strokes and the text's words, more than an em and a half apart: "LRaEs\" … data", "ee) (FETE Es pr dr …
+  // line 14 of the Step 1 cell.". The line's confidence is then the strokes' (0 for "data", so the bullet's last line
+  // was dropped and stayed on the page under its translation), and its row height theirs (a line of 20 px type
+  // measured 44, read as a heading). The pieces are judged one by one: a piece read with too little confidence goes,
+  // and the line is what is left, with the confidence and the height of those words. A line all of one piece, or all
+  // read well, is as it was.
+  function ocrKept(line){
+    const words=line?.words;if(!Array.isArray(words)||words.length<2)return line;
+    const mid=list=>{const v=[...list].sort((a,b)=>a-b);return v.length?v[Math.floor(v.length/2)]:0;},mean=list=>list.reduce((n,w)=>n+(w.confidence||0),0)/Math.max(1,list.length);
+    const sure=words.filter(w=>w.confidence>=70),em=mid((sure.length?sure:words).map(w=>w.y1-w.y0))*1.3,pieces=[];
+    for(const w of words){const last=pieces.at(-1),prev=last?.at(-1);if(prev&&w.x0-prev.x1<=em*1.5)last.push(w);else pieces.push([w]);}
+    if(pieces.length<2)return line;
+    const good=pieces.filter((piece,i)=>mean(piece)>=OCR_LINE_CONFIDENCE||i===0&&piece.length===1&&OCR_BULLET.test(String(piece[0].text||'').trim()));
+    if(good.length===pieces.length)return line;
+    const kept=good.flat();if(!kept.some(w=>/\p{L}{2,}/u.test(String(w.text||''))))return {...line,words:[],confidence:0};
+    const row=mid(kept.map(w=>w.y1-w.y0))*1.3,plausible=line.rowHeight>=row*.6&&line.rowHeight<=row*1.6;
+    // The line's baseline was fitted through the strokes too ("x) • Note: x and z …": a bracket 57 px high at its
+    // head tilted it, and the bullet stood a third of an em off its text, on a line of its own): it is level, at the
+    // middle of the kept words' feet.
+    const foot=mid(kept.map(w=>w.y1)),x0=Math.min(...kept.map(w=>w.x0)),x1=Math.max(...kept.map(w=>w.x1));
+    return {...line,words:kept,confidence:Math.round(mean(kept)),rowHeight:plausible?line.rowHeight:null,baseline:x1>x0?[x0,foot,x1,foot]:null};
+  }
+  // Room for a line OCR did not read: under a line of text (eight ems or wider) the next run in its column starts more
+  // than a line further down (1.15 to 2.6 ems of empty room: one line and the paragraph's gap), where lines of one
+  // paragraph follow at a third of an em. A line on a tinted band ("log σ² on the same h", its first words
+  // highlighted) is skipped whole, and its paragraph was translated without it, the line itself left on the page.
+  // The caller looks for ink there and reads that strip again (pdf-view.js ocrWords). At most four a page.
+  function ocrGaps(runs){
+    const out=[],list=(runs||[]).filter(r=>r?.ocr&&r.text!=='•'&&r.text!=='◦');
+    for(const r of list){
+      const size=r.fontSize;if(!(size>0)||r.width<size*8)continue;
+      const below=(runs||[]).filter(n=>n!==r&&n.y>=r.y+r.height-size*.2&&n.x<r.x+r.width&&n.x+n.width>r.x-size*2.5).sort((a,b)=>a.y-b.y)[0];
+      if(!below)continue;
+      const gap=below.y-(r.y+r.height);
+      if(gap>=size*1.15&&gap<=size*2.6)out.push({x:r.x-size*.3,y:r.y+r.height,width:r.width+size*.6,height:gap,fontSize:size});
+    }
+    return out.slice(0,4);
+  }
+  // Room for a symbol OCR left unread at a line's end ("… of the Step 1 cell. θ"): right of a line of text (six ems
+  // or wider) that stops more than 1.2 em short of a line of its paragraph right over or under it (within 0.9 em, at
+  // its left edge or a bullet's hang from it). The caller looks for ink there (pdf-view.js ocrWords), and ocrTail
+  // judges it. Unread, the symbol was covered with its paragraph and missing from the translation.
+  function ocrTails(runs){
+    const out=[],list=(runs||[]).filter(r=>r?.ocr&&r.text!=='•'&&r.text!=='◦');
+    for(const r of list){
+      const size=r.fontSize;if(!(size>0)||r.width<size*6)continue;
+      const right=Math.max(0,...list.filter(n=>n!==r&&Math.abs(n.x-r.x)<=size*3.5&&Math.abs(n.fontSize-size)<=size*.25&&(n.y>r.y?n.y-(r.y+r.height):r.y-(n.y+n.height))<=size*.9&&(n.y>r.y?n.y-(r.y+r.height):r.y-(n.y+n.height))>-size*.5).map(n=>n.x+n.width));
+      const x=r.x+r.width+size*.15;
+      if(right-x>=size*1.05)out.push({x,y:r.y,width:right-x,height:r.height,fontSize:size,end:r.x+r.width});
+    }
+    return out.slice(0,12);
+  }
+  // The ink found in such room (its box within the room, in the picture's pixels; rx, ry: the room's corner) is a
+  // symbol when it starts within 1.2 em of the line's end, is no wider than 2.5 em, at least a quarter em high, and
+  // stops short of the room's right edge (ink that runs on is a drawing's). It joins the line that ends there as an
+  // unread word (confidence 0: math, so a drawing's marker, and one symbol the model may write). True when taken.
+  function ocrTail(lines,tail,ink,rx,ry,scale){
+    if(!ink||!(scale>0))return false;
+    const size=tail.fontSize*scale,x0=rx+ink.x0,x1=rx+ink.x1,y0=ry+ink.y0,y1=ry+ink.y1,room=tail.width*scale;
+    if(ink.x0>size*1.2||x1-x0>size*2.5||x1-x0<size*.15||y1-y0<size*.25||ink.x1>=room-size*.1)return false;
+    const line=(lines||[]).find(l=>Array.isArray(l?.words)&&l.words.some(w=>Math.abs(w.x1-tail.end*scale)<=2&&w.y0<y1&&w.y1>y0));
+    if(!line)return false;
+    line.words.push({text:'\u25a1',confidence:0,x0,x1,y0,y1});
+    return true;
+  }
+  // The lines read in such a strip, at their place on the page (dx, dy: the strip's corner, in the picture's pixels),
+  // marked `strip`. Only a line as high as the type of the line over the room is that paragraph's: 0.6 to 1.5 of its
+  // size. Smaller is another thing's text (a code cell's title bar under a sentence, "Step 4 cell, lines 4, 8-17").
+  function ocrStrip(lines,gap,dx,dy,scale){
+    const out=[];
+    for(const line of Array.isArray(lines)?lines:[]){
+      if(!Array.isArray(line?.words)||!line.words.length)continue;
+      const high=(Math.max(...line.words.map(w=>w.y1))-Math.min(...line.words.map(w=>w.y0)))/scale;
+      if(!(high>=gap.fontSize*.6&&high<=gap.fontSize*1.5))continue;
+      out.push({...line,strip:true,baseline:Array.isArray(line.baseline)?[line.baseline[0]+dx,line.baseline[1]+dy,line.baseline[2]+dx,line.baseline[3]+dy]:null,words:line.words.map(w=>({...w,x0:w.x0+dx,x1:w.x1+dx,y0:w.y0+dy,y1:w.y1+dy}))});
+    }
+    return out;
   }
   function ocrRuns(lines,scale,existing=[],page=0){
     const runs=[],lineRuns=[],covered=w=>existing.some(r=>{const ix=Math.min(r.x+r.width,w.x+w.width)-Math.max(r.x,w.x),iy=Math.min(r.y+r.height,w.y+w.height)-Math.max(r.y,w.y);return ix>0&&iy>0&&ix*iy>=w.width*w.height*.3;});
@@ -798,33 +923,63 @@
     const texty=(lines||[]).filter(l=>Array.isArray(l?.words)&&l.words.length>=4&&l.rowHeight>0&&l.confidence>=OCR_LINE_CONFIDENCE),inks=new Map();
     for(const l of texty){const k=Math.round(ink(l));inks.set(k,(inks.get(k)||0)+l.words.length);}
     const commonInk=[...inks].sort((a,b)=>b[1]-a[1])[0]?.[0]||0,usual=texty.filter(l=>Math.abs(ink(l)-commonInk)<=commonInk*.1).map(l=>l.rowHeight).sort((a,b)=>a-b),commonRow=usual.length>=6?usual[Math.floor(usual.length/2)]:0;
+    // Where the page's outermost list items start: an item set further in whose mark was read as a ring ("o") keeps a
+    // ring (◦), as the slide draws its second level; a filled mark is read "e" or "o" alike at the first level.
+    // Where the page's bullets stand: the marks read as one, first on their line or after a drawing's words. A strip
+    // read again (line.strip: pdf-view.js ocrWords) sets no column and no first level: its first word is any word.
+    const bulletColumns=[];for(const l of lines||[])(Array.isArray(l?.words)&&!l.strip?l.words:[]).forEach((w,i)=>{const text=String(w.text||'').trim(),prev=l.words[i-1];if(l.words.length>1&&(i===0?OCR_BULLET_WITHIN.test(text)||text==='•':OCR_BULLET_WITHIN.test(text)&&w.x0-prev.x1>(w.y1-w.y0)*2))bulletColumns.push(w.x0/(scale||1));});
+    const firstLevel=Math.min(Infinity,...(lines||[]).filter(l=>Array.isArray(l?.words)&&!l.strip&&l.words.length>1&&OCR_BULLET.test(String(l.words[0].text||'').trim())).map(l=>l.words[0].x0/(scale||1)));
     for(const source of lines||[]){
-      const cells=table.get(source),line=cells?{...source,words:source.words.filter(w=>!cells.has(w))}:source;
+      const cells=table.get(source),line=ocrKept(cells?{...source,words:source.words.filter(w=>!cells.has(w))}:source);
       if(!(scale>0)||!Array.isArray(line?.words)||!line.words.length||!(line.confidence>=OCR_LINE_CONFIDENCE))continue;
-      const heights=line.words.map(w=>w.y1-w.y0).sort((a,b)=>a-b),own=line.rowHeight||heights[Math.floor(heights.length/2)]*1.3,even=commonRow&&line.words.length>=3&&Math.abs(ink(source)-commonInk)<=commonInk*.12&&Math.abs(own-commonRow)<=commonRow*.45,size=(even?commonRow:own)/scale;
+      const heights=line.words.map(w=>w.y1-w.y0).sort((a,b)=>a-b),own=line.rowHeight||heights[Math.floor(heights.length/2)]*1.3,even=commonRow&&line.words.length>=3&&Math.abs(ink(line)-commonInk)<=commonInk*.12&&Math.abs(own-commonRow)<=commonRow*.45,size=(even?commonRow:own)/scale;
       if(!(size>0))continue;
       const at=x=>{const b=line.baseline;if(b&&b[2]!==b[0])return (b[1]+(b[3]-b[1])*(x-b[0])/(b[2]-b[0]))/scale;return Math.max(...line.words.map(w=>w.y1))/scale;};
       // OCR has already put the words of a line together: they stay one run
       // (a monospaced slide's word spaces are wider than the PDF rule allows),
       // split only at a gap of more than one and a half ems (a second column).
       // A "|" before lower-case letters is an l ("|ast layer"), not math.
-      const words=line.words.map((w,i)=>{let text=String(w.text||'').trim().replace(/^\|(?=\p{Ll}{2,})/u,'l');const next=line.words[i+1];if((i===0&&OCR_BULLET.test(text)||i>0&&(w.x0-line.words[i-1].x1)/scale>size*1.5&&OCR_BULLET_WITHIN.test(text))&&next&&(next.x0-w.x1)/scale>size*.5)text='•';return {...w,text,raw:String(w.text||'').trim()};}).filter(w=>w.text);
+      // A mark OCR could not read ("®e", "ee" at under 60), or read as a sign ("®" after a drawing's words), is a bullet
+      // where it stands in the page's column of bullets, small, before a gap: taken for math it opened its line with a
+      // drawing, and the item's lines came apart.
+      const inColumn=(w,text)=>(w.confidence<60&&text.length<=3||OCR_BULLET.test(text))&&(w.x1-w.x0)/scale<=size*.9&&bulletColumns.some(x=>Math.abs(x-w.x0/scale)<=size*.3);
+      const words=line.words.map((w,i)=>{let ring=false,text=String(w.text||'').trim().replace(/^\|(?=\p{Ll}{2,})/u,'l');const next=line.words[i+1];if((i===0&&(OCR_BULLET.test(text)||inColumn(w,text))||i>0&&(w.x0-line.words[i-1].x1)/scale>size*1.5&&(OCR_BULLET_WITHIN.test(text)||inColumn(w,text)))&&next&&(next.x0-w.x1)/scale>size*.5){ring=i===0&&/^[oO°◦○]$/.test(text)&&w.x0/scale>=firstLevel+size*.8;text='•';}return {...w,text,raw:String(w.text||'').trim(),...(ring?{ring:true}:{})};}).filter(w=>w.text);
       // Math (see ocrMath): a line that is a formula is left to the picture; in a sentence it is a placeholder.
       const code=CODE_START.test(words.map(w=>w.text).join(' ').replace(/^•\s*/,''));
       const math=page&&!code?ocrMath(words):words.map(()=>false),first=words.findIndex(w=>w.text!=='•');
-      if(math[first]&&words.filter((w,i)=>!math[i]&&/\p{L}{2,}/u.test(w.text)).length<=2)continue;
+      // A line that opens with math and holds two words or fewer is a formula's line, left to the picture, unless it
+      // opens a paragraph: a line of text stands right under it, at its left edge ("σ₀ is fixed: SIGMA0 = 0.1," over
+      // "line 14 of the Step 1 cell."). Left out, the paragraph was translated from its second line on, and its first
+      // stayed on the page over the translation. (Under a line of text it stays a formula: a display under its sentence.)
+      const formulaLine=math[first]&&words.filter((w,i)=>!math[i]&&/\p{L}{2,}/u.test(w.text)).length<=2;
       words.forEach((w,i)=>{w.math=math[i];});
       const groups=[];for(const w of words){const last=groups.at(-1),prev=last?.at(-1);if(prev&&(w.x0-prev.x1)/scale<=size*1.5&&!(prev.text==='•'))last.push(w);else groups.push([w]);}
+      // A sign read for certain that stands alone between words ("θ = all weights …": the "=", "kl = -8.5 * torch.sum":
+      // "=" and "*"; a Greek letter OCR itself gave) is that character, as text: cut from the picture it came out as a
+      // small image in the translation's line, heavier and lower than the type around it. A sign beside a symbol that
+      // was not read (the θ before it) is part of that formula and stays in its picture.
+      // So is a number in its brackets after a word ("(line 7):", "(line 4) and"): a place in the text, no argument of a
+      // function (ocrMathWord takes "7)" for the end of "f(7)").
+      const plainSign=w=>w.confidence>=80&&/^(?:[=+\-−*/×·<>≤≥≈~→←⇒]|[α-ωΑ-Ω]|\(?\d{1,4}\)[,.:;]?)$/u.test(String(w.text));
       // Math that ends a run reaches up to two ems further (short of the next run), and within a run up to
       // 0.6 em (short of the next word): OCR often leaves its last glyphs unread (a closing bracket, a
       // final ε), which are cut with it (to their ink) and covered.
-      const textOf=(group,reach)=>{const out=[];let extra=0;for(let i=0;i<group.length;){if(!group[i].math){out.push(group[i++].text);continue;}let j=i;while(j<group.length&&group[j].math)j++;const span=group.slice(i,j),x0=Math.min(...span.map(w=>w.x0)),y0=Math.min(...span.map(w=>w.y0)),y1=Math.max(...span.map(w=>w.y1));let x1=Math.max(...span.map(w=>w.x1));if(j===group.length){extra=Math.max(0,Math.min(size*2*scale,reach-x1));x1+=extra;}else x1=Math.max(x1,Math.min(x1+size*.6*scale,group[j].x0-size*.15*scale));out.push(graphicToken(page,x0/scale,y0/scale,(x1-x0)/scale,(y1-y0)/scale));i=j;}return {text:out.join(' '),extra:extra/scale};};
+      const textOf=(group,reach)=>{const out=[];let extra=0;for(let i=0;i<group.length;){if(!group[i].math){out.push(group[i++].text);continue;}let j=i;while(j<group.length&&group[j].math)j++;const span=group.slice(i,j);if(span.every(plainSign)){out.push(...span.map(w=>w.text));i=j;continue;}const x0=Math.min(...span.map(w=>w.x0)),y0=Math.min(...span.map(w=>w.y0)),y1=Math.max(...span.map(w=>w.y1));let x1=Math.max(...span.map(w=>w.x1));if(j===group.length){extra=Math.max(0,Math.min(size*2*scale,reach-x1));x1+=extra;}else x1=Math.max(x1,Math.min(x1+size*.6*scale,group[j].x0-size*.15*scale));out.push(graphicToken(page,x0/scale,y0/scale,(x1-x0)/scale,(y1-y0)/scale));i=j;}return {text:out.join(' '),extra:extra/scale};};
+      // A few words with other things of their line on both sides, more than an em and a half off (a formula, a
+      // label, a drawing: "q(x_t | x_{t-1})   one forward step   N(…)"), are a cell of a row. Rows of such cells are
+      // not one paragraph ("one forward step" / "jump to step t−1" / "jump to step t" came out as one sentence).
+      // The line as OCR gave it is asked: strokes read too poorly to keep (ocrKept) still stood there.
+      const cell=(group,index)=>{
+        if(group.length>6||group[0].text==='•'||index>0&&groups[index-1].length===1&&groups[index-1][0].text==='•')return false;
+        const x0=Math.min(...group.map(w=>w.x0)),x1=Math.max(...group.map(w=>w.x1)),off=size*1.5*scale,other=w=>!OCR_BULLET.test(String(w.text||'').trim());
+        return source.words.some(w=>other(w)&&w.x1<x0-off)&&source.words.some(w=>other(w)&&w.x0>x1+off);
+      };
       groups.forEach((group,index)=>{
         const next=groups[index+1],{text,extra}=textOf(group,next?next[0].x0-size*.5*scale:Infinity);
         const x0=Math.min(...group.map(w=>w.x0)),x1=Math.max(...group.map(w=>w.x1))+extra*scale,baseline=at((x0+x1)/2);
         // The box covers the words' ink as read, whatever the baseline estimate.
         const top=Math.min(baseline-size*.8,Math.min(...group.map(w=>w.y0))/scale),bottom=Math.max(top+size,Math.max(...group.map(w=>w.y1))/scale);
-        const run={x:x0/scale,y:top,width:(x1-x0)/scale,height:bottom-top,fontSize:size,baseline,text,fontName:'ocr',ocr:true};
+        const run={x:x0/scale,y:top,width:(x1-x0)/scale,height:bottom-top,fontSize:size,baseline,text,fontName:'ocr',ocr:true,...(text==='•'&&group[0].ring?{ring:true}:{}),...(cell(group,index)?{cell:true}:{})};
         // Only lines of words are taken: a label in a picture ("Bird", "which
         // color?", an axis title) stays drawn; a bullet keeps its line, and the
         // text after a bullet (one read as a letter or ring, not a dash: a
@@ -834,7 +989,9 @@
         const words=(run.text.match(/\p{L}{2,}/gu)||[]).length,bulleted=index>0&&groups[index-1].length===1&&groups[index-1][0].text==='•',item=index>0&&groups[index-1].length===1&&groups[index-1][0].text==='•'&&OCR_BULLET_WITHIN.test(groups[index-1][0].raw)||/^\d{1,2}[.)]$/.test(group[0].text)&&group.length>1;
         // A bullet with nothing after it on its line (a slide's rule read as a dash) is no item.
         if(run.text==='•'&&index===groups.length-1)return;
-        if(run.text==='•'||words)lineRuns.push({run,bulleted,prose:run.text==='•'||words>=3||item&&words>=1});
+        // The same for a run that opens with math after a drawing's words on its line ("Linear, —-— σ₀ is fixed: …").
+        const formula=formulaLine||group[0].math&&words<=2;
+        if(run.text==='•'||words){const entry={run,bulleted,formula,prose:!formula&&(run.text==='•'||words>=3||item&&words>=1)};if(bulleted&&lineRuns.at(-1)?.run.text==='•')lineRuns.at(-1).item=entry;lineRuns.push(entry);}
       });
     }
     // A line just under a long line of text, starting at or just inside its
@@ -845,10 +1002,20 @@
     // baseline down). A label under a short label (a picture's "pose," /
     // "size,") is not.
     // Text after a bullet starts an item: it is no paragraph's end.
-    for(const {run,prose,bulleted} of lineRuns.sort((a,b)=>a.run.y-b.run.y)){
+    const beside=(a,b)=>Math.abs(a.fontSize-b.fontSize)<=Math.max(a.fontSize,b.fontSize)*.25&&Math.abs(a.x-b.x)<=Math.max(a.fontSize,b.fontSize)*3.5;
+    const under=(run,r)=>r.y>run.y&&r.y-(run.y+run.height)<=Math.max(r.fontSize,run.fontSize)*.9&&beside(run,r)&&r.width>=r.fontSize*8;
+    for(const {run,prose,bulleted,formula} of lineRuns.sort((a,b)=>a.run.y-b.run.y)){
+      // A formula's line with words: kept as the paragraph's line only when a line of text follows right under it.
+      if(formula){if(lineRuns.some(o=>o.prose&&o.run.text!=='•'&&under(run,o.run)))runs.push(run);continue;}
       const above=run.text==='•'||bulleted?null:runs.filter(r=>r.text!=='•'&&r.y<run.y&&run.y-(r.y+r.height)<=Math.max(r.fontSize,run.fontSize)*.9&&Math.abs(r.fontSize-run.fontSize)<=Math.max(r.fontSize,run.fontSize)*.25&&run.x>=r.x-r.fontSize*.6&&run.x<=r.x+r.fontSize*3.5&&r.width>=r.fontSize*12).sort((a,b)=>b.y-a.y)[0];
       if(above)runs.push({...run,fontSize:above.fontSize,baseline:Math.min(run.baseline,above.baseline+above.fontSize*1.6)});else if(prose)runs.push(run);
     }
+    // A bullet stands with its item: where the text after it was not kept (a drawing's strokes read as "- Ou 1 0 1"),
+    // the mark goes too. It stood alone in the translation, a dot in the middle of the drawing.
+    const lone=new Set(lineRuns.filter(e=>e.run.text==='•'&&!(e.item&&runs.some(r=>r===e.item.run||r.text===e.item.run.text&&r.x===e.item.run.x&&r.y===e.item.run.y))).map(e=>e.run));
+    if(lone.size)for(let i=runs.length-1;i>=0;i--)if(lone.has(runs[i]))runs.splice(i,1);
+    // A second-level item's mark is a ring from here on (it was a bullet above, where the rules read bullets).
+    for(const run of runs)if(run.ring){if(run.text==='•')run.text='◦';delete run.ring;}
     return runs;
   }
   // A tall brace or bracket drawn from a math font's extension pieces comes
@@ -918,6 +1085,30 @@
     const stacked=stackedGlyphs(input);
     const runs=resizedRuns(input.filter(run=>!drawnRule(run)&&!stacked.has(run))),lines=[],gutters=columnGutters(runs);
     const separated=(a,b)=>gutters.some(g=>Math.max(a.baseline,b.baseline)>=g.top&&Math.min(a.baseline,b.baseline)<=g.bottom+Math.max(a.fontSize,b.fontSize)&&((a.x+a.width<=g.right&&b.x>=g.left&&a.x<b.x)||(b.x+b.width<=g.right&&a.x>=g.left&&b.x<a.x)));
+    // Two cells of a table's row set close ("run" | "kept", "seed" | "(0, 0)": a column set to the right beside one set
+    // to the left) are no one line. On two other rows or more a piece ends where the left piece ends and the next
+    // starts where the right piece starts, after a gap of its own: the two columns' edges. The left piece holds a
+    // word, both are short (a cell's few words), with more than a word space between, and the left one is no list
+    // marker and no "Label:". Not in a typewriter face (code lines up by its columns). Words set as runs of their
+    // own in justified prose share no such pair of edges row after row.
+    const cellStarts=new Map(),begins=o=>!runs.some(q=>q!==o&&Math.abs(q.baseline-o.baseline)<o.fontSize*.3&&q.x<o.x&&o.x-(q.x+q.width)<o.fontSize*.55);
+    const columnEdge=(left,right)=>{
+      const end=left.x+left.width,key=Math.round(end*2)+':'+Math.round(right.x*2)+':'+Math.round(right.baseline);
+      if(!cellStarts.has(key)){
+        const row=o=>Math.round(o.baseline),other=o=>Math.abs(o.baseline-right.baseline)>right.fontSize*.5&&Math.abs(o.baseline-right.baseline)<right.fontSize*14;
+        const starts=new Set(runs.filter(o=>other(o)&&Math.abs(o.x-right.x)<=.6&&begins(o)).map(row)),ends=new Set(runs.filter(o=>other(o)&&Math.abs(o.x+o.width-end)<=.8).map(row));
+        cellStarts.set(key,[...starts].filter(r=>ends.has(r)).length>=2);
+      }
+      return cellStarts.get(key);
+    };
+    const cellEdge=(l,run)=>{
+      const size=Math.max(l.fontSize,run.fontSize),[left,right]=run.x>=l.x+l.width-1.5?[l,run]:l.x>=run.x+run.width-1.5?[run,l]:[null,null];
+      if(!left||left.mono||right.mono||right.x-(left.x+left.width)<size*.55)return false;
+      const words=piece=>String(piece.parts?piece.parts.map(p=>p.text).join(' '):piece.text).trim(),before=words(left),after=words(right);
+      if(!/\p{L}{2}/u.test(before)||before.split(/\s+/).length>3||before.length>24||/:$/.test(before)||/^(?:[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔–—-]|\(?\d{1,3}[.)]|\[\d{1,3}\]|[a-zA-Z][.)])$/.test(before))return false;
+      if(after.split(/\s+/).length>3||after.length>24)return false;
+      return columnEdge(left,right);
+    };
     // Seed lines with substantial text runs; single glyphs (math symbols,
     // superscripts) join afterwards, so an odd-sized or shifted symbol can
     // never split a physical line into two fragments.
@@ -928,7 +1119,7 @@
         // Ordinary word spaces are narrow. A larger allowance is only for
         // superscripts, never two body runs on either side of a column gutter.
         const gap=size*(ratio<.7?1.4:.8);
-        return !separated(l,run)&&Math.abs(l.baseline-run.baseline)<=size*.5&&run.x<=l.x+l.width+gap&&run.x+run.width>=l.x-gap&&ratio>=.45;
+        return !separated(l,run)&&!cellEdge(l,run)&&Math.abs(l.baseline-run.baseline)<=size*.5&&run.x<=l.x+l.width+gap&&run.x+run.width>=l.x-gap&&ratio>=.45;
       });
       if(!line){lines.push({...run,parts:[run]});continue;}
       line.parts.push(run);
@@ -940,6 +1131,19 @@
     // the entry text) belongs to the entry on its baseline.
     // A bullet ("•") set apart from its item text is a list marker too.
     const marker=l=>/^\s*(?:\[\d{1,3}\]|\d{1,3}\.|[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔])\s*$/.test(l.parts.map(p=>p.text).join(''));
+    // A dash set apart before its text is a slide's second-level mark ("– Pair of input features and labels" under
+    // "• Data: (x, y)") where nothing stands within three ems left of it on its line (a table's "–" cell has its row's
+    // cells there) and the page has a bullet, or another such dash at its left edge. Unjoined, the dash went to the
+    // end of the paragraph above and its text stood as a paragraph of its own.
+    const glyphMarker=l=>/^\s*[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔]\s*$/.test(l.parts.map(p=>p.text).join('')),dashOnly=l=>l.parts.length===1&&/^\s*[‒–—―]\s*$/.test(l.parts[0].text);
+    // The dash may already be on its text's line (a gap under 0.8 em): then its first piece is the dash alone, 0.4 em
+    // or more before a letter.
+    // A number may open the item ("‒ 28 x 28 pixels") on a page with bullets; a table's "– / 87.0" opens with a sign.
+    const bulleted=lines.some(l=>glyphMarker(l)||/^\s*[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔]\s/.test([...l.parts].sort((a,b)=>a.x-b.x).map(p=>p.text).join(''))),dashText=t=>/^\s*[\p{L}(“"']/u.test(t)||/^\s*\d/.test(t)&&bulleted;
+    const dashFirst=l=>{if(l.parts.length<2)return false;const [a,b]=[...l.parts].sort((p,q)=>p.x-q.x);return /^\s*[‒–—―]\s*$/.test(a.text)&&b.x-a.x-a.width>=l.fontSize*.4&&dashText(b.text);};
+    const dashCandidates=lines.filter(l=>(dashOnly(l)||dashFirst(l))&&!lines.some(o=>o!==l&&Math.abs(o.baseline-l.baseline)<Math.max(o.fontSize,l.fontSize)*.3&&o.x+o.width<=l.x+1&&l.x-o.x-o.width<=l.fontSize*3));
+    const dashes=new Set(dashCandidates.filter(l=>bulleted||dashCandidates.some(o=>o!==l&&Math.abs(o.x-l.x)<=l.fontSize*.3)));
+    for(const l of [...dashes])if(!dashOnly(l)){l.dashed=true;dashes.delete(l);}
     // A bare number in its own column ("1", Lancet) opens a reference entry
     // when the line beside it starts like one ("Taitt HE.", "Donovan JL,",
     // "Van Calster B,", "National Cancer Institute …,"); margin line numbers
@@ -955,18 +1159,19 @@
     // far apart never make one line, as when lines are first built.
     const touches=(b,line)=>{
       const size=Math.max(b.fontSize,line.fontSize);
-      if(Math.min(b.fontSize,line.fontSize)<size*.45||separated(b,line)||Math.abs(b.baseline-line.baseline)>=size*.3)return false;
+      if(Math.min(b.fontSize,line.fontSize)<size*.45||separated(b,line)||cellEdge(b,line)||Math.abs(b.baseline-line.baseline)>=size*.3)return false;
       const [left,right]=line.x>=b.x?[b,line]:[line,b];
       // An entry may open with a year or a number before its words
       // ("2. | 2020 Antibacterial Agents in Clinical …", a WHO report).
       // A bullet glyph opens an item whatever it starts with ("• 3x3 filters …").
-      const opens=marker(left)&&left.parts.length===1?/^\s*[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔]\s*$/.test(lead(left))?/^\W*[\p{L}\p{N}]/u:/^\W*(?:\p{L}|\d{1,4}\s+\p{L}{2})/u:/^\W*\p{L}/u;
+      const glyph=left.parts.length===1&&(glyphMarker(left)||dashes.has(left)),opens=(marker(left)||glyph)&&left.parts.length===1?dashes.has(left)?{test:dashText}:glyph?/^\W*[\p{L}\p{N}]/u:/^\W*(?:\p{L}|\d{1,4}\s+\p{L}{2})/u:/^\W*\p{L}/u;
       // A field label and its value set in two columns ("Received:" | "March 27, 2023").
       const field=left.parts.length<=2&&/^\s*\p{Lu}[\p{L} ]{1,30}:\s*$/u.test(lead(left))&&/^\W*[\p{L}\p{N}]/u.test(lead(right));
       if(field&&right.x-left.x-left.width<=size*2)return true;
-      return right.x-left.x-left.width<=size*(((marker(left)||bare(left)&&entry(lead(right)))&&left.parts.length===1||label(left))&&opens.test(lead(right))&&right.width>right.fontSize*4?3:.8);
+      // A bullet or such a dash takes its item however short ("• Goal", "– etc."); a number needs four ems of text.
+      return right.x-left.x-left.width<=size*(((marker(left)||glyph||bare(left)&&entry(lead(right)))&&left.parts.length===1||label(left))&&opens.test(lead(right))&&(glyph||right.width>right.fontSize*4)?3:.8);
     };
-    const join=(into,line)=>{const numbered=[into,line].some(l=>bare(l)&&l.parts.length===1);absorb(into,line);if(numbered)into.numbered=true;};
+    const join=(into,line)=>{const numbered=[into,line].some(l=>bare(l)&&l.parts.length===1),dashed=!into.dashed&&[[into,line],[line,into]].some(([a,b])=>dashes.has(a)&&a.x<b.x&&dashText(lead(b)));absorb(into,line);if(numbered)into.numbered=true;if(dashed){into.dashed=true;dashes.delete(into);dashes.delete(line);}};
     // A joined line can reach one placed before it on the other side
     // ("times is denoted as T = {0, 1" + ", . . . , T" + "max} where …"),
     // so each join is followed by any others it now touches.
@@ -1112,12 +1317,18 @@
       parts.forEach((p,i,a)=>{const kind=script(p),sep=gap(p,i,a);if(kind!==open){if(open)rich+=`</${open}>`;rich+=sep;if(kind)rich+=`<${kind}>`;open=kind;}else rich+=sep;rich+=kind?p.text.trim():p.text;});
       if(open)rich+=`</${open}>`;
       let boldPrefix=0;for(const p of parts){if(!(p.bold||p.heavy))break;boldPrefix+=p.text.length+1;}
+      // The line as runs of one face (bold or not, typewriter or not), for the words a paragraph sets apart (marksOf).
+      // A script keeps the face of the word it stands by.
+      const faces=[];
+      parts.forEach((p,i,a)=>{const last=faces.at(-1),strong=Boolean(p.strong),mono=Boolean(p.mono),italic=Boolean(p.italic),piece=gap(p,i,a)+p.text;
+        if(last&&(script(p)||last.strong===strong&&last.mono===mono&&last.italic===italic)){last.text+=piece;last.width=p.x+p.width-last.x;}
+        else faces.push({strong,mono,italic,text:piece,x:p.x,y:line.y,width:p.width,height:line.height});});
       // The baseline where the line ends: an OCR line wanders, and a piece set
       // after its end ("Qa = " | "gXh2") follows the end, not the start.
       const last=parts.reduce((a,b)=>b.x+b.width>a.x+a.width?b:a);
       // A list item's bullet and where its text starts after it (the item's hanging indent).
       const bulletGap=parts.length>1&&/^\s*[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔]\s*$/.test(parts[0].text)?parts[1].x-parts[0].x:0;
-      return {...line,...(bulletGap>0?{bulletGap}:{}),endBaseline:last.baseline,bold:share(parts,'bold')>.6,heavy:share(parts,'heavy')>.8,serif:share(parts,'serif')>.5,startsBold:Boolean(parts[0].bold||parts[0].heavy),boldPrefix:Math.min(boldPrefix,text.length),text,...(rich!==text?{rich}:{})};
+      return {...line,...(bulletGap>0?{bulletGap}:{}),endBaseline:last.baseline,bold:share(parts,'bold')>.6,heavy:share(parts,'heavy')>.8,serif:share(parts,'serif')>.5,startsBold:Boolean(parts[0].bold||parts[0].heavy),boldPrefix:Math.min(boldPrefix,text.length),text,...(rich!==text?{rich}:{}),...(faces.some(s=>s.strong||s.mono||s.italic)?{faces}:{})};
     });
   }
   // An indented line after a short or sentence-ending line opens a paragraph
@@ -1171,7 +1382,7 @@
     // An appendix letter is a number too where it stands left of the text ("E" | "Coarse To Fine …").
     const last=b.lines.at(-1);
     if(first&&(letter(line.text)&&line.x<b.x-line.fontSize||letter(last.text)&&line.x>last.x+line.fontSize))return true;
-    if(first&&bulletLine.test(String(line.text)))return true;
+    if(first&&(bulletLine.test(String(line.text))||line.dashed))return true;
     return Boolean(first&&listMarker.test(String(line.text))&&listMarker.test(String(first.text))&&line.x<=first.x+line.fontSize*.5);
   }
   // A list item's wrapped lines sit under its text (hanging indent). A wrapped
@@ -1183,7 +1394,9 @@
     // An author–year reference ("Azcarate, S.M., …, 2021. Data handling")
     // runs on in lines indented under its first.
     if(first&&authorYear(first.text)&&line.x>first.x+line.fontSize*.5&&line.x-first.x<=line.fontSize*3.5)return true;
-    if(bulletLine.test(String(line.text)))return false;
+    // A line that opens with a second-level dash (textLines: dashed) is an item of its own, with its lines under it.
+    if(bulletLine.test(String(line.text))||line.dashed)return false;
+    if(first?.dashed&&line.x>first.x+line.fontSize*.5&&line.x-first.x<=line.fontSize*3.5)return true;
     return Boolean(first&&listMarker.test(String(first.text))&&(line.x>first.x+line.fontSize*.5||!listMarker.test(String(line.text))&&line.x>first.x)&&line.x-first.x<=line.fontSize*3.5);
   }
   function runInHeading(line){
@@ -1200,18 +1413,23 @@
     const flush=inner.filter(l=>right-(l.x+l.width)<=Math.max(1.5,size*.25)).length;
     const justify=lines.length>=3&&flush>=inner.length*.8;
     const steps=lines.slice(1).map((l,i)=>(l.baseline??l.y)-(lines[i].baseline??lines[i].y)).filter(d=>d>size*.8&&d<size*2.2).sort((x,y)=>x-y);
-    const style={serif,align:justify?'justify':'start'};
+    // Lines set about one middle (a box's label over two lines, a centred notice): their middles agree and their left
+    // edges do not. One line alone is centred when the line above or below it shares its middle (b.centred, paragraphs).
+    const middles=lines.map(l=>l.x+l.width/2),centre=Boolean(b.centred)||lines.length>=2&&Math.max(...middles)-Math.min(...middles)<=Math.max(2,size*.5)&&Math.max(...lines.map(l=>l.x))-Math.min(...lines.map(l=>l.x))>=size;
+    const style={serif,align:centre?'center':justify?'justify':'start'};
     if(steps.length)style.linePitch=steps[Math.floor(steps.length/2)];
     if(b.label)style.label=b.label===true?'field':b.label;
     // The source's first-line indent, reproduced in the translation.
     const indent=lines.length>=2?lines[0].x-Math.min(...lines.map(l=>l.x)):0;
-    if(indent>=size*.3&&indent<=size*4)style.indent=indent;
+    if(!centre&&indent>=size*.3&&indent<=size*4)style.indent=indent;
     // A hanging indent (wrapped lines under the entry text, as in references).
     const hang=lines.length>=2?Math.min(...lines.slice(1).map(l=>l.x))-lines[0].x:0;
-    if(hang>=size*.3&&hang<=size*4)style.hang=hang;
+    if(!centre&&hang>=size*.3&&hang<=size*4)style.hang=hang;
     // A bulleted item hangs under its text whether or not the source item wraps: by the wrapped
     // lines' place, else by where its text starts after the bullet, else by 1.4em. It is set
     // ragged: a short item's few Korean words, justified, stand far apart.
+    // A second-level item (textLines: dashed) keeps its dash and stands at its own left edge.
+    if(lines[0].dashed){style.dashed=true;style.align='start';}
     if(/^\s*[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔]\s/.test(String(lines[0].text))){style.bullet=true;style.align='start';if(!style.hang){const gap=lines[0].bulletGap||0;style.hang=gap>=size*.6&&gap<=size*4?gap:size*1.4;}delete style.indent;}
     // A bold caption title ("Fig 2. Estimated growth curves.") stays bold.
     const caption=/^(?:fig(?:ure)?\.?|table)\s*[A-Z]?\d+[a-z]?[.:]?/i.exec(String(lines[0].text).trim());
@@ -1219,15 +1437,20 @@
     if(lines.every(l=>l.heavy))style.heavy=true;
     return style;
   }
-  function headingLine(line,median,body=median){
+  // prose(size): whether the page sets sentences at that size (paragraphs: two lines or more that end a sentence or
+  // run to nine words). A slide's text is larger than its code and table cells, which are most of its lines: by size
+  // alone the first line of each wrapped sentence ("Red: it came from a" / "parameter.") read as a heading, was set
+  // bold whole and stood apart from its second line. A bulleted item is an item, whatever its size or face.
+  function headingLine(line,median,body=median,prose=null){
     const text=String(line.text).trim();
+    if(/^[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔]\s/.test(text))return false;
     // A bullet or a dash alone (a slide's "•" kept as PDF text over a picture) heads nothing.
     return !formulaOnly(line)&&text.length<240&&/[\p{L}\p{N}]/u.test(text)&&(
       // By size a heading is larger than most lines and than the body text:
       // many small table cells make body lines larger than most lines. A
       // line that starts in lower case or breaks a word ("mortality was …",
       // "… top-1 ac-") continues a paragraph.
-      (line.fontSize>median*1.5||line.fontSize>median*1.2&&text.split(/\s+/).length<=8&&!/[.!?;:]$/.test(text))&&line.fontSize>body*1.05&&!/^\p{Ll}/u.test(text)&&!/\p{L}-$/u.test(text)||
+      (line.fontSize>median*1.5||line.fontSize>median*1.2&&text.split(/\s+/).length<=8&&!/[.!?;:]$/.test(text))&&line.fontSize>body*1.05&&!/^\p{Ll}/u.test(text)&&!/\p{L}-$/u.test(text)&&!(prose&&prose(line.fontSize))||
       /^(?:\d+(?:\.\d+)*[. ]+)?(?:abstract|author summary|introduction|background|materials and methods|methods|results(?: and discussion)?|discussion|conclusions?|supporting information|acknowledg(?:e)?ments|references|초록|저자 요약|서론|결론)$/i.test(text)|| // i18n:keep — reads Korean headings
       // A numbered line in ordinary case ending on a joining word ("… complex
       // and") or breaking a word ("2. A second approach … de-") is a list
@@ -1238,6 +1461,9 @@
   }
   function paragraphs(lines,pageWidth,pageHeight,index){
     const median=[...lines].map(l=>l.fontSize).sort((a,b)=>a-b)[Math.floor(lines.length/2)]||12;
+    // The sizes this page sets sentences in (headingLine).
+    const endsOrRuns=l=>{const t=String(l.text).trim(),words=t.split(/\s+/).length;return /\p{Ll}/u.test(t)&&(words>=9||words>=3&&/[.!?]["'”’)\]]*$/.test(t));};
+    const proseSizes=new Map(),proseSize=size=>{const key=Math.round(size*10);if(!proseSizes.has(key))proseSizes.set(key,lines.filter(l=>Math.abs(l.fontSize-size)<size*.05&&endsOrRuns(l)).length>=2);return proseSizes.get(key);};
     // The body size is the size of most characters, not of most lines.
     const body=(()=>{const sorted=[...lines].sort((a,b)=>a.fontSize-b.fontSize),total=sorted.reduce((n,l)=>n+String(l.text).length,0);let seen=0;for(const l of sorted){seen+=String(l.text).length;if(seen*2>=total)return l.fontSize;}return median;})();
     const abstractLine=lines.find(l=>/^abstract$/i.test(l.text.trim()));
@@ -1268,7 +1494,7 @@
       // An equation's number set at the margin on its baseline ("… + higher order terms.     (12)") is a line of its own here.
       const equationNumber=lines.some(o=>o!==line&&/^\s*\(\d{1,3}[a-z]?\)\s*$/.test(o.text)&&o.x>line.x+line.width&&Math.abs((o.baseline??o.y)-(line.baseline??line.y))<line.fontSize*.6);
       const math=formulaOnly({...line,text:repairGlyphs(line.text),equationNumber});
-      const heading=headingLine(line,median,body)&&!(abstractLine&&line.y<abstractLine.y&&line.fontSize<abstractLine.fontSize);
+      const heading=headingLine(line,median,body,proseSize)&&!(abstractLine&&line.y<abstractLine.y&&line.fontSize<abstractLine.fontSize);
       // A bold "Label:" opens a new metadata field (Citation:, Received: …),
       // and a bold run-in heading ("Bayesian inference.") a new paragraph.
       const field=fieldLabel(line),runIn=runInHeading(line);
@@ -1315,9 +1541,34 @@
       // are shorter), does not end the sentence, and this one goes on in lower case.
       // Translated apart, each half took its own size.
       const centred=b=>{const last=b.lines.at(-1),left=line.x-last.x,right=last.x+last.width-(line.x+line.width);return Math.abs(left-right)<=line.fontSize*.5&&Math.abs(left)>=line.fontSize*2&&!/[.?!:;]["'”’)\]]*\s*$/.test(last.text)&&/^\s*\p{Ll}{2,}/u.test(line.text)&&!/@|:\/\/|^\s*www\./.test(line.text)&&String(last.text).trim().length>=30;};
+      // A line break the type did not need: the next line's first word would still have fit after the line above, so
+      // the line was ended on purpose (a table of contents' entries, the lines of an address, a slide's labels
+      // "Coverage" / "Taint" / "More Analyses") and each line is a paragraph of its own. Only for a line that starts
+      // at the line above's own edge with a capital or an entry's number ("2. …"; a value under its column head is no entry), after a line that does not stop in mid-phrase. How far
+      // the line could have run: to the line that starts beside it (the next column, a cell), else, when the lines at
+      // this edge around it are all labels (four words or fewer), to the page's right margin (as wide as its left one,
+      // or where the page's text ends, whichever is further), else as far as the widest of them (prose set ragged:
+      // its other lines say how wide the column is).
+      const forcedBreak=b=>{
+        const last=b.lines.at(-1),size=line.fontSize,prev=String(last.text).trim(),next=String(line.text).trim();
+        // Two cells of a picture's rows (ocrRuns: cell), one under the other, are two entries.
+        if(last.cell&&line.cell)return true;
+        // A title set over two lines and a caption under its label ("Table 3" / "Results of …", a figure's bold title
+        // over its description) are one paragraph each, as they were: their lines are ended by design too.
+        if(b.heading||heading||/^\s*(?:fig(?:ure)?\.?|table|scheme|algorithm)\s*[A-Z]?\d/i.test(String(b.text)))return false;
+        if(Math.abs(last.x-line.x)>Math.max(2,size*.3)||!/^(?:\p{Lu}|\d{1,3}[.)]\s+\S)/u.test(next)||/[,;:\-–—(\[&+\/]$/.test(prev)||/\b(?:and|or|of|the|a|an|to|in|for|with|by|on|at|from|as|that|which|is|are|was|were|be|between|than|into|via|per)$/i.test(prev))return false;
+        const words=t=>String(t).trim().split(/\s+/).length,word=next.split(/\s+/)[0],wordWidth=line.width*Math.min(1,(word.length+1)/Math.max(1,next.length));
+        const top=last.y-size*6,bottom=line.y+line.height+size*6,near=o=>o.y<bottom&&o.y+o.height>top;
+        // Beside: on the two lines' own rows (a line further down, a slide's footer, is not beside them).
+        const beside=lines.filter(o=>o!==last&&o!==line&&o.y<line.y+line.height+size&&o.y+o.height>last.y-size&&o.x>last.x+last.width+size*.5).map(o=>o.x-size);
+        const edge=lines.filter(o=>near(o)&&Math.abs(o.x-line.x)<=Math.max(2,size*.3)&&Math.abs(o.fontSize-size)<size*.12);
+        const labels=edge.every(o=>words(o.text)<=4&&String(o.text).trim().length<=32);
+        const reach=Math.min(...beside,labels?Math.max(pageWidth-Math.min(...lines.map(o=>o.x)),...lines.map(o=>o.x+o.width)):Math.max(...edge.map(o=>o.x+o.width)));
+        return last.x+last.width+size*.3+wordWidth+size*.5<=reach;
+      };
       const joins=aligned=>b=>!paragraphStart(b,line)&&!listItemStart(b,line)&&!tableRow(b)&&!cell(b)&&(!heading&&!b.heading||runsOn(b)||heading&&b.heading&&line.fontSize>median*1.45)&&(!math||finishes(b))&&!b.formulaLike&&aligned(b)&&Math.abs(b.fontSize-line.fontSize)<line.fontSize*.12&&(line.baseline??line.y)-(b.lastBaseline??b.y)>line.fontSize*.55&&(line.baseline??line.y)-(b.lastBaseline??b.y)<line.fontSize*1.7&&b.text.length+line.text.length<10000;
       // The usual alignment first; a centred continuation only when no block takes the line that way.
-      const paragraph=!field&&!runIn&&(blocks.slice().reverse().find(joins(b=>Math.abs(b.x-line.x)<Math.max(12,line.fontSize*1.3)||hangingLine(b,line)||indentedFirst(b,line)||besideCap(b,line)))||blocks.slice().reverse().find(joins(centred)));
+      const paragraph=!field&&!runIn&&(blocks.slice().reverse().find(joins(b=>(Math.abs(b.x-line.x)<Math.max(12,line.fontSize*1.3)||hangingLine(b,line)||indentedFirst(b,line)||besideCap(b,line))&&!forcedBreak(b)))||blocks.slice().reverse().find(joins(centred)));
       if(paragraph){if(runsOn(paragraph)&&!title(paragraph)&&line.width>=paragraph.width*.6)paragraph.heading=false;paragraph.text+='\n'+line.text;paragraph.rich+='\n'+(line.rich||line.text);const right=Math.max(paragraph.x+paragraph.width,line.x+line.width);paragraph.x=Math.min(paragraph.x,line.x);paragraph.width=right-paragraph.x;paragraph.height=Math.max(paragraph.bottom,line.y+line.height)-paragraph.y;paragraph.bottom=paragraph.y+paragraph.height;paragraph.lastBaseline=line.baseline??line.y;paragraph.lines.push(line);}
       else blocks.push({...line,rich:line.rich||line.text,bottom:line.y+line.height,lastBaseline:line.baseline??line.y,formulaLike:math,heading,label:field?'field':runIn?'runin':false,lines:[line]});
     }
@@ -1407,10 +1658,38 @@
     // down the left column before the right; never merge across the gutter.
     const footnote=b=>b.y>pageHeight*.85&&b.fontSize<body*.9;
     const ordered=[],pending=[],notes=[];
+    // Three or more columns: the left edges of column-sized blocks, those within a sixth of the page of one another
+    // taken as one column (a centred heading or an indented paragraph stays in its column), each column standing
+    // beside the next. Fewer, or columns that never stand side by side, and the region is read as one or two
+    // columns (split at the middle of the page), as before.
+    const columnStarts=list=>{
+      const starts=[];
+      for(const b of list.filter(b=>b.width>pageWidth*.15&&b.width<pageWidth*.45).sort((a,b)=>a.x-b.x)){
+        const last=starts.at(-1);if(last&&b.x-last.x<pageWidth*.18)last.blocks.push(b);else starts.push({x:b.x,blocks:[b]});
+      }
+      const beside=(g,h)=>g.blocks.some(a=>h.blocks.some(b=>a.y<b.bottom&&b.y<a.bottom));
+      return starts.length>=3&&starts.every((g,i)=>!i||beside(starts[i-1],g))?starts.map(g=>g.x):null;
+    };
     const flush=()=>{
-      const left=pending.filter(b=>b.x<pageWidth/2&&b.width>pageWidth*.22),right=pending.filter(b=>b.x>=pageWidth/2&&b.width>pageWidth*.22);
-      const columns=left.some(a=>right.some(b=>a.y<b.bottom&&b.y<a.bottom));
-      pending.sort((a,b)=>(columns?Number(a.x>=pageWidth/2)-Number(b.x>=pageWidth/2):0)||a.y-b.y||a.x-b.x);ordered.push(...pending);pending.length=0;
+      let starts=columnStarts(pending);const lead=[];
+      if(starts){
+        // Above the columns, a line with nothing beside it (a centred title or byline narrower than the page's
+        // middle half) comes first; so does the next, while one stands above the rest. Not so at the foot: a first
+        // column running on below the others is still read before them.
+        for(;;){
+          const top=pending.reduce((a,b)=>!a||b.y<a.y?b:a,null);
+          if(!top||pending.some(b=>b!==top&&b.y<top.bottom-1))break;
+          lead.push(top);pending.splice(pending.indexOf(top),1);
+        }
+        starts=columnStarts(pending)||starts;
+        const column=b=>{let i=0;while(i+1<starts.length&&b.x>=starts[i+1]-pageWidth*.02)i++;return i;};
+        pending.sort((a,b)=>column(a)-column(b)||a.y-b.y||a.x-b.x);
+      }else{
+        const left=pending.filter(b=>b.x<pageWidth/2&&b.width>pageWidth*.22),right=pending.filter(b=>b.x>=pageWidth/2&&b.width>pageWidth*.22);
+        const columns=left.some(a=>right.some(b=>a.y<b.bottom&&b.y<a.bottom));
+        pending.sort((a,b)=>(columns?Number(a.x>=pageWidth/2)-Number(b.x>=pageWidth/2):0)||a.y-b.y||a.x-b.x);
+      }
+      ordered.push(...lead,...pending);pending.length=0;
     };
     for(const b of blocks){if(footnote(b)){notes.push(b);continue;}if(b.width>pageWidth*.55){flush();ordered.push(b);}else pending.push(b);}flush();
     ordered.push(...notes);
@@ -1495,7 +1774,81 @@
       const over=a.x+a.width-b.x,rows=Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y);
       if(over>0&&over<=Math.min(a.fontSize,b.fontSize)&&rows>=Math.min(a.height,b.height)*.5&&b.x+b.width>a.x+a.width&&b.x-a.x>=a.width*.7)a.width=b.x-a.x;
     }
-    return ordered.map((b,i)=>({id:`p${index}-b${i}`,text:normalizeParagraph(b.text),...richField(b),...(b.inlineGraphic?{inlineGraphic:true}:{}),...(b.lines?.length>1&&b.lines.length<=6?{rows:b.lines.map(l=>[l.x,l.y,l.width,l.height].map(v=>Math.round(v*10)/10))}:{}),x:b.x,y:b.y,width:b.width,height:b.height,fontSize:b.fontSize,...paragraphStyle(b),kind:b.formulaLike?'formula':/^(fig(?:ure)?\.?|table)\s*[A-Z]?\d+[a-z]?\s*[.:|]/i.test(b.text)?'caption':footnote(b)?'footnote':b.heading?'heading':'body'}));
+    // One line over or under another whose middle it shares and whose left edge it does not (a box's two lines, each a
+    // paragraph of its own: "pick one," over "change it a little") is centred, and so is the other.
+    // Not a line that starts where another line near it starts: that one is set from the left (an entry of a list
+    // whose middle happens to fall under the line above's).
+    const single=b=>(b.lines?.length||1)===1&&!b.formulaLike;
+    const fromLeft=b=>ordered.some(o=>o!==b&&Math.abs(o.x-b.x)<=Math.max(1.5,b.fontSize*.15)&&o.y<b.y+b.height+b.fontSize*4&&o.y+o.height>b.y-b.fontSize*4);
+    for(const a of ordered)for(const b of ordered){
+      if(a===b||!single(a)||!single(b)||b.y<a.y||fromLeft(a)||fromLeft(b))continue;
+      const size=Math.max(a.fontSize,b.fontSize),gap=b.y-(a.y+a.height);
+      if(gap>-size*.3&&gap<size*1.2&&Math.abs(a.x+a.width/2-(b.x+b.width/2))<=Math.max(1.5,size*.25)&&Math.abs(a.x-b.x)>=size){a.centred=true;b.centred=true;}
+    }
+    return ordered.map((b,i)=>({id:`p${index}-b${i}`,text:normalizeParagraph(b.text),...richField(b),...(b.inlineGraphic?{inlineGraphic:true}:{}),...(b.lines?.length>1&&b.lines.length<=6?{rows:b.lines.map(l=>[l.x,l.y,l.width,l.height].map(v=>Math.round(v*10)/10))}:{}),x:b.x,y:b.y,width:b.width,height:b.height,fontSize:b.fontSize,...styleAndMarks(b),kind:b.formulaLike?'formula':/^(fig(?:ure)?\.?|table)\s*[A-Z]?\d+[a-z]?\s*[.:|]/i.test(b.text)?'caption':footnote(b)?'footnote':b.heading?'heading':'body'}));
+  }
+  // The words a paragraph sets apart from its own face: bold in text that is not, a typewriter face (code, a name)
+  // in text set otherwise. Each is told to the model as <b>…</b> or <tt>…</tt> around those words (translation-core.cjs
+  // tagMarks) and comes back around their translation. Not in a formula, not the bold
+  // head a label or caption already keeps, not a paragraph mostly in that face, and no more than MARKS a paragraph.
+  const MARKS=6;
+  // The colour the words set in bold stand in, when they share one that is not the paragraph's own black ("Red:" in
+  // red, an alert): each mark's place is sampled as a paragraph's is (backgroundSample); marks of several colours, or
+  // of none, leave the bold in the paragraph's colour.
+  // The colour a paragraph's text is set in, read where the source stands (`own`, its box before it grew): a box
+  // grown into the blank room around it holds too few strokes to tell.
+  function textInk(pixels,page,own){
+    if(!own||!pixels||!page.width||!page.height)return null;
+    const sx=pixels.width/page.width,sy=pixels.height/page.height;
+    return backgroundSample(pixels,{x:own.x*sx,y:own.y*sy,width:own.width*sx,height:own.height*sy}).ink||null;
+  }
+  function markInk(pixels,page,block){
+    const bold=(block.marks||[]).filter(m=>m.kind==='b'||m.kind==='label');if(!bold.length||!pixels||!page.width||!page.height)return null;
+    const sx=pixels.width/page.width,sy=pixels.height/page.height;
+    const inks=bold.map(m=>backgroundSample(pixels,{x:m.rect[0]*sx,y:m.rect[1]*sy,width:m.rect[2]*sx,height:m.rect[3]*sy}).ink||null);
+    if(inks.some(v=>!v))return null;
+    const rgb=inks.map(v=>v.match(/\d+/g).map(Number));
+    return rgb.every(c=>c.every((v,k)=>Math.abs(v-rgb[0][k])<=24))?inks[0]:null;
+  }
+  // Blocks that read as one set and so share a type size: the items of a list at one level, and the short labels of
+  // a table or a diagram set near one another (cells of a table, the words in a figure's boxes). Each was fitted to
+  // its own box, so the one whose translation ran long shrank alone ("정적 분석" small beside "동적 분석", one bullet
+  // smaller than the next). Returns groups of block ids; the window gives each group its smallest fit (pdf-view.js).
+  // Siblings have the source's size and role, and stand close: items under one another at one left edge, labels within
+  // three lines above or below or ten ems beside. A paragraph of prose is no one's sibling.
+  const SIBLING_FIT=.75;
+  function fitGroups(blocks){
+    const label=b=>!b.bullet&&String(b.text).length<=40&&b.height<b.fontSize*2.6,item=b=>Boolean(b.bullet);
+    const able=blocks.filter(b=>!b.sourceOnly&&!b.preserveSource&&(item(b)||label(b)));
+    const near=(a,b)=>{
+      const size=Math.max(a.fontSize,b.fontSize);
+      if(Math.abs(a.fontSize-b.fontSize)>size*.04||(a.typographyRole||a.kind)!==(b.typographyRole||b.kind)||item(a)!==item(b))return false;
+      const dx=Math.max(0,Math.max(a.x,b.x)-Math.min(a.x+a.width,b.x+b.width)),dy=Math.max(0,Math.max(a.y,b.y)-Math.min(a.y+a.height,b.y+b.height));
+      return item(a)?Math.abs(a.x-b.x)<=Math.max(2,size*.2)&&dy<=size*2.5:dy<=size*3&&dx<=size*10;
+    };
+    const parent=new Map(able.map(b=>[b.id,b.id])),find=id=>{while(parent.get(id)!==id)id=parent.get(id);return id;};
+    for(let i=0;i<able.length;i++)for(let j=i+1;j<able.length;j++)if(near(able[i],able[j]))parent.set(find(able[i].id),find(able[j].id));
+    const groups=new Map();for(const b of able){const root=find(b.id);if(!groups.has(root))groups.set(root,[]);groups.get(root).push(b.id);}
+    return [...groups.values()].filter(g=>g.length>1);
+  }
+  function styleAndMarks(b){const style=paragraphStyle(b),marks=marksOf(b,style);return marks.length?{...style,marks}:style;}
+  function marksOf(b,style){
+    // A line all in the plain face carries no runs of its own: it is one plain run.
+    const lines=b.lines||[],faces=lines.flatMap(l=>l.faces||[{strong:false,mono:false,italic:false,text:String(l.text)}]);
+    if(!lines.some(l=>l.faces)||b.formulaLike)return [];
+    const chars=faces.reduce((n,s)=>n+s.text.length,0)||1,share=key=>faces.filter(s=>s[key]).reduce((n,s)=>n+s.text.length,0)/chars;
+    const strongBase=share('strong')>.5,monoBase=share('mono')>.5,italicBase=share('italic')>.5,marks=[];
+    faces.forEach((s,i)=>{
+      // A heading is set bold by its role: only its typewriter words are told apart ("Fuzzing f"). A name of one
+      // letter counts in a typewriter face (f, x), where it is a name; a bold single letter is too little to tell.
+      // Italics count for a word (four letters or more: "leak", a species' name), not for a symbol or "et al.".
+      const kind=s.mono&&!monoBase?'tt':s.strong&&!strongBase&&!b.heading?'b':s.italic&&!italicBase?'i':null,text=s.text.trim();
+      if(!kind||text.length<(kind==='tt'?1:2)||!/[\p{L}\p{N}]/u.test(text)||kind==='i'&&!/\p{L}{4}/u.test(text))return;
+      // The bold head a label keeps on its own ("Red:", "Fig 2.") is not told to the model again: its place is kept
+      // for its colour only (markInk).
+      marks.push({kind:kind==='b'&&i===0&&style.label?'label':kind,text:text.slice(0,200),rect:[s.x,s.y,s.width,s.height].map(v=>Math.round(v*10)/10)});
+    });
+    return marks.length&&marks.length<=MARKS?marks:[];
   }
   function richField(b){const text=normalizeParagraph(b.text),rich=normalizeParagraph(b.rich??b.text);return rich!==text&&/<(?:sub|sup)>/.test(rich)?{rich}:{};}
   // Reconcile legacy line fragments against current PDF paragraphs without an
@@ -1717,9 +2070,14 @@
     const role=new Map(model.sections.map(s=>[s.id,s.role])),labels=pages.map(p=>p?figureLabelIds(p):new Set());
     const skip=n=>['footnote','caption','table-caption','figure-caption'].includes(n.kind)||codeLine(n)||!/\p{L}{2,}/u.test(n.text)||String(n.text).trim().length<=3||labels[n.page-1].has(n.id)||publisherMark(n,pages[n.page-1]);
     const terminal=text=>/[.!?:;。]["'”’)\]]*$/.test(text)||/[.!?]["'”’)]*\s*\[[\d,\s–-]+\]$/.test(text);
+    // A page read from its picture (a slide) has no paragraph going on elsewhere: its boxes are labels, captions and
+    // items, and a line OCR cut short ("… such as photos of faces or") took the next lower-case label, a diagram's
+    // caption 300 px below, for its end; that label then had no translation of its own.
+    const picture=n=>Boolean(pages[n.page-1]?.ocr);
     const chains=new Map();let last=null;
     for(const n of model.nodes){
       if(role.get(n.sectionId)==='metadata')continue;
+      if(picture(n)){last=null;continue;}
       if(skip(n))continue;
       const body=n.kind==='body'&&!formulaOnly(n);
       if(body&&last&&last.sectionId===n.sectionId){
@@ -1794,7 +2152,21 @@
   // counted as untranslated, never moved below the page.
   // Table cells and listings are stored with their source as translation;
   // they are kept source, not English replies (`width` places their columns).
-  function markSame(blocks,width){const cells=tableCellIds({blocks,width});return blocks.map(b=>{
+  // A list item's mark is the source's. The model may give another back (● for •, a dash, a middle dot) or none, and
+  // the mark is drawn from the translation's first character: items of one list then stood with marks of two sizes,
+  // or one without. Each line of the translation that opens with a mark takes the source's; an item whose
+  // translation has none gets it. Screen and saved PDF read the same translation (markSame runs for both).
+  const ITEM_MARK=/^\s*([•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔])\s/,GIVEN_MARK=/^(\s*)(?:[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔∙·⋅◉◆◇★☆✓✔→]|[-‒–—―*](?=\s))\s*/;
+  function sourceMark(b){
+    // A second-level item's dash (dashed) is kept the same way: the model often leaves it out.
+    const mark=(b.bullet||b.dashed)&&!b.sourceOnly&&typeof b.translation==='string'&&b.translation.trim()?(b.bullet?ITEM_MARK:/^\s*([‒–—―])\s/).exec(String(b.text))?.[1]:null;if(!mark)return b;
+    const lines=b.translation.split('\n');let marked=false;
+    const out=lines.map(line=>{if(!GIVEN_MARK.test(line))return line;marked=true;return line.replace(GIVEN_MARK,(m,lead)=>lead+mark+' ');});
+    if(!marked&&!(b.items?.length>1)){const first=out.findIndex(line=>line.trim());if(first>=0)out[first]=mark+' '+out[first].trim();}
+    const translation=out.join('\n');
+    return translation===b.translation?b:{...b,translation};
+  }
+  function markSame(blocks,width){const cells=tableCellIds({blocks,width});return blocks.map(sourceMark).map(b=>{
     if(b.sourceOnly)return b;
     if(cells.has(b.id))return {...b,sourceOnly:true,sameAsSource:true};
     if(b.pending)return {...b,sourceOnly:true,pending:true};
@@ -1839,8 +2211,23 @@
       // One page unit past the last ink (and as a base margin) keeps the mask
       // edge, which falls on a fractional screen pixel, clear of the fringe.
       // Nothing, not even the base margin, crosses a rule or border strip.
-      const reach=(limit,scale,strip)=>{let found=0,cap=limit;for(let d=1;d<=Math.floor(Math.max(0,limit)*scale);d++){const [hits,count]=strip(d);if(count&&hits/count>.6){cap=(d-1)/scale;break;}if(hits)found=d;}return Math.max(0,Math.min(cap,found?found/scale+1:1));};
-      const row=y=>{let hits=0;for(let x=x0;x<x1;x++)hits+=ink(x,y);return [hits,x1-x0];},column=x=>{let hits=0;for(let y=y0;y<y1;y++)hits+=ink(x,y);return [hits,y1-y0];};
+      // Ink that runs on away from the box is not the text's: a glyph's overhang ends within a few tenths of an em,
+      // while a line drawn past the text (a diamond's edge over a label, an arrow, a frame's corner) goes on. Ink in a
+      // strip that is joined, strip by strip, to ink three quarters of an em out is left as drawn, and the mask does
+      // not reach for it. Ink inside another block's box is that block's text, never such a line (lines set close).
+      const others=blocks.filter(n=>n!==b&&n.x<b.x+b.width+b.fontSize&&n.x+n.width>b.x-b.fontSize&&n.y<b.y+b.height+b.fontSize&&n.y+n.height>b.y-b.fontSize);
+      const theirs=(x,y)=>others.some(n=>x>=n.x*sx&&x<(n.x+n.width)*sx&&y>=n.y*sy&&y<(n.y+n.height)*sy);
+      const reach=(limit,scale,strip)=>{
+        const n=Math.floor(Math.max(0,limit)*scale),far=Math.max(n,Math.ceil(b.fontSize*.75*scale)),inks=[];
+        for(let d=1;d<=far+1;d++)inks.push(strip(d));
+        const away=[];let beyond=new Set(inks[far].at);
+        for(let d=far;d>=1;d--){const set=new Set(inks[d-1].at.filter(p=>{for(let k=-3;k<=3;k++)if(beyond.has(p+k))return true;return false;}));away[d]=set;beyond=set;}
+        let found=0,cap=limit;
+        for(let d=1;d<=n;d++){const {hits,count,at}=inks[d-1];if(count&&hits/count>.6){cap=(d-1)/scale;break;}if(at.some(p=>!away[d].has(p)))found=d;}
+        return Math.max(0,Math.min(cap,found?found/scale+1:1));
+      };
+      // hits: every ink pixel of the strip (a rule or border is mostly ink); at: where the ink that may be the text's is.
+      const row=y=>{let hits=0;const at=[];for(let x=x0;x<x1;x++)if(ink(x,y)){hits++;if(!theirs(x,y))at.push(x);}return {hits,count:x1-x0,at};},column=x=>{let hits=0;const at=[];for(let y=y0;y<y1;y++)if(ink(x,y)){hits++;if(!theirs(x,y))at.push(y);}return {hits,count:y1-y0,at};};
       // A side grown into verified blank space ends in it: ink beyond that
       // edge is something else (an equation drawn below), not an overhang.
       // Left and top keep the overhang search even when grown: ink just past
@@ -2045,6 +2432,6 @@
       return language?trIn(language,'번역 응답을 확인하지 못한 문단입니다({reason}). 이 페이지를 다시 번역하세요.',{reason}):tr('번역 응답을 확인하지 못한 문단입니다({reason}). 이 페이지를 다시 번역하세요.',{reason});}
     return t;
   }
-  const api={warningText,collisionHoles,holeFloats,holeClip,bibliographyEntry,ocrRuns,GRAPHIC,graphicToken,graphicSpans,TAIL_FIT,HARD_FIT,tableCellIds,escapeHtml,splitPoints,scriptTokens,plainScripts,richHtml,scriptCut,repairMath,hangingLine,listItemStart,paragraphStart,runInHeading,repairPages,repairGlyphs,markSame,sameAsSource,maskPads,settleMasks,citationIndex,citationsIn,resolveCitation,figureTop,MIN_FIT_LINE,emphasis,flowChains,splitShares,applyFlow,figureLabelIds,mathDense,sentenceLine,lightMath,MIN_FIT,fitScale,paragraphStyle,fieldLabel,mathSpans,publisherMark,sectionHeading,structureTranslationPages,translationFontSize,expandLayoutBlocks,backgroundColor,backgroundSample,formulaLike,layoutBlocks,columnGutters,textLines,paragraphs,reconcilePage,sectionDocument,sourceKey,layoutCollisions,normalizeParagraph,formulaOnly,typography,typographyRole,pageTypography,typographyCss};
+  const api={sourceMark,SIBLING_FIT,fitGroups,markInk,textInk,warningText,collisionHoles,holeFloats,holeClip,bibliographyEntry,ocrRuns,ocrGaps,ocrStrip,ocrTails,ocrTail,GRAPHIC,graphicToken,graphicSpans,TAIL_FIT,HARD_FIT,tableCellIds,escapeHtml,splitPoints,scriptTokens,plainScripts,richHtml,scriptCut,repairMath,hangingLine,listItemStart,paragraphStart,runInHeading,repairPages,repairGlyphs,markSame,sameAsSource,maskPads,settleMasks,citationIndex,citationsIn,resolveCitation,figureTop,MIN_FIT_LINE,emphasis,flowChains,splitShares,applyFlow,figureLabelIds,mathDense,sentenceLine,lightMath,MIN_FIT,fitScale,paragraphStyle,fieldLabel,mathSpans,publisherMark,sectionHeading,structureTranslationPages,translationFontSize,expandLayoutBlocks,backgroundColor,backgroundSample,formulaLike,layoutBlocks,columnGutters,textLines,paragraphs,reconcilePage,sectionDocument,sourceKey,layoutCollisions,normalizeParagraph,formulaOnly,typography,typographyRole,pageTypography,typographyCss};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.appPdfLayout=api;
 })(globalThis);

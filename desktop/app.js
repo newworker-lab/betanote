@@ -2,6 +2,9 @@
 // and the side panel): the screen state, icons, dialogs and notices, the sidebars (pin, peek, resize), the top bar,
 // and the one place clicks, typing and keys are handed out (actions). Nothing is drawn here until renderer.js has the vault.
 const app=document.querySelector('#app'),dialog=document.querySelector('#dialog');
+// Esc while a Korean or Japanese word is being composed belongs to the input method (it cancels the composition, as on
+// macOS): no handler of the app sees it, so it does not also fold a memo or close a box. Registered first, on window.
+window.addEventListener('keydown',event=>{if(event.key==='Escape'&&(event.isComposing||event.keyCode===229))event.stopImmediatePropagation();},true);
 // An error nothing caught goes to the local diagnostic record (main.cjs page-error): its message and
 // stack only, never what is on the page. The same error is reported once.
 {const told=new Set(),tell=(kind,error)=>{const message=String(error?.message??error??'').slice(0,2000),stack=String(error?.stack||'').split('\n').slice(1,9).join('\n'),key=kind+message;if(!message||told.has(key)||told.size>200)return;told.add(key);window.appApi?.reportError?.(kind,(error?.name&&error.name!=='Error'?error.name+': ':'')+message,stack);};
@@ -19,7 +22,7 @@ let state={leftCollapsed:false,rightCollapsed:false,split:50,screen:'welcome',st
 // Only for these fixed values: never for a reader's own tag or collection names, which are shown as written (a tag named '메모' or '전체' stays so).
 // The heading of a view: the app's own views (all items, recently read, favorites) in the display language; any other view is named by the reader (a folder, collection, tag or saved search) and keeps its name.
 function navLabel(nav){return !state.collection&&!state.desktopTag&&!state.savedSearch&&['전체 자료','최근 읽은 자료','즐겨찾기'].includes(nav)?valueLabel(nav):nav;} // i18n:keep — the app's own view values; a collection, tag or saved search keeps its own name
-function valueLabel(value){return ({'읽기 전':tr('읽기 전'),'읽는 중':tr('읽는 중'),'완독':tr('완독'),'전체 자료':tr('전체 자료'),'최근 읽은 자료':tr('최근 읽은 자료'),'즐겨찾기':tr('즐겨찾기'),'전체':tr('전체'),'번역 있음':tr('번역 있음'),'서지':tr('서지'),'첨부':tr('첨부'),'요약':'AI','주석':tr('주석'),'메모':tr('메모'),'태그':tr('태그')})[value]??value;} // i18n:keep — the keys are those values
+function valueLabel(value){return ({'읽기 전':tr('읽기 전'),'읽는 중':tr('읽는 중'),'완독':tr('완독'),'전체 자료':tr('전체 자료'),'최근 읽은 자료':tr('최근 읽은 자료'),'즐겨찾기':tr('즐겨찾기'),'전체':tr('전체'),'번역 있음':tr('번역 있음'),'서지':tr('서지',null,'tab'),'첨부':tr('첨부',null,'tab'),'요약':tr('요약'),'AI':'AI','주석':tr('주석'),'메모':tr('메모'),'태그':tr('태그')})[value]??value;} // i18n:keep — the keys are those values
 // Keys the page kept under the app's earlier names move to the new prefix once, before any is read (desktop/storage-keys.js).
 try{appStorageKeys.adoptStorageKeys(localStorage);}catch{}
 // Memo and summary texts of the open vault, by key (renderer.js fills and saves them).
@@ -77,7 +80,7 @@ const fullPdfs=new Map();
 function reader(){
  return `<div class="reader-toolbar reader-mode-toolbar"></div><div class="reader-layout">${sidebarEdges('right')}<div class="pdf-comparison ${state.mode==='dual'?'dual':''}">${state.mode==='dual'?pdfPane('original')+splitHandle()+pdfPane('translated'):pdfPane(state.mode==='translated'?'translated':'original')}</div>${panel()}</div>`;
 }
-function render(){app.innerHTML=state.screen==='welcome'?welcome():`<div class="shell ${state.leftCollapsed?'left-collapsed':''} ${state.rightCollapsed?'right-collapsed':''}" style="--navigation-width:${navigationWidth()}px;--panel-width:${panelWidth()}px;--split-left:${state.split}fr;--split-right:${100-state.split}fr">${sidebar()}${navigationResizeHandle()}${sidebarEdges('left')}<main class="main">${topbar()}${state.screen==='reader'?reader():library()}</main></div>`}
+function render(){app.innerHTML=state.screen==='welcome'?welcome():`<div class="shell ${state.leftCollapsed?'left-collapsed':''} ${state.rightCollapsed?'right-collapsed':''}" style="--navigation-width:${navigationWidth()}px;--panel-width:${panelWidth()}px;--split-left:${state.split}fr;--split-right:${100-state.split}fr">${state.screen!=='reader'?`<a class="skip-link" href="#paper-list" data-skip-list>${tr('자료 목록으로 건너뛰기')}</a>`:''}${sidebar()}${navigationResizeHandle()}${sidebarEdges('left')}<main class="main">${topbar()}${state.screen==='reader'?reader():library()}</main></div>`}
 // The buttons' actions (data-action); the later scripts add theirs (Object.assign(actions,…)).
 const actions={
 close:()=>dialog.close(),

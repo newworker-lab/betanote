@@ -69,7 +69,9 @@ const geometry = { view: [0, 0, 600, 800], rotate: 0, userUnit: 1 };
     assert.ok(await p.evaluate(() => state.screen === 'reader' && state.tab === '메모'), 'the memo tab of the paper'); // i18n:keep — tab value
     await photo(p, 'search-open-memo.png');
     await open('주석낱말', '주석'); await p.waitForFunction(() => document.querySelector('.annotation.open') && state.tab === '주석'); // i18n:keep — tab value
-    await p.waitForFunction(() => Number(document.querySelector('.original-pane .page-input, .original-pane input[type="number"]')?.value || 0) === 2 || document.querySelector('.original-pages [data-page-number="2"]'));
+    // The pane shows page 2 before the next place opens. Otherwise this place's jump, still waiting for its pane, can land
+    // in the pane the next place opens and draw the text box's page for it, hiding a jump of that place that goes nowhere.
+    await p.waitForFunction(() => document.querySelector('.original-pane .pdf-page-input')?.value === '2');
     await open('상자낱말', '텍스트 상자');
     const flash = p.locator('.original-pages .page[data-page-number="3"] .ink-search-flash'); await flash.waitFor();
     await p.waitForFunction(() => { const n = document.querySelector('.original-pages .ink-search-flash'); if (!n) return false; const r = n.getBoundingClientRect(), pane = n.closest('.original-pages').getBoundingClientRect(); return r.top >= pane.top && r.bottom <= pane.bottom; }, null, { timeout: 4000 }); // the box is in view in its pane

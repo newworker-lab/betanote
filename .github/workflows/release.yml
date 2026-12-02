@@ -33,7 +33,13 @@ jobs:
           npm run package
           npm run package:win
       - name: Test packaged Linux app
-        run: npm run test:desktop
+        run: |
+          npm run test:desktop
+          npm run test:app-protocol
+      # The tests drive the packaged app through --inspect; tested, its developer switches are turned off (RunAsNode,
+      # NODE_OPTIONS, --inspect; app.asar only) before anything is archived (scripts/fuses.mjs).
+      - name: Seal the packaged apps
+        run: node scripts/fuses.mjs linux win32
       - name: Archive packages and checksums
         env:
           APP_RELEASE_VERIFICATION: 'Linux packaged app tested (npm run test:desktop); Debian package installed, reinstalled and removed on ubuntu-24.04; Windows packaged, runtime not tested'
@@ -118,6 +124,16 @@ jobs:
         run: |
           export TMPDIR=$(cd "${TMPDIR:-/tmp}" && pwd -P)
           perl -e 'alarm shift; exec @ARGV' 600 npm run test:desktop
+      # Tested, the apps are sealed (scripts/fuses.mjs) and, their binaries changed, signed again.
+      - name: Seal and sign again
+        run: |
+          set -euo pipefail
+          id=$(node -p "require('./core/app-name.json').id")
+          for a in arm64 x64; do
+            node scripts/fuses.mjs "darwin-$a"
+            codesign --force --deep --sign - "release/$id-darwin-$a/$id.app"
+            codesign --verify --deep --strict "release/$id-darwin-$a/$id.app"
+          done
       - name: Zip and attach to the release
         env:
           GH_TOKEN: ${{ github.token }}

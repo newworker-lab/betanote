@@ -94,7 +94,13 @@ async function samplePdf(file, text) { const doc = await PDFDocument.create(), f
     await p.locator('[data-batch-paper]').nth(0).check(); await p.locator('[data-batch-paper]').nth(1).check();
     assert.deepEqual(await p.locator('.batch-bar .batch-group').evaluateAll(list => list.map(g => g.getAttribute('aria-label')).filter(Boolean)), ['파일', '분류', '서지', 'AI']);
     await p.locator('.batch-bar [data-action="batch-delete"]').click(); await p.locator('#dialog h2').filter({ hasText: '자료 2개 삭제' }).waitFor();
-    await p.locator('#dialog [data-action="confirm-batch-trash"]').click(); await p.locator('#toast').filter({ hasText: '2개 자료를 휴지통으로 옮겼습니다' }).waitFor();
+    await p.locator('#dialog [data-action="confirm-batch-trash"]').click(); await p.locator('.undo-toast').filter({ hasText: '2개 자료를 휴지통으로 옮겼습니다' }).waitFor();
+    // 되돌리기 on the notice brings both back; then they are moved to the trash again.
+    assert.equal(await p.evaluate(() => papers.length), total - 2);
+    await p.locator('.undo-toast button').click(); await p.waitForFunction(n => papers.length === n, total);
+    await p.locator('[data-batch-paper]').nth(0).check(); await p.locator('[data-batch-paper]').nth(1).check();
+    await p.locator('.batch-bar [data-action="batch-delete"]').click(); await p.locator('#dialog h2').filter({ hasText: '자료 2개 삭제' }).waitFor();
+    await p.locator('#dialog [data-action="confirm-batch-trash"]').click(); await p.locator('.undo-toast').filter({ hasText: '2개 자료를 휴지통으로 옮겼습니다' }).waitFor();
     assert.equal(await p.evaluate(() => papers.length), total - 2); assert.equal(await pdfs(), before); assert.equal(await p.locator('.batch-bar:not([hidden])').count(), 0);
     await p.locator('[data-batch-paper]').nth(0).check();
     await p.locator('.batch-bar [data-action="batch-delete"]').click(); await p.locator('#dialog [data-action="confirm-batch-delete"]').click();

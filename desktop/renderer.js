@@ -87,6 +87,11 @@ async function setReadStatus(paperId,status){const id=state.storageKey,paper=pap
 
 // Search text: lower case and composed (NFC), so Korean pasted decomposed is found; the query is made the same way.
 const searchText=value=>String(value??'').normalize('NFC').toLowerCase();
+// A search of the list matches a paper holding every word of it, in any order and place: "vaswani 2017" finds the
+// paper by its author and its year, as "2017 vaswani" does.
+let wordsOf={query:null,words:[]}; // the words of the query asked last: the list asks once for every paper
+const queryWords=query=>{if(wordsOf.query!==query)wordsOf={query,words:searchText(query).split(/\s+/).filter(Boolean)};return wordsOf.words;};
+const matchesQuery=(paper,query)=>{const text=paperSearchIndex.get(paper.id)||'';return queryWords(query).every(word=>text.includes(word));};
 // contentSearchParts: the text boxes on PDF pages and the notebooks' text of each paper (desktop/content-index.cjs), as
 // the main process sends them: all of them once a vault is shown, a paper's again when its ink or a notebook is saved.
 const paperSearchIndex=new Map(),noteSearchParts=new Map(),annotationSearchParts=new Map(),contentSearchParts=new Map();
@@ -105,7 +110,7 @@ function rebuildPaperSearch(){paperSearchIndex.clear();noteSearchParts.clear();a
 
 const annotationHashes=new Map();
 function annotationsPanel(paper){const attachment=activeAttachment(paper),key=targetKey(),hash=annotationHashes.get(key),annotations=itemAnnotations.filter(a=>a.paperId===paper.id&&a.attachmentId===attachment?.id);return `<div class="row between"><h3>${tr('파일 주석')}</h3><button class="secondary small" data-action="collect-annotations">${tr('모아 보기')}</button></div><div class="annotation-list">${annotations.length?annotations.map(a=>`<article class="annotation" data-annotation-card="${esc(a.id)}"><div class="annotation-head"><button class="secondary small" data-annotation-page="${a.page}">${tr('{page}페이지 ↗',{page:a.page})}</button>${hash&&hash!==a.sourceHash?`<span class="pill amber">${tr('원문 변경 · 위치 확인 필요')}</span>`:''}<span class="memo-actions"><button type="button" class="row-more" data-edit-annotation="${esc(a.id)}" title="${tr('넓게 편집')}" aria-label="${tr('주석 넓게 편집')}">${icon('expand')}</button><button type="button" class="row-more" data-delete-annotation="${esc(a.id)}" title="${tr('삭제')}" aria-label="${tr('주석 삭제')}">${icon('trash')}</button></span></div>${a.quote?`<blockquote>${esc(a.quote)}</blockquote>`:''}<p>${esc(a.body)}</p></article>`).join(''):`<p class="small muted">${tr('주석이 없습니다. PDF 도구 줄의 <strong>주석 추가</strong>로 남길 수 있습니다.')}</p>`}</div>`;}
-function panel(){const p=selected(),attachment=activeAttachment(p),tabs=['서지','첨부','요약','주석','메모','태그'];return `<aside class="reader-panel" id="notes-panel" data-sidebar="right">${sidebarButtons('right')}<div class="item-title"><h3>${esc(p.title)}</h3>${itemMenuButton(p)}</div>${p.attachments.length>1?`<select id="attachment-select" aria-label="${tr('읽을 첨부파일')}">${p.attachments.map(a=>`<option value="${esc(a.id)}" ${a.id===attachment?.id?'selected':''} ${a.file?'':'disabled'}>${esc(a.name)} · ${attachmentRoles[a.role]}</option>`).join('')}</select>`:''}<div class="tabs">${tabs.map(tab=>`<button data-tab="${tab}" class="${state.tab===tab?'active':''}">${valueLabel(tab)}</button>`).join('')}</div>${state.tab==='태그'?tagEditor(p):state.tab==='서지'?bibliography(p):state.tab==='첨부'?itemAttachments(p):state.tab==='주석'?annotationsPanel(p):state.tab==='요약'?summaryFields(p):memoTab(p)}${['메모','요약'].includes(state.tab)?`<div class="saved" id="saved" role="status">${tr('자동 저장')}</div>`:''}${itemCollectionEditor(p)}</aside>`;}; // i18n:keep — tab values
+function panel(){const p=selected(),attachment=activeAttachment(p),tabs=['서지','첨부','요약','AI','주석','메모','태그'];return `<aside class="reader-panel" id="notes-panel" data-sidebar="right">${sidebarButtons('right')}<div class="item-title"><h3>${esc(p.title)}</h3>${itemMenuButton(p)}</div>${p.attachments.length>1?`<select id="attachment-select" aria-label="${tr('읽을 첨부파일')}">${p.attachments.map(a=>`<option value="${esc(a.id)}" ${a.id===attachment?.id?'selected':''} ${a.file?'':'disabled'}>${esc(a.name)} · ${attachmentRoles[a.role]}</option>`).join('')}</select>`:''}<div class="tabs">${tabs.map(tab=>`<button data-tab="${tab}" class="${state.tab===tab?'active':''}">${valueLabel(tab)}</button>`).join('')}</div>${state.tab==='태그'?tagEditor(p):state.tab==='서지'?bibliography(p):state.tab==='첨부'?itemAttachments(p):state.tab==='주석'?annotationsPanel(p):state.tab==='요약'?summaryFields(p):state.tab==='AI'?'<!--insight-chat-->':memoTab(p)}${['메모','요약'].includes(state.tab)?`<div class="saved" id="saved" role="status">${tr('자동 저장')}</div>`:''}${itemCollectionEditor(p)}</aside>`;}; // i18n:keep — tab values
 // The tab row is redrawn with the panel (a tab click redraws only the panel):
 // each new row takes the previous row's scroll and keeps the chosen tab in
 // view. Shift+wheel over the row scrolls it sideways.
@@ -280,8 +285,8 @@ document.addEventListener('pointerdown',event=>{
 document.addEventListener('keydown',event=>{const sash=event.target.closest?.('.view-sash');if(!sash||!['ArrowUp','ArrowDown'].includes(event.key))return;event.preventDefault();resizeViews(sashStart(sash),event.key==='ArrowDown'?16:-16);});
 document.addEventListener('dblclick',event=>{const sash=event.target.closest?.('.view-sash');if(!sash)return;for(const view of sidebarViews)try{localStorage.removeItem('app-view-weight-'+view.id);}catch{}refreshVaultSidebar();});
 function filtered() {
-  let list=availablePapers().filter(p=>(state.folder===null||!state.folder||p.attachments.some(a=>a.folder===state.folder||a.folder.startsWith(state.folder+'/')))&&(state.folder!==null||state.collection||state.desktopTag||state.savedSearch||state.nav!=='즐겨찾기'||p.star)&&(!state.collection||p.collectionIds.includes(state.collection))&&(!state.desktopTag||p.tags.includes(state.desktopTag))&&(state.filter==='전체'||(state.filter==='번역 있음'?hasTranslation(p):p.status===state.filter))&&(!state.query||(paperSearchIndex.get(p.id)||'').includes(searchText(state.query)))); // i18n:keep — navigation, filter and read-status values
-  if(state.sort==='year')list.sort((a,b)=>b.year-a.year);if(state.sort==='title')list.sort((a,b)=>a.title.localeCompare(b.title,'ko'));return list;
+  let list=availablePapers().filter(p=>(state.folder===null||!state.folder||p.attachments.some(a=>a.folder===state.folder||a.folder.startsWith(state.folder+'/')))&&(state.folder!==null||state.collection||state.desktopTag||state.savedSearch||state.nav!=='즐겨찾기'||p.star)&&(!state.collection||p.collectionIds.includes(state.collection))&&(!state.desktopTag||p.tags.includes(state.desktopTag))&&(state.filter==='전체'||(state.filter==='번역 있음'?hasTranslation(p):p.status===state.filter))&&(!state.query||matchesQuery(p,state.query))); // i18n:keep — navigation, filter and read-status values
+  if(state.sort==='year')list.sort((a,b)=>b.year-a.year);if(state.sort==='title')list.sort((a,b)=>a.title.localeCompare(b.title,'ko',{numeric:true}));return list; // 논문 2 before 논문 10, as the folders are
 };
 // Only the exceptions are marked: no PDF at all, or PDFs that can no longer be found.
 const fileFlag=p=>!p.attachments.length?`<span class="pill file-flag" title="${tr('PDF 없이 서지정보만 있는 항목')}">${tr('서지만')}</span> `:p.attachments.some(a=>a.file)?'':`<span class="pill amber file-flag" title="${tr('첨부한 PDF를 찾을 수 없습니다(옮겨졌거나 지워짐)')}">${tr('파일 없음')}</span> `;
@@ -431,11 +436,15 @@ async function pdfClues(storageId,paperId,attachmentId){
     if(top)title=sized.filter(s=>s.size>=top*.92).sort((a,b)=>b.item.transform[5]-a.item.transform[5]||a.item.transform[4]-b.item.transform[4]).map(s=>s.item.str.trim()).join(' ').replace(/\s+/g,' ').trim();
   }
   const xmpDOI=/(?:prism:doi|crossmark:doi|pdfx:doi)\s*(?:=\s*["']|>)\s*(?:doi:\s*)?([^<"']+)/i.exec(raw)?.[1];
-  const doi=doiIn(xmpDOI)||doiIn(get('dc:identifier'))||doiIn(info.doi||info.DOI)||doiIn(info.Subject)||doiIn(info.Keywords)||doiIn(links.find(url=>/doi\.org\//i.test(url)))||doiIn(texts[0])||doiIn(texts.slice(1).join(' '));
+  // A DOI the PDF names as its own (its metadata, a link on page 1) is the paper's. One only read in the text of the
+  // first pages may be a cited paper's (a paper without its own DOI cites others': a proceedings paper, a preprint):
+  // it is marked so, and taken only when the record it names has this paper's title (main.cjs autofill-bibliography).
+  const ownDoi=doiIn(xmpDOI)||doiIn(get('dc:identifier'))||doiIn(info.doi||info.DOI)||doiIn(info.Subject)||doiIn(info.Keywords)||doiIn(links.find(url=>/doi\.org\//i.test(url)));
+  const doi=ownDoi||doiIn(texts[0])||doiIn(texts.slice(1).join(' ')),doiInText=Boolean(doi&&!ownDoi);
   const arxiv=/arXiv:\s?(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?\/\d{7})(?:v\d+)?/i.exec(texts[0]||'')?.[1]||null;
   const metaTitle=line(get('dc:title'))||line(info.Title),authors=get('dc:creator')||line(info.Author);
   const year=(/\b(19|20)\d{2}\b/.exec(line(get('prism:coverdate'))||line(get('prism:publicationdate')))||[''])[0];
-  return {doi:doi||(arxiv&&/^\d{4}\./.test(arxiv)?`10.48550/arXiv.${arxiv}`:null),arxiv,title:metaTitle.split(/\s+/).length>=3&&!/^(untitled|microsoft|document\d*$)|\.(docx?|tex|dvi|pdf)$/i.test(metaTitle)?metaTitle:title,metaTitle,authors:Array.isArray(authors)?authors:line(authors),year,journal:line(get('prism:publicationname'))};
+  return {doi:doi||(arxiv&&/^\d{4}\./.test(arxiv)?`10.48550/arXiv.${arxiv}`:null),...(doiInText?{doiInText:true}:{}),arxiv,title:metaTitle.split(/\s+/).length>=3&&!/^(untitled|microsoft|document\d*$)|\.(docx?|tex|dvi|pdf)$/i.test(metaTitle)?metaTitle:title,metaTitle,authors:Array.isArray(authors)?authors:line(authors),year,journal:line(get('prism:publicationname'))};
 }
 async function doiFromPdf(storageId,paperId,attachmentId){return (await pdfClues(storageId,paperId,attachmentId)).doi;}
 // Bibliographies fill themselves in the background (empty fields only):
@@ -500,14 +509,33 @@ function showImportResult(result, kind = 'original', id = state.selected, screen
   if (result.duplicates?.length) return askKnownCopies(result);
   if (failed.length) modal(tr('파일 추가 결과'), `<p>${tr('{n}개 추가',{n:result.results.filter(r => r.ok).length})}</p>${failed.map(r => `<p>${esc(r.name)}: ${esc(r.error)}</p>`).join('')}`, btn(tr('확인'), 'close', 'primary'));
   else toast(tr('{n}개 파일을 저장소에 보관했습니다.',{n:result.results.length}));
+  checkImportedPdfs(state.storageKey,result.results).catch(error=>globalThis.quietError?.('import-check',error));
+}
+// The PDFs just added are opened once: one locked by a password or damaged is named at once (it stays in the vault,
+// to be removed or replaced), instead of being found only when it is opened. Opening reads the whole file, so only the
+// first IMPORT_CHECK of them are opened, for IMPORT_CHECK_MS at most: after a large import the rest are found when opened.
+const IMPORT_CHECK=20,IMPORT_CHECK_MS=15000;
+async function checkImportedPdfs(storageId,results){
+  const problems=[],started=performance.now();
+  for(const r of results.filter(r=>r.ok&&r.paperId).slice(0,IMPORT_CHECK)){
+    if(performance.now()-started>IMPORT_CHECK_MS)break;
+    try{await(await pdfEngine()).documentFor(storageId,r.paperId,false,r.attachmentId);}
+    catch(error){if(['APP_PDF_LOCKED','APP_PDF_BROKEN'].includes(error?.code)){problems.push({name:r.name,reason:shownError(error)});unopenablePdfs.set(pdfKey(storageId,r.paperId,r.attachmentId),shownError(error));}}
+    if(state.storageKey!==storageId)return;
+  }
+  if(!problems.length)return;
+  const show=()=>modal(tr('열 수 없는 PDF'),`<p>${tr('추가했지만 열 수 없는 PDF가 있습니다. 목록에는 남겨 두었으니 지우거나 열리는 파일로 바꾸세요.')}</p>${problems.map(p=>`<p><strong>${esc(p.name)}</strong>: ${esc(p.reason)}</p>`).join('')}`,btn(tr('확인'),'close','primary'));
+  if(dialog.open)dialog.addEventListener('close',show,{once:true});else show();
 }
 let dropOverlay, importingDrop = false;
-function clearDropOverlay() { dropOverlay?.remove(); dropOverlay = null; }
+function clearDropOverlay() { dropOverlay?.remove(); dropOverlay = null; document.querySelectorAll('.file-drop-target').forEach(el => el.classList.remove('file-drop-target')); }
 // Files from the computer can be dropped anywhere in the window: on a folder in the sidebar (into
 // that folder), on a paper's 첨부 tab (attached to that paper), or anywhere else (the current folder).
 // Text fields and editors keep their own drops.
 function dropZone(event){
   if(event.target.closest?.('input,textarea,[contenteditable="true"],.cm-editor'))return null;
+  // A file in the tree stands for its folder: files dropped on it go where it is.
+  const folderRow=event.target.closest?.('.vault-file')?.closest('.vault-folder')?.querySelector(':scope>.vault-row[data-folder-drop]');if(folderRow)return folderRow;
   const node=event.target.closest?.('[data-folder-drop],.item-attachments,.shell');if(!node)return null;
   if(node.matches('.item-attachments')){if(state.screen!=='reader'||!selected())return null;node.dataset.attachDrop='';return node;}
   return node.matches('[data-folder-drop]')?node:document.querySelector('.library')||node;
@@ -522,10 +550,16 @@ document.addEventListener('dragover', event => {
   const allowed = zone && state.storageKey && !importingDrop && !dialog.open;
   event.dataTransfer.dropEffect = allowed ? 'copy' : 'none';
   if (!allowed) { clearDropOverlay(); return; }
-  if (!dropOverlay) { dropOverlay = document.createElement('div'); dropOverlay.className = 'pdf-drop-overlay'; document.body.append(dropOverlay); }
-  const bounds = zone.getBoundingClientRect();
-  Object.assign(dropOverlay.style, { left: bounds.left + 8 + 'px', top: bounds.top + 8 + 'px', width: bounds.width - 16 + 'px', height: bounds.height - 16 + 'px' });
-  dropOverlay.textContent = zone.dataset.attachDrop!==undefined?tr('PDF를 놓으면 “{title}”에 첨부합니다',{title:selected()?.title||tr('이 자료')}):tr('PDF를 놓으면 “{place}”에 추가합니다',{place:state.name+(dropFolder(zone)?'/'+dropFolder(zone):'')});
+  if (!dropOverlay) { dropOverlay = document.createElement('div'); dropOverlay.className = 'pdf-drop-overlay'; dropOverlay.append(Object.assign(document.createElement('span'), { className: 'pdf-drop-hint' })); document.body.append(dropOverlay); }
+  // A pane is framed, with the hint in its middle (the list shows through). A folder's row is too small for
+  // either: the row itself is marked, as when an item is dragged onto it, and the hint stands beside it on one line.
+  // A small pane (the attachments of the open item) has no room for a card inside a frame: the frame covers it, a
+  // little outside its edge, and the hint is plain text on it.
+  const bounds = zone.getBoundingClientRect(), row = zone.matches('.vault-row'), compact = !row && (bounds.height < 160 || bounds.width < 300), inset = compact ? -6 : 8;
+  document.querySelectorAll('.file-drop-target').forEach(el => { if (el !== zone) el.classList.remove('file-drop-target'); });
+  zone.classList.toggle('file-drop-target', row); dropOverlay.classList.toggle('beside', row); dropOverlay.classList.toggle('compact', compact);
+  Object.assign(dropOverlay.style, row ? { left: bounds.right + 10 + 'px', top: bounds.top + bounds.height / 2 + 'px', width: '', height: '' } : { left: bounds.left + inset + 'px', top: bounds.top + inset + 'px', width: bounds.width - inset * 2 + 'px', height: bounds.height - inset * 2 + 'px' });
+  dropOverlay.firstChild.textContent = zone.dataset.attachDrop!==undefined?tr('PDF를 놓으면 “{title}”에 첨부합니다',{title:selected()?.title||tr('이 자료')}):tr('PDF를 놓으면 “{place}”에 추가합니다',{place:state.name+(dropFolder(zone)?'/'+dropFolder(zone):'')});
 });
 document.addEventListener('dragleave', event => { if (!event.relatedTarget) clearDropOverlay(); });
 document.addEventListener('dragend', clearDropOverlay);
@@ -634,6 +668,10 @@ runDesktop(async () => {
 let gptAccount={connected:false,usable:false},gptModels=[],translationRecord=null,currentJob=null,translationTarget=null,translationTimer,readingRecord=false,startingTranslation=false,extractionCancelled=false,stopExtraction=()=>{};
 const pdfEngine=()=>import('./pdf-view.js');
 function targetKey(){return state.storageKey+':'+state.selected+':'+(state.selectedAttachment||'primary')}
+// PDFs PDF.js could not open (a password, damage): their key (vault, paper, the attachment's own id) and the reason.
+// The translation pane says so instead of offering 번역 시작.
+const unopenablePdfs=new Map(),pdfKey=(storageId,paperId,attachmentId)=>`${storageId}:${paperId}:${attachmentId||''}`;
+function currentPdfKey(){return pdfKey(state.storageKey,state.selected,state.selectedAttachment||activeAttachment()?.id);}
 function accountDescription(){return gptAccount.connecting?tr('브라우저에서 ChatGPT 인증을 진행하세요.'):gptAccount.usable?tr('연결됨 · {account}',{account:esc(gptAccount.email||tr('ChatGPT 계정'))}):gptAccount.connected?tr('로그인됨 · 앱 사용량 권한 확인 필요'):tr('ChatGPT가 연결되지 않았습니다.')}
 // Connection settings: the ChatGPT account and a local model server.
 let localLLM=null,pendingLocal=null;
@@ -649,12 +687,13 @@ const API_KEY_FORMS={'gpt-api':'sk-…','claude-api':'sk-ant-…','gemini-api':'
 const apiStatusText=c=>c.restoreFailed?tr('저장된 키를 읽지 못함 · 다시 입력하세요'):c.hasKey?`${tr('키 저장됨 · {hint}',{hint:c.hint})}${c.persistent?'':` · ${tr('이번 실행에만 유지')}`}`:tr('키 없음');
 // An error from the main process carries Electron's "Error invoking remote method" prefix.
 // A code the main process attached to an error arrives in front of its message as ⟦CODE⟧.
-const plainError=error=>errorCode(error)==='APP_DROP_NOT_FILE'?tr('컴퓨터에 저장된 PDF 파일을 드래그해 주세요.'):String(error?.message||error).replace(/^Error invoking remote method '[^']+': (?:[A-Za-z]*Error: )?/,'').replace(/^⟦[A-Z_]+⟧/,'');
-// What a screen shows of an IPC error: its message exactly as it arrived, minus only the ⟦CODE⟧ marker.
-const shownError=error=>errorCode(error)==='APP_DROP_NOT_FILE'?tr('컴퓨터에 저장된 PDF 파일을 드래그해 주세요.'):String(error?.message).replace(/⟦[A-Z_]+⟧/,'');
+// What a screen shows of an IPC error: its message as the main process wrote it, without Electron's
+// "Error invoking remote method '…': Error: " in front (a notice showed it) and without the ⟦CODE⟧ marker.
+const shownError=error=>errorCode(error)==='APP_DROP_NOT_FILE'?tr('컴퓨터에 저장된 PDF 파일을 드래그해 주세요.'):String(typeof error==='string'?error:error?.message??'').replace(/^Error invoking remote method '[^']+': (?:[A-Za-z]*Error: )?/,'').replace(/⟦[A-Z_]+⟧/,'');
+const plainError=shownError; // the same reading, under the name the older code asks by
 const errorCode=error=>/(?:^|: )⟦([A-Z_]+)⟧/.exec(String(error?.message||error))?.[1]||'';
 function apiRow(c){
-  return `<div class="api-row" data-api-row="${esc(c.id)}"><div class="api-head"><strong>${esc(c.label)}</strong><small id="api-status-${esc(c.id)}" role="status">${esc(apiStatusText(c))}</small></div>${c.custom?`<p class="small muted api-url">${esc(c.url)}</p>`:''}<div class="api-key"><input type="password" id="api-key-${esc(c.id)}" placeholder="${esc(API_KEY_FORMS[c.id]||tr('API 키'))}" autocomplete="off" spellcheck="false" aria-label="${tr('{name} 키',{name:esc(c.label)})}"><button class="secondary small" data-api-action="save" data-api="${esc(c.id)}">${c.hasKey?tr('바꾸기',null,'api key'):tr('저장')}</button>${(c.hasKey||c.restoreFailed)&&!c.custom?`<button class="secondary small" data-api-action="remove" data-api="${esc(c.id)}">${tr('삭제')}</button>`:''}${!c.custom||c.keyPage?`<button class="secondary small" data-api-action="page" data-api="${esc(c.id)}">${tr('키 발급')}</button>`:''}${c.custom?`<button class="secondary small danger-text" data-api-action="remove-provider" data-api="${esc(c.id)}">${tr('공급자 삭제')}</button>`:''}</div>${c.id==='gemini-api'?`<p class="small muted">${tr('무료 등급 키는 Google 약관에 따라 입력 내용이 서비스 개선에 쓰일 수 있습니다. 자료를 보내기 전에 결제(유료 등급) 설정을 확인하세요.')}</p>`:''}</div>`;
+  return `<div class="api-row" data-api-row="${esc(c.id)}"><div class="api-head"><strong>${esc(c.label)}</strong><small id="api-status-${esc(c.id)}" role="status">${esc(apiStatusText(c))}</small></div>${c.custom?`<p class="small muted api-url">${esc(c.url)}</p>`:''}<div class="api-key"><input type="password" id="api-key-${esc(c.id)}" placeholder="${esc(API_KEY_FORMS[c.id]||tr('API 키'))}" autocomplete="off" spellcheck="false" aria-label="${tr('{name} 키',{name:esc(c.label)})}"><button class="secondary small" data-api-action="save" data-api="${esc(c.id)}">${c.hasKey?tr('확인하고 바꾸기'):tr('확인하고 저장')}</button>${(c.hasKey||c.restoreFailed)&&!c.custom?`<button class="secondary small" data-api-action="remove" data-api="${esc(c.id)}">${tr('삭제')}</button>`:''}${!c.custom||c.keyPage?`<button class="secondary small" data-api-action="page" data-api="${esc(c.id)}">${tr('키 발급')}</button>`:''}${c.custom?`<button class="secondary small danger-text" data-api-action="remove-provider" data-api="${esc(c.id)}">${tr('공급자 삭제')}</button>`:''}</div>${c.id==='gemini-api'?`<p class="small muted">${tr('무료 등급 키는 Google 약관에 따라 입력 내용이 서비스 개선에 쓰일 수 있습니다. 자료를 보내기 전에 결제(유료 등급) 설정을 확인하세요.')}</p>`:''}</div>`;
 }
 let providerPresets=[];
 // Other providers: any service that speaks the OpenAI Chat Completions API, from a preset or an address of the user's own.
@@ -702,7 +741,8 @@ async function saveLocal(){
   modal(tr('원격 서버로 전송'),`<p>${tr('로컬 모델 요청마다 자료 본문과 질문이 <strong>{host}</strong>로 전송됩니다. 이 컴퓨터 밖의 서버입니다.',{host:esc(status.host)})}${/^http:/i.test(form.url)?` ${tr('http 주소는 암호화되지 않아 같은 네트워크에서 내용을 볼 수 있습니다.')}`:''}</p><p>${tr('신뢰하는 서버일 때만 허용하세요.')}</p>`,btn(tr('취소'),'local-remote-cancel')+btn(tr('전송 허용'),'local-remote-confirm','primary'));
 }
 async function localSaved(status){localLLM=status;toast(status.enabled?tr('로컬 모델 설정을 저장했습니다.'):tr('로컬 모델 설정을 저장했습니다. 지금은 꺼져 있습니다.'));await openGPTSettings();}
-function showGPTJobs(){const timing=translationTimings.get(currentJob?.id),seconds=ms=>ms==null?tr('측정 중'):tr('{n}초',{n:(ms/1000).toFixed(1)});modal(tr('번역 작업'),`<p>${esc(currentJob?.message||tr('실행 중인 번역이 없습니다.'))}</p>${timing?`<p>${tr('첫 번역 표시: {first}<br>전체 완료: {total}<br>캐시 재사용: {n}개 묶음',{first:seconds(timing.firstDisplayMs),total:seconds(timing.totalMs),n:currentJob.metrics?.cacheHits||0})}</p>`:''}`,btn(tr('닫기'),'close')+(currentJob?.state==='running'?btn(tr('번역 중단'),'gpt-stop'):''))}
+// 번역 작업: the job's state first (진행 중 only while it runs), then its last message.
+function showGPTJobs(){const timing=translationTimings.get(currentJob?.id),seconds=ms=>ms==null?tr('측정 중'):tr('{n}초',{n:(ms/1000).toFixed(1)}),stateName={running:tr('진행 중'),extracting:tr('진행 중'),cancelled:tr('중단함'),failed:tr('실패'),completed:tr('완료')}[currentJob?.state];modal(tr('번역 작업'),`<span data-jobs-dialog hidden></span>${stateName?`<p><strong>${esc(stateName)}</strong></p>`:''}<p>${esc(currentJob?.message||tr('실행 중인 번역이 없습니다.'))}</p>${timing?`<p>${tr('첫 번역 표시: {first}<br>전체 완료: {total}<br>캐시 재사용: {n}개 묶음',{first:seconds(timing.firstDisplayMs),total:seconds(timing.totalMs),n:currentJob.metrics?.cacheHits||0})}</p>`:''}`,btn(tr('닫기'),'close')+(['running','extracting'].includes(currentJob?.state)?btn(tr('번역 중단'),'gpt-stop'):''))}
 async function connectGPT(){
   const pending=window.appApi.connectGPT();gptAccount.connecting=true;
   modal(tr('ChatGPT 인증 중'),`<p>${tr('시스템 브라우저에서 로그인과 앱 사용량 권한을 승인해 주세요. 완료되면 앱으로 돌아오세요.')}</p>`,btn(tr('인증 취소'),'gpt-auth-cancel'));
@@ -753,12 +793,13 @@ function modelOptions(groups,preferred){
 }
 function rememberedModel(group){const last=desktopPreferences.models?.[group.id]||(group.id==='gpt-web'?preferredGPTModel():'');return group.models.some(m=>m.id===last)?last:group.models[0]?.id;}
 const connectionOptions=(groups,preferred)=>{const group=groupFor(groups,preferred);return shownGroups(groups).map(g=>`<option value="${esc(g.id)}" ${g===group?'selected':''}>${esc(connectionLabel(g))}</option>`).join('');};
-const modelProblems=groups=>groups.filter(g=>g.error).map(g=>`<p class="small muted">${esc(g.label)}: ${esc(g.error)}</p>`).join('');
+// A connection whose models could not be listed (a key that no longer works) is left out of the chip and its list
+// without a notice; the key is checked where it is saved (설정 › API 연결).
 // 연결·모델 everywhere as in the memo AI: one small chip (model, then connection); a click lists every
 // connection's models. The two lists stay, hidden, as the choice's source (chosenModel, change events);
 // where the text goes is said in the list and the chip's tooltip.
 function modelField(id,groups,preferred){const group=groupFor(groups,preferred),model=group&&(preferred?.connection===group.id&&group.models.some(m=>m.id===preferred.model)?preferred.model:rememberedModel(group)),name=group?.models.find(m=>m.id===model)?.name||tr('모델 선택');
-  return `<div class="model-pair-fields" hidden><select id="${id}-connection" data-llm-connection="${id}" aria-label="${tr('연결',null,'connection')}">${connectionOptions(groups,preferred)}</select><select id="${id}" data-llm-select aria-label="${tr('모델')}">${modelOptions(groups,preferred)}</select></div>${modelProblems(groups)}<div class="model-chip-row"><button type="button" class="note-ai-chip" data-model-chip="${id}" aria-haspopup="menu" aria-expanded="false"><span class="note-ai-chip-model">${esc(name)}</span><span class="note-ai-chip-connection">${group?esc(connectionLabel(group)):''}</span>${typeof icon==='function'?icon('chipDown'):''}</button></div><p class="small muted model-chip-notice" id="${id}-notice" hidden></p>`;}
+  return `<div class="model-pair-fields" hidden><select id="${id}-connection" data-llm-connection="${id}" aria-label="${tr('연결',null,'connection')}">${connectionOptions(groups,preferred)}</select><select id="${id}" data-llm-select aria-label="${tr('모델')}">${modelOptions(groups,preferred)}</select></div><div class="model-chip-row"><button type="button" class="note-ai-chip" data-model-chip="${id}" aria-haspopup="menu" aria-expanded="false"><span class="note-ai-chip-model">${esc(name)}</span><span class="note-ai-chip-connection">${group?esc(connectionLabel(group)):''}</span>${typeof icon==='function'?icon('chipDown'):''}</button></div><p class="small muted model-chip-notice" id="${id}-notice" hidden></p>`;}
 function chosenModel(id){const option=document.querySelector('#'+id)?.selectedOptions?.[0];return option?{connection:option.dataset.connection,model:option.value}:null;}
 // Re-translation and resume name their model; otherwise the last one used, then the usual ChatGPT choice.
 function preferredChoice(groups,named){
@@ -770,7 +811,7 @@ function preferredChoice(groups,named){
   const first=groups.find(g=>g.models.length);return first&&{connection:first.id,model:first.models[0].id};
 }
 function rememberChoice(choice){desktopPreferences.connection=choice.connection;desktopPreferences.models={...(desktopPreferences.models||{}),[choice.connection]:choice.model};if(choice.connection==='gpt-web')desktopPreferences.model=choice.model;}
-const budgetOf=choice=>modelGroupsShown.find(g=>g.id===choice?.connection)?.inputBudget||120000;
+const budgetOf=choice=>modelGroupsShown.find(g=>g.id===choice?.connection)?.inputBudget||400000; // insight.cjs BUDGET
 // A Korean particle by the last syllable: 본문을/메모를, 본문이/메모가.
 const josa=(word,withFinal,withoutFinal)=>{const c=word.charCodeAt(word.length-1);return word+(c>=0xac00&&c<=0xd7a3&&(c-0xac00)%28?withFinal:withoutFinal);};
 // A Korean particle belongs to the Korean screen only: in English the word stands alone.
@@ -807,7 +848,7 @@ function closeModelMenu(focus=false){if(!modelMenu)return;const {el,chip}=modelM
 function openModelMenu(chip){
   closeModelMenu();const id=chip.dataset.modelChip,choice=chosenModel(id),notice=document.querySelector('#'+id+'-notice')?.textContent||'';
   const el=document.createElement('div');el.className='note-ai-menu';el.setAttribute('role','menu');el.setAttribute('aria-label',tr('연결과 모델'));
-  el.innerHTML=shownGroups(modelGroupsShown).map(g=>`<div class="note-ai-menu-group" role="presentation">${esc(connectionLabel(g))}</div>${g.models.map(m=>{const on=choice?.connection===g.id&&choice?.model===m.id;return `<button type="button" role="menuitemradio" aria-checked="${on}" class="${on?'active':''}" data-model-pick="${esc(g.id)}" data-model="${esc(m.id)}"><span>${esc(m.name)}</span>${on?'<span class="note-ai-menu-check" aria-hidden="true">✓</span>':''}</button>`;}).join('')}`).join('')+modelProblems(modelGroupsShown)+(notice?`<p class="note-ai-menu-notice">${esc(notice)}</p>`:'');
+  el.innerHTML=shownGroups(modelGroupsShown).map(g=>`<div class="note-ai-menu-group" role="presentation">${esc(connectionLabel(g))}</div>${g.models.map(m=>{const on=choice?.connection===g.id&&choice?.model===m.id;return `<button type="button" role="menuitemradio" aria-checked="${on}" class="${on?'active':''}" data-model-pick="${esc(g.id)}" data-model="${esc(m.id)}"><span>${esc(m.name)}</span>${on?'<span class="note-ai-menu-check" aria-hidden="true">✓</span>':''}</button>`;}).join('')}`).join('')+(notice?`<p class="note-ai-menu-notice">${esc(notice)}</p>`:'');
   // In the dialog (the top layer) when the chip is in one; fixed above the chip, below it when there is no room.
   (chip.closest('dialog')||document.body).append(el);modelMenu={el,chip,id,at:chip.getBoundingClientRect()};chip.setAttribute('aria-expanded','true');
   const box=chip.getBoundingClientRect(),size=el.getBoundingClientRect(),up=box.top-size.height-6>=8,left=Math.max(8,Math.min(box.right-size.width,innerWidth-size.width-8)),top=up?box.top-size.height-6:Math.min(box.bottom+6,innerHeight-size.height-8);
@@ -830,13 +871,14 @@ document.addEventListener('keydown',event=>{if(!modelMenu)return;
 document.addEventListener('scroll',event=>{if(!modelMenu||modelMenu.el.contains(event.target))return;const box=modelMenu.chip.getBoundingClientRect(),at=modelMenu.at;if(!at||Math.abs(box.top-at.top)>1||Math.abs(box.left-at.left)>1)closeModelMenu();},true);
 // Another connection shows its own models, starting with the one used last with it.
 document.addEventListener('change',event=>{const select=event.target.closest?.('[data-llm-connection]');if(!select)return;const id=select.dataset.llmConnection,models=document.querySelector('#'+id);if(!models)return;models.innerHTML=modelOptions(modelGroupsShown,{connection:select.value});showModelNotice(id);});
-const translationTimings=new Map(),translationPages=new Map();
+const translationTimings=new Map(),translationPages=new Map(),PICTURES_AHEAD=12; // scanned pages' pictures sent ahead of the model
 let preparingTranslation=false;
 // The translation window as last asked for (force, options), so it can be opened again just so: a resumed translation
 // keeps its finished chunks.
 let translationRequest=null;
 async function ensureTranslation(force=false,options={}){
   if(typeof viewOnly!=='undefined'&&viewOnly){if(force)toast(tr('이 창은 보기 전용입니다. 번역은 본 창에서 하세요.'));return;}
+  {const unopenable=typeof unopenablePdfs!=='undefined'&&unopenablePdfs.get(currentPdfKey());if(unopenable){toast(unopenable);return;}} // a PDF that cannot be opened is not sent to a model
   if(preparingTranslation)return;
   const key=targetKey();
   if((!force&&translationRecord?.key===key&&!translationRecord.resume)||currentJob?.key===key&&['running','extracting'].includes(currentJob.state)||startingTranslation)return;
@@ -853,7 +895,10 @@ async function ensureTranslation(force=false,options={}){
 // can be chosen for now. A Korean screen, or a language already known, shows nothing here.
 function translationLanguageField(){
   const info=window.appApi.readLanguage?.()||window.appApi.language;if(!info?.translationAsk)return '';
-  return `<div class="field"><label for="translation-language">${tr('번역 결과 언어')}</label><select id="translation-language" required><option value="">${tr('언어를 고르세요')}</option>${(info.choices?.translation||[]).map(c=>`<option value="${esc(c.code)}" lang="${esc(c.code)}">${esc(c.name)}</option>`).join('')}</select><p class="small muted">${tr('한 번 고르면 기억하며, 설정에서 바꿀 수 있습니다.')} ${tr('다른 언어는 준비 중입니다.')}</p></div>`;
+  // With one language to choose (Korean, for now) it is chosen already: the field says what the result will be, and
+  // starting keeps it; with more, the reader picks one.
+  const choices=info.choices?.translation||[],one=choices.length===1;
+  return `<div class="field"><label for="translation-language">${tr('번역 결과 언어')}</label><select id="translation-language" required>${one?'':`<option value="">${tr('언어를 고르세요')}</option>`}${choices.map(c=>`<option value="${esc(c.code)}" lang="${esc(c.code)}"${one?' selected':''}>${esc(c.name)}</option>`).join('')}</select><p class="small muted">${tr('한 번 고르면 기억하며, 설정에서 바꿀 수 있습니다.')} ${tr('다른 언어는 준비 중입니다.')}</p></div>`;
 }
 async function prepareTranslation(force,options,active){
   const key=targetKey();
@@ -880,7 +925,7 @@ let vaultRules='';
 // The vault's AI requests (저장소 관리 › AI): sent with the AI answers that take them (the fields below), never with
 // translation or tag suggestions; their model notice says so while there are some.
 let vaultAiRules='';
-const AI_RULE_FIELDS=new Set(['ai-model','figure-model','editor-ai-model']);
+const AI_RULE_FIELDS=new Set(['ai-model','ask-model','ask-model-wide','figure-model','editor-ai-model']);
 const aiRulesNotice=id=>AI_RULE_FIELDS.has(id)&&vaultAiRules?` ${tr('저장소의 AI 요청 사항도 함께 보냅니다.')}`:'';
 // Reference images for this translation only (a glossary, style examples): pasted or added in the
 // translation window, sent beside each request to a model that can see images, never saved.
@@ -938,6 +983,9 @@ async function startGPTTranslation(){
       const value=structured[number-1];
       if(extractionCancelled)throw Error(tr('번역을 중단했습니다.'));
       // A page read by OCR goes with its picture, so the model reads what OCR got wrong (math, Greek letters).
+      // While many pages' pictures still wait for the model (a slow one, a scanned book), the next picture waits too:
+      // the pictures are not piled up in the main process (591 MB for 200 pages before).
+      if(value?.ocr)for(let waited=0;waited<600&&!extractionCancelled&&await window.appApi.translationBacklog(job.id)>=PICTURES_AHEAD;waited++)await new Promise(resolve=>setTimeout(resolve,1000));
       const image=value?.ocr?await engine.ocrPageImage(pdf,number).catch(()=>null):null;
       await window.appApi.appendTranslation(job.id,number,image?{...value,image}:value,{title});
     }
@@ -987,7 +1035,7 @@ function refreshTranslationPane(){
   if(state.screen!=='reader')return;
   const original=document.querySelector('.original-pages');
   if(original)pdfLayoutObserver.observe(original);
-  if(original&&!original.dataset.started){original.dataset.started='true';pdfEngine().then(engine=>engine.paintOriginal(original,state.storageKey,state.selected,state.selectedAttachment)).then(()=>{fitTranslatedPages();bindPairedScroll(original);}).catch(error=>{original.textContent=shownError(error);});}
+  if(original&&!original.dataset.started){original.dataset.started='true';const openedKey=currentPdfKey();pdfEngine().then(engine=>engine.paintOriginal(original,state.storageKey,state.selected,state.selectedAttachment)).then(()=>{unopenablePdfs.delete(openedKey);fitTranslatedPages();bindPairedScroll(original);}).catch(error=>{original.innerHTML=`<p class="pdf-open-error" role="alert">${esc(shownError(error))}</p>`;if(['APP_PDF_LOCKED','APP_PDF_BROKEN'].includes(error?.code)){unopenablePdfs.set(openedKey,shownError(error));refreshTranslationPane();}});}
   document.querySelectorAll('.pdf-pane').forEach(node=>{
     if(!node.dataset.translationPane&&node.querySelector('header strong')?.textContent!==tr('번역 PDF'))return;
     node.dataset.translationPane='true';
@@ -999,11 +1047,11 @@ function refreshTranslationPane(){
     const sourceName=activeAttachment()?.name||'';
     header.innerHTML=`<strong>${tr('번역 PDF')}</strong><span class="pdf-pane-filename" title="${esc(sourceName)}">${esc(sourceName)}</span>${visible&&!busy&&!failed?paneWindowButton('translation',tr('번역')):''}`; // while a job runs or failed, its status needs the room
     let tools=node.querySelector(':scope>.pdf-pane-tools');if(!tools){tools=document.createElement('div');tools.className='pdf-pane-tools';tools.setAttribute('role','toolbar');tools.setAttribute('aria-label',tr('번역 도구'));header.after(tools);}
-    tools.innerHTML=`${state.mode==='dual'?pairedTools():visible?pageNav():''}${visible?translationTool('toggle-translation-reading',state.readingTranslation===true?tr('원문 배치'):tr('섹션 보기'),'book',`aria-pressed="${state.readingTranslation===true}"`):''}${busy?translationTool('gpt-stop',tr('번역 중단'),'stop'):failed?translationTool('gpt-retry',tr('실패 부분 재시도'),'refresh'):record&&!record.partial?`${record.resume?translationTool('gpt-retry',tr('이어서 번역'),'refresh'):''}${translationTool('gpt-retranslate',tr('다시 번역'),'refresh')}${translationTool('gpt-export',tr('PDF 저장'),'download')}`:''}`;
+    tools.innerHTML=`${state.mode==='dual'?pairedTools():visible?pageNav():''}${visible?translationTool('toggle-translation-reading',state.readingTranslation===true?tr('원문 배치'):tr('섹션 보기'),'book',`aria-pressed="${state.readingTranslation===true}"`):''}${busy?translationTool('gpt-stop',tr('번역 중단'),'stop'):failed?translationTool('gpt-retry',job.state==='cancelled'?tr('이어서 번역'):tr('실패 부분 재시도'),'refresh'):record&&!record.partial?`${record.resume?translationTool('gpt-retry',tr('이어서 번역'),'refresh'):''}${translationTool('gpt-retranslate',tr('다시 번역'),'refresh')}${translationTool('gpt-export',tr('PDF 저장'),'download')}`:''}`;
     updatePageNav();
     let status=node.querySelector('.translation-status');if(!status){status=document.createElement('div');status.className='translation-status';header.append(status);}
     {const win=header.querySelector('.pane-window');if(win)header.append(win);} // 새 창 stays at the right end, as in the original pane
-    status.innerHTML=busy?`<strong>${job.retranslating?tr('다시 번역 중'):tr('한국어로 번역 중')}</strong><span class="translation-state" role="status" aria-live="polite">${esc(job.message)}</span>`:failed?`<span class="translation-state" role="status">${esc(job.message)}</span>`:'';
+    status.innerHTML=busy?`<strong>${job.retranslating?tr('다시 번역 중'):tr('한국어로 번역 중')}</strong><span class="translation-state" role="status" aria-live="polite">${esc(job.message)}</span>`:failed?`<span class="translation-state ${job.state==='cancelled'?'stopped':'failed'}" role="status">${esc(job.message)}</span>`:'';
     header.querySelector('.pdf-pane-filename').hidden=Boolean(busy||failed);status.title=busy||failed?job.message:'';
     let container=node.querySelector('.translated-pages');
     if(visible){node.querySelector('.pdf-empty')?.remove();if(!container){container=document.createElement('div');container.className='translated-pages';node.append(container);pdfLayoutObserver.observe(container);}
@@ -1012,7 +1060,13 @@ function refreshTranslationPane(){
       container.classList.toggle('reading-translation',state.readingTranslation===true);if(container.dataset.revision!==stamp){container.dataset.revision=stamp;const target=container;pdfEngine().then(engine=>engine.paint(target,record,state.storageKey,state.selected,page=>{if(translationPages.get(key)!==page){translationPages.set(key,page);if(job?.state==='running')window.appApi.prioritizeTranslation(job.id,page).catch(()=>{});}},page=>{if(job?.pageNumbers&&!job.pageNumbers.includes(page))return;const timing=translationTimings.get(job?.id);if(timing&&timing.firstDisplayMs===null)timing.firstDisplayMs=performance.now()-timing.startedAt;},state.selectedAttachment)).then(fitTranslatedPages).catch(error=>{if(target.isConnected)target.textContent=shownError(error);});}
       pdfLayoutObserver.observe(container);bindPairedScroll(container);
       container.querySelectorAll('[data-retranslate-page]').forEach(button=>button.disabled=Boolean(busy));
-    }else{container?.observer?.disconnect();if(container)pdfLayoutObserver.unobserve(container);container?.remove();let empty=node.querySelector('.pdf-empty');if(!empty){empty=document.createElement('div');empty.className='pdf-empty';node.append(empty);}empty.innerHTML=`<h3>${busy?(job.retranslating?tr('다시 번역 중'):tr('한국어로 번역 중')):failed?tr('번역을 이어서 진행할 수 있습니다'):tr('앱에서 번역하세요')}</h3>${!busy&&!failed?`<button class="primary" data-action="gpt-prepare">${tr('번역 시작')}</button>`:''}`;}
+    }else{container?.observer?.disconnect();if(container)pdfLayoutObserver.unobserve(container);container?.remove();let empty=node.querySelector('.pdf-empty');if(!empty){empty=document.createElement('div');empty.className='pdf-empty';node.append(empty);}const unopenable=unopenablePdfs.get(currentPdfKey());
+      // What happened, in words, with the way on: a stop by the reader goes on from where it was; a failure says why (as
+      // large as the rest) and offers the failed part again; a PDF that cannot be opened is not offered for translation.
+      empty.innerHTML=busy?`<h3>${job.retranslating?tr('다시 번역 중'):tr('한국어로 번역 중')}</h3>`
+        :unopenable?`<h3>${tr('이 PDF는 번역할 수 없습니다')}</h3><p class="pdf-empty-reason">${esc(unopenable)}</p>`
+        :failed?`<h3>${job.state==='cancelled'?tr('번역을 중단했습니다'):tr('번역하지 못했습니다')}</h3>${job.message?`<p class="pdf-empty-reason">${esc(job.message)}</p>`:''}<button class="primary" data-action="gpt-retry">${job.state==='cancelled'?tr('이어서 번역'):tr('실패 부분 재시도')}</button>`
+        :`<h3>${tr('앱에서 번역하세요')}</h3><button class="primary" data-action="gpt-prepare">${tr('번역 시작')}</button>`;}
   });
   if(state.mode!=='original'&&translationRecord?.key!==targetKey()&&!readingRecord&&!(currentJob?.key===targetKey())){const key=targetKey();readingRecord=true;window.appApi.cachedTranslation(state.storageKey,state.selected,state.selectedAttachment).then(record=>{if(record&&key===targetKey()&&!(currentJob?.key===key)){translationRecord={...record,key};render();}}).catch(error=>toast(shownError(error))).finally(()=>{readingRecord=false;});}
 }
@@ -1024,9 +1078,12 @@ document.addEventListener('click',event=>{
     if(action==='remove'){await window.appApi.removeApiKey(id);toast(tr('API 키를 삭제했습니다.'));await openGPTSettings();return;}
     if(action==='remove-provider'){await window.appApi.removeProvider(id);toast(tr('공급자와 키를 삭제했습니다.'));await openGPTSettings();return;}
     const input=document.querySelector('#api-key-'+id),status=document.querySelector('#api-status-'+id),key=input.value.trim();if(!key){input.focus();return;}
-    button.disabled=true;status.textContent=tr('키를 확인하는 중…');
+    // The key is tried on the provider before it is kept: that check and its outcome are shown on the row, not only
+    // as its small grey status (a refused key is said in red, under the box).
+    const row=button.closest('.api-row'),note=row?.querySelector('.api-result')||row?.appendChild(Object.assign(document.createElement('p'),{className:'api-result'}));
+    button.disabled=true;status.textContent=tr('키를 확인하는 중…');if(note){note.className='api-result checking';note.textContent=tr('{name}에 키를 보내 확인하는 중입니다…',{name:row.querySelector('.api-head strong')?.textContent||''});}
     try{await window.appApi.saveApiKey(id,key);input.value='';toast(tr('API 키를 확인하고 저장했습니다.'));await openGPTSettings();}
-    catch(error){status.textContent=plainError(error);button.disabled=false;}
+    catch(error){status.textContent=plainError(error);if(note){note.className='api-result failed';note.setAttribute('role','alert');note.textContent=plainError(error);}button.disabled=false;}
   })();
 });
 document.addEventListener('change',event=>{
@@ -1050,7 +1107,9 @@ Object.assign(actions,{
   'gpt-retry':runDesktop(()=>ensureTranslation(true,{resume:true})),
   'gpt-retranslate':runDesktop(()=>ensureTranslation(true)),
   'gpt-start':runDesktop(startGPTTranslation),
-  'gpt-stop':runDesktop(async()=>{extractionCancelled=true;stopExtraction();if(currentJob?.id)await window.appApi.cancelTranslation(currentJob.id);}),
+  'gpt-stop':runDesktop(async()=>{extractionCancelled=true;stopExtraction();if(currentJob?.id)await window.appApi.cancelTranslation(currentJob.id);
+    if(currentJob&&['running','extracting'].includes(currentJob.state)){currentJob={...currentJob,state:'cancelled',message:tr('번역을 중단했습니다. 완료한 청크는 이어서 번역할 때 재사용합니다.')};refreshTranslationPane();}
+    if(dialog.open&&dialog.querySelector('[data-jobs-dialog]'))showGPTJobs();}),
   'gpt-export':runDesktop(saveGPTPdf)
 });
 // The page under the top edge and how far into it, so a full render() (view
@@ -1313,7 +1372,9 @@ Object.assign(actions,{
  'create-backup':runDesktop(async()=>{await desktopNotes();await window.appApi.backup(state.storageKey);await showVaultManager();}),
  'save-file-move':runDesktop(async()=>{const target=fileMoveTarget,folder=document.querySelector('#move-folder').value,name=document.querySelector('#move-name').value;await desktopNotes();applyItemSnapshot(await window.appApi.moveAttachment(state.storageKey,target.paperId,target.attachmentId,folder,name));}),
  'confirm-backup-restore':runDesktop(async()=>{const vaultId=state.storageKey,id=document.querySelector('[data-backup-id]').dataset.backupId;await desktopNotes();const snapshot=await window.appApi.restoreBackup(vaultId,id);translationRecord=null;progressRecord=null;currentJob=null;await(await pdfEngine()).clearDocuments();await refreshManaged(snapshot);}),
- 'confirm-paper-trash':runDesktop(async()=>{const id=Number(document.querySelector('[data-trash-id]').dataset.trashId);await desktopNotes();applyItemSnapshot(await window.appApi.trashPaper(state.storageKey,id),{screen:'library'});}),
+ // Moved to the trash: said, with 되돌리기 (as removing a memo or a notebook is).
+ 'confirm-paper-trash':runDesktop(async()=>{const id=Number(document.querySelector('[data-trash-id]').dataset.trashId),vault=state.storageKey,title=papers.find(p=>p.id===id)?.title||'';await desktopNotes();applyItemSnapshot(await window.appApi.trashPaper(vault,id),{screen:'library'});
+   undoToast(tr('‘{title}’을(를) 휴지통으로 옮겼습니다.',{title}),async()=>{if(state.storageKey!==vault)return;applyItemSnapshot(await window.appApi.trashPaper(vault,id,true));});}),
  'save-annotation-edit':runDesktop(async()=>{const body=document.querySelector('#annotation-edit');if(!body.reportValidity())return;await desktopNotes();const snapshot=await window.appApi.editAnnotation(state.storageKey,annotationEditId,{body:body.value}),pos=readingPosition();setTimeout(()=>restoreReadingPosition(pos),0);applyItemSnapshot(snapshot);}),
  'save-collection-edit':runDesktop(async()=>{const name=document.querySelector('#collection-edit').value;await desktopNotes();await refreshManaged(await window.appApi.editCollection(state.storageKey,collectionEditId,name));}),
  'confirm-annotation-delete':runDesktop(async()=>{await desktopNotes();const snapshot=await window.appApi.editAnnotation(state.storageKey,annotationEditId,null),pos=readingPosition();setTimeout(()=>restoreReadingPosition(pos),0);applyItemSnapshot(snapshot);}),
@@ -1364,7 +1425,7 @@ let figureSession=null;
 // A question box sends on Enter (Ctrl+Enter too) and breaks the line on Shift+Enter. An Enter that only ends the
 // composition of a Korean, Japanese or Chinese syllable (isComposing, key code 229) is the input method's, not a send.
 function aiSendKey(event){return event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.isComposing&&event.keyCode!==229;}
-function figureComposer(groups){return `<div class="note-ai-composer figure-composer"><textarea id="figure-question" rows="2" maxlength="2000" aria-label="${tr('그림에 질문')}" placeholder="${tr('이 그림에 질문하기 — 비우고 보내면 축·범례·주요 결과를 설명합니다')}"></textarea><div class="note-ai-composer-bar"><span></span><button type="button" class="composer-icon composer-send" data-action="figure-send" title="${tr('보내기 (Enter · 줄바꿈은 Shift+Enter)')}" aria-label="${tr('설명 요청')}">${icon('composerSend')}</button></div></div><div class="note-ai-under figure-under">${modelField('figure-model',groups,preferredChoice(groups))}</div>`;}
+function figureComposer(groups){return `<div class="note-ai-composer figure-composer"><textarea id="figure-question" rows="2" aria-label="${tr('그림에 질문')}" placeholder="${tr('이 그림에 질문하기 — 비우고 보내면 축·범례·주요 결과를 설명합니다')}"></textarea><div class="note-ai-composer-bar"><span></span><button type="button" class="composer-icon composer-send" data-action="figure-send" title="${tr('보내기 (Enter · 줄바꿈은 Shift+Enter)')}" aria-label="${tr('설명 요청')}">${icon('composerSend')}</button></div></div><div class="note-ai-under figure-under">${modelField('figure-model',groups,preferredChoice(groups))}</div>`;}
 function figureAnswer(text,model,question){
   let body='';try{body=renderMarkdown(text);}catch(error){globalThis.quietError?.('figure-answer',error);}
   const asked=String(question||'').trim();

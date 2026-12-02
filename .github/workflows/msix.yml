@@ -26,6 +26,9 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Build the Windows app
         run: npm run package:win
+      # Its developer switches turned off (RunAsNode, NODE_OPTIONS, --inspect; app.asar only): scripts/fuses.mjs.
+      - name: Seal the app
+        run: node scripts/fuses.mjs win32
       - name: Lay out the package
         env:
           MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}

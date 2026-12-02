@@ -3,6 +3,7 @@ const path = require('node:path');
 const {tr}=require('../core/i18n.js');
 const { memoLabel, readFigureMemoHead, isAutoTitle } = require('../core/memo-labels.cjs');
 const crypto = require('node:crypto');
+const { localPath, diskPath, samePath } = require('./local-names.cjs'); // a recorded name Windows cannot make, as it is written there
 const { adoptVaultFolder, isVaultDirName, VAULT_DIR, OLD_VAULT_DIRS } = require('./legacy.cjs');
 const { constants } = require('node:fs');
 const appName = require('../core/app-name.cjs');
@@ -14,19 +15,20 @@ function tagColor(color) { const value = color == null ? '' : String(color).toLo
 
 // Git leaves a file it could not merge (a vault synced with git) with conflict marks around the two sides:
 // "<<<<<<< ours", "=======", ">>>>>>> theirs" (and "||||||| base" with diff3). The text of each side, or null when
-// the marks are not there or not whole.
+// the marks are not there or not whole. theirsLabel is what git wrote after the closing mark (the other branch or
+// commit, "origin/main"), the first one's, '' without one.
 function conflictSides(text) {
   const lines = String(text).split(/\r?\n/); if (!lines.some(line => /^<{7}(?: |$)/.test(line))) return null;
-  const ours = [], theirs = []; let part = 'both';
+  const ours = [], theirs = []; let part = 'both', theirsLabel = null;
   for (const line of lines) {
     if (/^<{7}(?: |$)/.test(line)) { if (part !== 'both') return null; part = 'ours'; continue; }
     if (part === 'ours' && /^\|{7}(?: |$)/.test(line)) { part = 'base'; continue; }
     if ((part === 'ours' || part === 'base') && /^={7}$/.test(line)) { part = 'theirs'; continue; }
-    if (part === 'theirs' && /^>{7}(?: |$)/.test(line)) { part = 'both'; continue; }
+    if (part === 'theirs' && /^>{7}(?: |$)/.test(line)) { part = 'both'; theirsLabel ??= line.slice(8).trim(); continue; }
     if (part === 'both' || part === 'ours') ours.push(line);
     if (part === 'both' || part === 'theirs') theirs.push(line);
   }
-  return part === 'both' ? { ours: ours.join('\n'), theirs: theirs.join('\n') } : null;
+  return part === 'both' ? { ours: ours.join('\n'), theirs: theirs.join('\n'), theirsLabel: theirsLabel || '' } : null;
 }
 // A file named as the vault names it (.<id>/ai/<id>.json), never with the folders above it.
 const vaultRelativeName = file => { const parts = String(file).split(/[\\/]/), at = parts.findLastIndex(isVaultDirName); return at >= 0 ? parts.slice(at).join('/') : parts.at(-1); };
@@ -40,6 +42,20 @@ async function readJson(file, fallback) {
   let text;
   try { text = await fs.readFile(file, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return fallback; throw error; }
   try { return JSON.parse(text); } catch { throw unreadableJson(file, text); }
+}
+// library.json as it is read to open a vault. One git could not merge (a vault kept in a git repository, pulled with a
+// change on both sides) is read from both sides joined (sync.cjs joinLibrarySides): conflicted holds the file's text
+// (copied into the backups by keepConflictCopy before the app writes the joined records) and joined says how many
+// records the two sides changed differently (kept as sync conflicts to choose between). Sides that cannot be read or
+// joined: unreadable, as before (the open offers a backup). Reading writes nothing.
+async function readLibraryJson(file, fallback) {
+  let text;
+  try { text = await fs.readFile(file, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return { data: fallback }; throw error; }
+  try { return { data: JSON.parse(text) }; } catch {}
+  const sides = conflictSides(text); let joined = null;
+  if (sides) try { joined = require('./sync.cjs').joinLibrarySides(JSON.parse(sides.ours), JSON.parse(sides.theirs), sides.theirsLabel); } catch { joined = null; }
+  if (!joined) throw unreadableJson(file, text);
+  return { data: joined.data, conflicted: text, joined: { conflicts: joined.conflicts, other: sides.theirsLabel } };
 }
 // An AI records file ({version, results}, .<id>/ai/*.json). One git could not merge is read from both sides: each
 // side is read on its own and their results joined by id. Of one id on both sides the later (updatedAt, else
@@ -163,9 +179,29 @@ function translationFileName(paperId, attachment, language = 'ko') {
   if (!/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(language)) return null;
   return Number.isSafeInteger(owner) && /^[-a-zA-Z0-9]*$/.test(key) ? `translation-${owner}${key ? '-' + key : ''}${language === 'ko' ? '' : '-lang-' + language}.json` : null;
 }
+// A PDF still being written (downloading, a cloud drive bringing it, a copy under way) is not fingerprinted or
+// registered yet: a whole PDF ends with %%EOF, and one without it near its end that changed in the last minute is left
+// for the next reading of the folder (one that never gets it is taken after that minute, as it is).
+async function stillWriting(file) {
+  const info = await fs.stat(file);
+  if (Date.now() - info.mtimeMs > 60000 || info.size < 8) return false;
+  const handle = await fs.open(file, 'r');
+  try { const n = Math.min(2048, info.size), tail = Buffer.alloc(n); await handle.read(tail, 0, n, info.size - n); return !tail.includes(Buffer.from('%%EOF')); } finally { await handle.close(); }
+}
+// A path inside a vault, with / between its parts: not absolute, not climbing out, not the vault's own settings folder.
+function vaultRelative(value) {
+  if(typeof value!=='string'||path.isAbsolute(value)||/^[a-z]:/i.test(value)||value.includes('\0'))throw Error(tr('저장소 안의 경로를 선택하세요.'));
+  const normalized=value.replace(/\\/g,'/');
+  if(normalized.startsWith('/')||normalized.split('/').some(part=>part==='.'||part==='..'||isVaultDirName(part)))throw Error(tr('저장소 밖이나 내부 설정 폴더에는 접근할 수 없습니다.'));
+  return normalized;
+}
+// Whether a file or folder is there.
+const exists = file => fs.access(file).then(() => true, () => false);
+const NOTES_LIMIT = 3e7; // every memo of a vault together, in characters (it was 5,000,000, which long note-takers reached)
 async function pdfFile(file) {
   const info = await fs.lstat(file);
-  if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_BYTES || info.size < 5) throw Error(tr('100MB 이하의 일반 PDF 파일을 선택하세요.'));
+  if (info.isFile() && !info.isSymbolicLink() && info.size < 5) throw Error(tr('빈 파일입니다. 내용이 있는 PDF를 선택하세요.'));
+  if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_BYTES) throw Error(tr('100MB 이하의 일반 PDF 파일을 선택하세요.'));
   const handle = await fs.open(file, 'r');
   try { const bytes = Buffer.alloc(1024); const result = await handle.read(bytes, 0, 1024, 0); if (!bytes.subarray(0, result.bytesRead).includes(Buffer.from('%PDF-'))) throw Error(tr('PDF 형식을 확인할 수 없습니다.')); }
   finally { await handle.close(); }
@@ -212,7 +248,7 @@ class Library {
       library.loosePdfs = count; return library;
     }
     library.file = path.join(root, folder, 'library.json'); library.vaultFolder = folder; library.fresh = false; library.loosePdfs = 0;
-    library.data = await readJson(library.file, null).catch(error => { throw error instanceof SyntaxError || error?.code === 'APP_FILE_UNREADABLE' ? Object.assign(error, { code: 'APP_VAULT_DAMAGED' }) : error; });
+    library.data = (await readLibraryJson(library.file, null).catch(error => { throw error instanceof SyntaxError || error?.code === 'APP_FILE_UNREADABLE' ? Object.assign(error, { code: 'APP_VAULT_DAMAGED' }) : error; })).data;
     if (Number.isInteger(library.data?.version) && library.data.version > 2) throw Object.assign(Error(tr('이 저장소는 더 새로운 버전의 앱에서 만들었습니다. 자료는 그대로 있습니다. 앱을 업데이트한 뒤 다시 여세요.')), { code: 'APP_NEWER_VAULT' });
     if (!library.data || ![1, 2].includes(library.data.version) || !Array.isArray(library.data.papers) || typeof library.data.notes !== 'object') throw damaged(tr('지원하지 않는 저장소 형식입니다.'));
     library.data.version = 2; library.data.collections ||= []; library.data.annotations ||= [];
@@ -227,7 +263,8 @@ class Library {
     if ((await fs.realpath(path.join(root, VAULT_DIR))) !== path.join(root, VAULT_DIR)) throw Error(tr('{folder} 폴더의 심볼릭 링크는 지원하지 않습니다.',{folder:VAULT_DIR}));
     const library = new Library(root);
     library.diskDigest = await library.diskHash();
-    library.data = await readJson(library.file, { version: 2, id: crypto.randomUUID(), papers: [], notes: {},collections:[],annotations:[] }).catch(error => { throw error instanceof SyntaxError || error?.code === 'APP_FILE_UNREADABLE' ? Object.assign(error, { code: 'APP_VAULT_DAMAGED' }) : error; });
+    const read = await readLibraryJson(library.file, { version: 2, id: crypto.randomUUID(), papers: [], notes: {},collections:[],annotations:[] }).catch(error => { throw error instanceof SyntaxError || error?.code === 'APP_FILE_UNREADABLE' ? Object.assign(error, { code: 'APP_VAULT_DAMAGED' }) : error; });
+    library.data = read.data;
     // A vault written by a later app is not damaged: it must not be offered a restore from an old backup.
     if (Number.isInteger(library.data?.version) && library.data.version > 2) throw Object.assign(Error(tr('이 저장소는 더 새로운 버전의 앱에서 만들었습니다. 자료는 그대로 있습니다. 앱을 업데이트한 뒤 다시 여세요.')), { code: 'APP_NEWER_VAULT' });
     if (!library.data || ![1,2].includes(library.data.version) || !Array.isArray(library.data.papers) || typeof library.data.notes !== 'object') throw damaged(tr('지원하지 않는 저장소 형식입니다.'));
@@ -235,6 +272,9 @@ class Library {
     library.data.collections ||= [];library.data.annotations ||= [];
     if(!Array.isArray(library.data.collections)||!Array.isArray(library.data.annotations)||!library.data.notes||Array.isArray(library.data.notes))throw damaged(tr('지원하지 않는 저장소 형식입니다.'));
     library.validateData(library.data);
+    // Git's conflict marks: the file as git left it is kept in the backups before the joined records are written over
+    // it, and the open says so (gitJoined).
+    if (read.conflicted !== undefined) { const posix = file => path.relative(root, file).split(path.sep).join('/'); library.gitJoined = { ...read.joined, file: posix(library.file), copy: posix(await keepConflictCopy(root, library.file)) }; }
     // A send to this vault the app stopped in is finished or undone before anything is scanned (desktop/transfer.cjs).
     await require('./transfer.cjs').recoverTransfers(library);
     await library.scan();
@@ -291,27 +331,34 @@ class Library {
   // several features check the same large PDF against its stored hash.
   async hashFile(file){const info=await fs.stat(file),known=(this.hashes||=new Map()).get(file);if(known&&known.size===info.size&&known.mtimeMs===info.mtimeMs)return known.hash;const hash=crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex');this.hashes.set(file,{size:info.size,mtimeMs:info.mtimeMs,hash});return hash;}
   async fingerprint(relative,internal=false){try{return await this.hashFile(await this.resolvePath(relative,internal));}catch{return null;}}
-  async resolvePath(value,internal=false){const relative=this.relative(value);await this.directory(path.posix.dirname(relative)==='.'?'':path.posix.dirname(relative),internal);const file=path.join(this.root,...relative.split('/'));await pdfFile(file);if(await fs.realpath(file)!==file)throw Error(tr('첨부파일 경로가 변경됐습니다.'));return file;}
+  async resolvePath(value,internal=false){const relative=this.relative(value);await this.directory(path.posix.dirname(relative)==='.'?'':path.posix.dirname(relative),internal);const file=diskPath(this.root, relative);await pdfFile(file);if(!samePath(await fs.realpath(file),file))throw Error(tr('첨부파일 경로가 변경됐습니다.'));return file;}
   async transaction(change){const before=JSON.stringify(this.data);try{const result=await change();await this.save();return result;}catch(error){this.data=JSON.parse(before);this.data.papers.forEach(p=>this.preparePaper(p));throw error;}}
   relative(value) {
-    if(typeof value!=='string'||path.isAbsolute(value)||/^[a-z]:/i.test(value)||value.includes('\0'))throw Error(tr('저장소 안의 경로를 선택하세요.'));
-    const normalized=value.replace(/\\/g,'/');
-    if(normalized.startsWith('/')||normalized.split('/').some(part=>part==='.'||part==='..'||isVaultDirName(part)))throw Error(tr('저장소 밖이나 내부 설정 폴더에는 접근할 수 없습니다.'));
-    return normalized;
+    return vaultRelative(value);
   }
   async directory(relative='',internal=false) {
     relative=this.relative(relative);
     if(!internal&&relative.split('/')[0].toLowerCase()==='translations')throw Error(tr('번역 첨부 폴더는 직접 수정할 수 없습니다.'));
     let current=this.root;
-    for(const part of relative.split('/').filter(Boolean)){
+    for(const part of localPath(relative).split('/').filter(Boolean)){
       current=path.join(current,part);const info=await fs.lstat(current);
       if(info.isSymbolicLink()||!info.isDirectory())throw Error(tr('일반 저장소 폴더를 선택하세요. 심볼릭 링크는 지원하지 않습니다.'));
     }
-    if(await fs.realpath(current)!==current)throw Error(tr('저장소 폴더 경로가 변경됐습니다.'));
+    if(!samePath(await fs.realpath(current),current))throw Error(tr('저장소 폴더 경로가 변경됐습니다.'));
     return current;
   }
   async scan() {
-    const folders=[],pending=[''],known=new Set(this.data.papers.flatMap(p=>p.attachments.map(a=>this.relative(a.path)))),translated=new Set();
+    this.scanDeferred=false; // set when a PDF still being written is left for the next reading (stillWriting)
+    // macOS keeps a Korean name decomposed (NFD); a PDF found there is recorded composed (NFC), as Windows and Linux
+    // write it (a sync brings it there by this name). The file is found by either form on macOS; records made before
+    // keep their names.
+    const nfc=process.platform==='darwin'?value=>value.normalize('NFC'):value=>value;
+    // On Windows a recorded name it cannot make is on disk in its own form (local-names.cjs): that file is known, and
+    // a folder so written is listed, and holds new PDFs, by its recorded name.
+    const recordedFolder=new Map();
+    for(const p of this.data.papers)for(const a of p.attachments){const parts=this.relative(a.path).split('/').slice(0,-1);for(let i=1;i<=parts.length;i++){const recorded=parts.slice(0,i).join('/'),disk=localPath(recorded);if(disk!==recorded)recordedFolder.set(disk,recorded);}}
+    const asRecorded=relative=>{if(!recordedFolder.size)return relative;const parts=relative.split('/');for(let i=parts.length;i>0;i--){const recorded=recordedFolder.get(parts.slice(0,i).join('/'));if(recorded)return [recorded,...parts.slice(i)].join('/');}return relative;};
+    const folders=[],pending=[''],known=new Set(this.data.papers.flatMap(p=>p.attachments.flatMap(a=>{const relative=this.relative(a.path);return [nfc(relative),nfc(localPath(relative))];}))),translated=new Set();
     let added=false;const discovered=[];
     while(pending.length){
       const folder=pending.pop();let entries;
@@ -319,17 +366,17 @@ class Library {
       for(const entry of entries){
         if(entry.name.startsWith('.')||entry.isSymbolicLink()||(!folder&&entry.name.toLowerCase()==='translations'))continue;
         const relative=folder?folder+'/'+entry.name:entry.name;
-        if(entry.isDirectory()){folders.push(relative);pending.push(relative);}
-        else if(entry.isFile()&&/\.pdf$/i.test(entry.name)&&!known.has(relative)&&!translated.has(relative)){
-          try{await pdfFile(path.join(this.root,...relative.split('/')));discovered.push({name:entry.name,path:relative,hash:await this.fingerprint(relative)});}catch{/* Ignore incomplete or invalid external PDFs. */}
+        if(entry.isDirectory()){folders.push(asRecorded(relative));pending.push(relative);}
+        else if(entry.isFile()&&/\.pdf$/i.test(entry.name)&&!known.has(nfc(relative))&&!translated.has(relative)){
+          try{const full=path.join(this.root,...relative.split('/'));if(await stillWriting(full)){this.scanDeferred=true;continue;}await pdfFile(full);discovered.push({name:nfc(entry.name),path:nfc(asRecorded(relative)),hash:await this.fingerprint(relative)});}catch{/* Ignore incomplete or invalid external PDFs. */}
         }
       }
     }
     // Match only an unambiguous missing attachment to identical bytes. Copies remain independent.
     const missing=[],archivedMissing=[];
     for(const paper of this.data.papers)for(const attachment of paper.attachments){
-      try{await this.resolvePath(attachment.path,attachment.role==='translated');
-        if(!attachment.sourceHash){attachment.sourceHash=await this.fingerprint(attachment.path,attachment.role==='translated');added=true;}
+      try{const full=await this.resolvePath(attachment.path,attachment.role==='translated');
+        if(!attachment.sourceHash){if(await stillWriting(full))this.scanDeferred=true;else{attachment.sourceHash=await this.fingerprint(attachment.path,attachment.role==='translated');added=true;}}
       }catch{if(attachment.sourceHash)(paper.trashedAt||attachment.trashedAt?archivedMissing:missing).push(attachment);}
     }
     const deferred=new Set(),relinked=new Set();
@@ -422,7 +469,7 @@ class Library {
   async backup(label=tr('자동 백업')){
     await this.assertUnchanged();if(this.diskDigest===null)return null;
     const directory=await this.backupDirectory(),id=`${Date.now()}-${crypto.randomUUID()}.json`;
-    const data=await readJson(this.file,null);
+    const {data}=await readLibraryJson(this.file,null);
     await atomicJson(path.join(directory,id),{version:1,createdAt:new Date().toISOString(),label,data});
     this.lastBackupAt=Date.now();const backups=await this.backups();
     for(const old of expiredBackups(backups))await fs.rm(path.join(directory,old.id));return id;
@@ -519,10 +566,11 @@ class Library {
   }
   async snapshot({refresh=true}={}) {
     if(refresh){const before=JSON.stringify(this.data);try{if(await this.scan())await this.save();}catch(error){this.data=JSON.parse(before);this.data.papers.forEach(p=>this.preparePaper(p));throw error;}}
-    // Most snapshots answer an edit (refresh:false); a PDF found readable in the
-    // last ten seconds is not walked and opened again for each of them.
+    // Most snapshots answer an edit (refresh:false); a PDF found readable in the last ten minutes is not walked and
+    // opened again for each of them (3,000 PDFs took about a second an edit). A change in the folder is read in full
+    // (refresh: the vault watcher asks for it), which looks at every PDF again.
     const checked=this.fileChecks||=new Map(),now=Date.now();if(refresh)checked.clear();
-    const present=async(paper,attachment)=>{const key=paper.id+'/'+attachment.id+'/'+attachment.path,hit=checked.get(key);if(hit&&now-hit<10000)return true;try{await this.resolveFile(paper.id,'attachment-'+attachment.id);checked.set(key,now);return true;}catch{checked.delete(key);return false;}};
+    const present=async(paper,attachment)=>{const key=paper.id+'/'+attachment.id+'/'+attachment.path,hit=checked.get(key);if(hit&&now-hit<600000)return true;try{await this.resolveFile(paper.id,'attachment-'+attachment.id);checked.set(key,now);return true;}catch{checked.delete(key);return false;}};
     const papers = [], translations = new Set(await fs.readdir(path.join(this.root, VAULT_DIR)).catch(() => []));
     for (const paper of this.data.papers.filter(p=>!p.trashedAt)) {
       const files = {};
@@ -536,10 +584,11 @@ class Library {
     }
     return { id: this.data.id, name: path.basename(this.root), papers,folders:this.folders,trashAttachments:this.data.papers.filter(p=>!p.trashedAt).flatMap(p=>p.attachments.filter(a=>a.trashedAt).map(a=>({paperId:p.id,paperTitle:p.title,id:a.id,name:a.name}))),relinkCandidates:this.relinkCandidates||[],trash:this.data.papers.filter(p=>p.trashedAt).map(p=>({id:p.id,title:p.title,trashedAt:p.trashedAt})),collections:this.data.collections,savedSearches:this.data.savedSearches||[],tagColors:this.data.tagColors||{},glossary:this.data.glossary||[],translationRules:this.data.translationRules||'',aiRules:this.data.aiRules||'',syncConflicts:this.data.syncConflicts||[],annotations:this.data.annotations, notes: this.data.notes };
   }
-  async importFiles(files, translatedId, targetFolder) {
-    return this.importPDFs(files,{paperId:translatedId,role:translatedId?'translated':'original',folder:translatedId?'translations':targetFolder,internal:Boolean(translatedId)});
+  async importFiles(files, translatedId, targetFolder, { freeName = false } = {}) {
+    return this.importPDFs(files,{paperId:translatedId,role:translatedId?'translated':'original',folder:translatedId?'translations':targetFolder,internal:Boolean(translatedId),freeName});
   }
-  async importPDFs(files,{paperId=null,role='supplement',folder,internal=false}={}) {
+  // freeName: a name already taken in the folder is given a number ("name (2).pdf") instead of refusing the file.
+  async importPDFs(files,{paperId=null,role='supplement',folder,internal=false,freeName=false}={}) {
     if(!['original','version','supplement','translated'].includes(role))throw Error(tr('첨부파일 종류를 확인하세요.'));
     if(paperId)this.paper(paperId);
     const relativeFolder=this.relative(folder===undefined?'papers':folder);
@@ -550,7 +599,8 @@ class Library {
     for(const file of files){let target,created=false,undo=()=>{};
       try{
         if(!/\.pdf$/i.test(file))throw Error(tr('PDF 파일만 추가할 수 있습니다.'));await pdfFile(file);
-        const name=path.basename(file),targetName=internal?`${paperId}-translated-${crypto.randomUUID()}.pdf`:name;
+        let name=path.basename(file),targetName=internal?`${paperId}-translated-${crypto.randomUUID()}.pdf`:name;
+        if(freeName&&!internal&&path.resolve(file)!==path.join(destination,targetName)){const stem=name.replace(/\.pdf$/i,''),ext=name.slice(stem.length);for(let n=2;n<1000&&await exists(path.join(destination,targetName));n++)targetName=name=`${stem} (${n})${ext}`;}
         const relative=relativeFolder?relativeFolder+'/'+targetName:targetName;
         let attachment, paper=paperId?this.paper(paperId):null;
         // An existing vault PDF can be attached without copying or moving it.
@@ -861,7 +911,9 @@ class Library {
     return file;
   }
   async saveNotes(notes) {
-    if (!notes || typeof notes !== 'object' || Array.isArray(notes) || Object.values(notes).some(v => typeof v !== 'string') || JSON.stringify(notes).length > 5e6) throw Error(tr('메모 형식을 확인하세요.'));
+    if (!notes || typeof notes !== 'object' || Array.isArray(notes) || Object.values(notes).some(v => typeof v !== 'string')) throw Error(tr('메모 형식을 확인하세요.'));
+    // Every memo of the vault together (they are saved as one): past NOTES_LIMIT the save is refused, saying so.
+    if (JSON.stringify(notes).length > NOTES_LIMIT) throw Error(tr('저장소의 메모를 모두 합치면 {n}자가 넘어 저장하지 못했습니다. 아주 긴 메모를 줄이거나 지운 뒤 다시 저장하세요.', { n: NOTES_LIMIT.toLocaleString('en-US') }));
     await this.assertUnchanged();if(JSON.stringify(this.data.notes)===JSON.stringify(notes))return;
     await this.transaction(()=>{this.data.notes=notes;});
   }
@@ -873,4 +925,4 @@ class KeyedQueue {
   serial(key, fn) { const task = (this.chains.get(key) || Promise.resolve()).then(fn), settled = task.catch(() => {}); this.chains.set(key, settled); settled.then(() => { if (this.chains.get(key) === settled) this.chains.delete(key); }); return task; }
   idle() { return Promise.all([...this.chains.values()]); }
 }
-module.exports = { expiredBackups, mergePendingNotes, Library, readJson, atomicJson, KeyedQueue, translationFileName, doiKey, citekeyAllocator, conflictSides, readAiRecords, keepConflictCopy, unreadableFile };
+module.exports = { exists, vaultRelative, expiredBackups, mergePendingNotes, Library, readJson, atomicJson, KeyedQueue, translationFileName, doiKey, citekeyAllocator, conflictSides, readAiRecords, readLibraryJson, keepConflictCopy, unreadableFile };

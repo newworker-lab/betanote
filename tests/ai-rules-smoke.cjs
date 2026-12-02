@@ -31,7 +31,7 @@ const RULES = '수식은 LaTeX($…$)로 써 주세요.';
       ChatGPT.prototype.models = async () => [{ id: 'fixture-model', name: 'Fixture GPT' }];
       // Keeps what each request was told; answers in the shape each one asks for.
       ChatGPT.prototype.respond = async (_model, input, instructions) => {
-        const body = (() => { try { return JSON.parse(typeof input[0].content === 'string' ? input[0].content : input[0].content[0].text); } catch { return {}; } })();
+        const body = input.reduce((all, m) => { const c = m.content, t = typeof c === 'string' ? c : (c.find(x => x.type === 'input_text') || {}).text; try { Object.assign(all, JSON.parse(t)); } catch { /* not JSON */ } if (Array.isArray(c)) all.sentImages = (all.sentImages || 0) + c.filter(x => x.type === 'input_image').length; return all; }, {});
         const kind = /Suggest tags/.test(instructions) ? 'tags' : /Explain the selected research figure/.test(instructions) ? 'figure' : /Summarize/.test(instructions) ? 'summary' : body.paperSample ? 'keywords' : body.evidence && body.question ? 'ask' : 'memo';
         globalThis.sent.push({ kind, instructions });
         const first = (body.blocks || body.evidence || [])[0]?.id;

@@ -2,6 +2,8 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 // The language settings as they are when this window opens (desktop/language.cjs languageInfo). Asked
 // synchronously, so core/i18n.js has the screen language before the page's scripts run.
 const language = (() => { try { return ipcRenderer.sendSync('language-sync'); } catch { return null; } })();
+// Whether the screen draws this window's title bar (main.cjs customTitleBar), known before the page's scripts run.
+const windowChrome = (() => { try { return ipcRenderer.sendSync('window-chrome'); } catch { return null; } })();
 contextBridge.exposeInMainWorld('appApi', {
   language,
   // Which system the app runs on (only to word what a screen says about it).
@@ -71,6 +73,7 @@ contextBridge.exposeInMainWorld('appApi', {
   transferOpen: (id, key) => ipcRenderer.invoke('transfer-open', id, key),
   transferCancel: id => ipcRenderer.invoke('transfer-cancel', id),
   onTransferProgress: listener => { ipcRenderer.on('transfer-progress', (_event, progress) => listener(progress)); },
+  onAiProgress: listener => { ipcRenderer.on('ai-progress', (_event, progress) => listener(progress)); },
   // Esc leaves full screen when nothing on the page used it (true when the window left it).
   leaveFullScreen: () => ipcRenderer.invoke('leave-full-screen').catch(()=>false),
   devState: () => ipcRenderer.invoke('dev-state'),
@@ -155,6 +158,7 @@ contextBridge.exposeInMainWorld('appApi', {
   correctionRemove: (id,paperId,attachmentId,blockId) => ipcRenderer.invoke('correction-remove',id,paperId,attachmentId,blockId),
   startTranslation: (id,paperId,hash,pages,model,options) => ipcRenderer.invoke('translation-start',id,paperId,hash,pages,model,options),
   appendTranslation: (id,pageNumber,page,context) => ipcRenderer.invoke('translation-append',id,pageNumber,page,context),
+  translationBacklog: id => ipcRenderer.invoke('translation-backlog',id),
   prioritizeTranslation: (id,pageNumber) => ipcRenderer.invoke('translation-prioritize',id,pageNumber),
   sealTranslation: id => ipcRenderer.invoke('translation-seal',id),
   translationJob: (id,revision) => ipcRenderer.invoke('translation-job',id,revision),
@@ -177,10 +181,20 @@ contextBridge.exposeInMainWorld('appApi', {
   onVaultChangedOutside: callback => { ipcRenderer.on('vault-changed-outside', (_event, info) => callback(info)); },
   relocateVault: (id, pending) => ipcRenderer.invoke('vault-relocate', id, pending),
   onMenuCommand: callback => { ipcRenderer.on('menu-command', (_event, command, arg) => callback(command, arg)); },
+  windowChrome,
+  menuItems: () => ipcRenderer.invoke('menu-items'),
+  menuPopup: (index, x, y) => ipcRenderer.invoke('menu-popup', index, x, y),
+  windowControl: what => ipcRenderer.invoke('window-control', what),
+  onWindowMaximized: callback => { ipcRenderer.on('window-maximized', (_event, on) => callback(on === true)); },
+  onMenuChanged: callback => { ipcRenderer.on('menu-changed', () => callback()); },
+  onMenuClosed: callback => { ipcRenderer.on('menu-closed', (_event, index) => callback(index)); },
+  onWindowFullScreen: callback => { ipcRenderer.on('window-full-screen', (_event, on) => callback(on === true)); },
   onThemesChanged: callback => { ipcRenderer.on('themes-changed', () => callback()); },
   // The new-version notice: what the last check found, its page opened in the browser, a version skipped.
   pendingUpdate: () => ipcRenderer.invoke('update-pending'),
   openUpdate: () => ipcRenderer.invoke('update-open'),
+  noticeText: name => ipcRenderer.invoke('notice-text', name),
+  openChromiumNotices: () => ipcRenderer.invoke('notice-open'),
   skipUpdate: () => ipcRenderer.invoke('update-skip'),
   checkUpdateNow: () => ipcRenderer.invoke('update-check-now'),
   onUpdateAvailable: callback => { ipcRenderer.on('update-available', (_event, info) => callback(info)); },

@@ -1,6 +1,6 @@
 import './pdf-text.js';
 import './pdf-layout.js';
-const {warningText,ocrRuns,scriptTokens,scriptCut,splitPoints,MIN_FIT,MIN_FIT_LINE,TAIL_FIT,HARD_FIT,repairPages,maskPads,settleMasks,markSame,figureTop,applyFlow,emphasis,formulaOnly,sectionHeading,backgroundSample,expandLayoutBlocks,textLines,paragraphs,layoutBlocks,reconcilePage,sectionDocument,layoutCollisions,pageTypography}=globalThis.appPdfLayout,{collisionHoles,holeFloats,holeClip}=globalThis.appPdfLayout;
+const {SIBLING_FIT,fitGroups,markInk,textInk,warningText,ocrRuns,ocrGaps,ocrStrip,ocrTails,ocrTail,scriptTokens,scriptCut,splitPoints,MIN_FIT,MIN_FIT_LINE,TAIL_FIT,HARD_FIT,repairPages,maskPads,settleMasks,markSame,figureTop,applyFlow,emphasis,formulaOnly,sectionHeading,backgroundSample,expandLayoutBlocks,textLines,paragraphs,layoutBlocks,reconcilePage,sectionDocument,layoutCollisions,pageTypography}=globalThis.appPdfLayout,{collisionHoles,holeFloats,holeClip}=globalThis.appPdfLayout;
 // The page's tr() (core/i18n.js is loaded before the reader), as markdown.js uses it.
 const tr=(...args)=>globalThis.tr(...args);
 // A section without a heading of its own (no sourceTitle) has the name pdf-layout.js gives it, named on this
@@ -28,13 +28,21 @@ export async function documentFor(id,paperId,refresh=false,attachmentId){
   if(handles.has(handleKey))return handles.get(handleKey);
   const pending=loadDocument(id,paperId,attachmentId);handles.set(handleKey,pending);try{return await pending}catch(error){handles.delete(handleKey);throw error}
 }
+// A PDF that PDF.js cannot open, told in words with a code (the screen showed "No password given" or "Invalid PDF
+// structure" before): one locked by a password, one damaged or not a PDF at all.
+function unopenedPdf(error,locked){
+  const name=String(error?.name||''),message=String(error?.message||'');
+  if(locked||name==='PasswordException'||/password/i.test(message))return Object.assign(Error(tr('암호가 걸린 PDF라 열 수 없습니다. 암호를 푼 PDF를 다시 저장해 추가하세요.')),{code:'APP_PDF_LOCKED'});
+  if(['InvalidPDFException','FormatError','UnknownErrorException','UnexpectedResponseException'].includes(name)||/invalid pdf|pdf structure|bad xref|xref/i.test(message))return Object.assign(Error(tr('PDF가 손상되었거나 PDF 파일이 아니라 열 수 없습니다. 원본 파일을 다시 받아 추가하세요.')),{code:'APP_PDF_BROKEN'});
+  return error;
+}
 async function loadDocument(id,paperId,attachmentId){
   const data=await host().readOriginal(id,paperId,attachmentId),key=id+':'+paperId+':'+data.hash;
   if(!documents.has(key)){
     const pdfjs=await engine();
     const task=pdfjs.getDocument({data:new Uint8Array(data.bytes),fontExtraProperties:true,disableAutoFetch:true,cMapUrl:new URL('./pdfjs/cmaps/',location.href).href,cMapPacked:true,standardFontDataUrl:new URL('./pdfjs/standard_fonts/',location.href).href,wasmUrl:new URL('./pdfjs/wasm/',location.href).href,isEvalSupported:false});
-    task.onPassword=()=>{task.destroy();};
-    documents.set(key,task.promise.catch(error=>{documents.delete(key);throw error;}));
+    let locked=false;task.onPassword=()=>{locked=true;task.destroy();};
+    documents.set(key,task.promise.catch(error=>{documents.delete(key);throw unopenedPdf(error,locked);}));
     evictDocuments().catch(()=>{});
   }else{const pending=documents.get(key);documents.delete(key);documents.set(key,pending);}
   documentUsed.set(key,Date.now());
@@ -79,7 +87,8 @@ export function structuredPages(pdf,hash,onProgress){
   if(onProgress&&entry.done<pdf.numPages){entry.listeners.add(onProgress);onProgress(entry.done,pdf.numPages);}
   return entry.promise;
 }
-const ocrPages=new Map();
+// OCR words per open document and page (a document object, not its /ID: two PDFs may share one).
+let ocrPages=new WeakMap();
 // A scan whose text layer is a patchwork: an old capture tool cut the page into many small
 // pictures and put its own reading behind them as hidden text, piece by piece. Such a layer
 // breaks paragraphs into fragments ("solu-", "to a" as paragraphs of their own) and carries
@@ -165,18 +174,56 @@ function joinLinePieces(items){
     return !out.some(o=>{if(o===item||o.str.trim().length<10)return false;const dy=Math.abs(o.transform[5]-t[5]);return dy>=size*.25&&dy<=size*.8&&o.transform[4]<t[4]+item.width&&o.transform[4]+o.width>t[4];});
   });
 }
+// A strip of a page's picture on its own ground, with room around it (OCR wants a margin), or null where it holds
+// no ink: fewer than one pixel in a hundred differs from the strip's commonest tone.
+function stripOf(canvas,x,y,w,h){
+  const {ink,ground}=inkOf(canvas,x,y,w,h);
+  if(ink<w*h*.01)return null;
+  const pad=Math.round(h*.5),out=document.createElement('canvas');out.width=w+pad*2;out.height=h+pad*2;
+  const ctx=out.getContext('2d');ctx.fillStyle=ground;ctx.fillRect(0,0,out.width,out.height);ctx.drawImage(canvas,x,y,w,h,pad,pad,w,h);
+  return {canvas:out,pad};
+}
+// The ink of a part of a page's picture: the pixels well off its commonest tone (its ground, as a colour), how many,
+// and their box within the part (x1, y1 past the last; null where there is none).
+function inkOf(canvas,x,y,w,h){
+  const data=canvas.getContext('2d').getImageData(x,y,w,h).data,tones=new Uint32Array(64);
+  for(let i=0;i<data.length;i+=4)tones[(data[i]*3+data[i+1]*6+data[i+2])>>6&63]++;
+  let top=0;for(let i=1;i<64;i++)if(tones[i]>tones[top])top=i;
+  let ink=0,r=0,g=0,b=0,n=0,x0=w,y0=h,x1=-1,y1=-1;
+  for(let i=0,p=0;i<data.length;i+=4,p++){const tone=(data[i]*3+data[i+1]*6+data[i+2])>>6&63;if(Math.abs(tone-top)>=12){ink++;const px=p%w,py=(p-px)/w;if(px<x0)x0=px;if(px>x1)x1=px;if(py<y0)y0=py;if(py>y1)y1=py;}else if(tone===top){r+=data[i];g+=data[i+1];b+=data[i+2];n++;}}
+  return {ink,ground:`rgb(${Math.round(r/n)},${Math.round(g/n)},${Math.round(b/n)})`,box:ink>=6?{x0,y0,x1:x1+1,y1:y1+1}:null};
+}
 async function ocrWords(pdf,index,page,viewport,runs,pdfjs){
   if(!host().ocrPage||runs.reduce((n,r)=>n+String(r.text).replace(/\s/g,'').length,0)>=80)return [];
   const key=`${String(pdf.fingerprints?.[0]||'pdf').replace(/[^A-Za-z0-9]/g,'').slice(0,48)}-${index}`;
-  if(!ocrPages.has(key))ocrPages.set(key,(async()=>{
+  let pages=ocrPages.get(pdf);if(!pages){pages=new Map();ocrPages.set(pdf,pages);}
+  if(!pages.has(index))pages.set(index,(async()=>{
     const ops=await page.getOperatorList(),pictures=[pdfjs.OPS.paintImageXObject,pdfjs.OPS.paintInlineImageXObject,pdfjs.OPS.paintImageXObjectRepeat].filter(Number.isFinite);
     if(!ops.fnArray.some(f=>pictures.includes(f)))return [];
     const {canvas}=await renderCanvas(pdf,index),scale=canvas.width/viewport.width;
-    const png=new Uint8Array(await (await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))).arrayBuffer());canvas.width=canvas.height=0;
+    const png=new Uint8Array(await (await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))).arrayBuffer());
     const result=await host().ocrPage(`${key}-${Math.round(scale*100)}`,png);
-    return ocrRuns(result?.lines,scale,[],index);
-  })().catch(error=>{console.error('OCR',error);ocrPages.delete(key);return [];}));
-  const words=await ocrPages.get(key);
+    try{
+      // The cached result is not written on: an unread symbol joins a copy of its line.
+      const lines=(result?.lines||[]).map(line=>({...line,words:[...(line.words||[])]})),first=ocrRuns(lines,scale,[],index);let n=0,added=false;
+      // A symbol left unread at a line's end (ocrTails): the ink right of the line, as an unread word of it.
+      for(const tail of ocrTails(first)){
+        const x=Math.max(0,Math.floor(tail.x*scale)),y=Math.max(0,Math.floor(tail.y*scale)),w=Math.min(canvas.width-x,Math.ceil(tail.width*scale)),h=Math.min(canvas.height-y,Math.ceil(tail.height*scale));
+        if(w>=4&&h>=4&&ocrTail(lines,tail,inkOf(canvas,x,y,w,h).box,x,y,scale))added=true;
+      }
+      // A line OCR passed over (ocrGaps): where that room holds ink, the strip is read alone and its words join the page's.
+      for(const gap of ocrGaps(first)){
+        const x=Math.max(0,Math.floor(gap.x*scale)),y=Math.max(0,Math.floor(gap.y*scale)),w=Math.min(canvas.width-x,Math.ceil(gap.width*scale)),h=Math.min(canvas.height-y,Math.ceil(gap.height*scale));
+        if(w<8||h<8)continue;
+        const strip=stripOf(canvas,x,y,w,h);if(!strip)continue;
+        const bytes=new Uint8Array(await (await new Promise(resolve=>strip.canvas.toBlob(resolve,'image/png'))).arrayBuffer());strip.canvas.width=strip.canvas.height=0;
+        const read=await host().ocrPage(`${key}-${Math.round(scale*100)}-s${n++}`,bytes).catch(()=>null);
+        lines.push(...ocrStrip(read?.lines,gap,x-strip.pad,y-strip.pad,scale));
+      }
+      return added||lines.length>(result?.lines||[]).length?ocrRuns(lines,scale,[],index):first;
+    }finally{canvas.width=canvas.height=0;}
+  })().catch(error=>{console.error('OCR',error);pages.delete(index);return [];}));
+  const words=await pages.get(index);
   // Words over text the PDF already has (a slide's title) are not read twice.
   return ocrRuns.length?words.filter(w=>!runs.some(r=>{const ix=Math.min(r.x+r.width,w.x+w.width)-Math.max(r.x,w.x),iy=Math.min(r.y+r.height,w.y+w.height)-Math.max(r.y,w.y);return ix>0&&iy>0&&ix*iy>=w.width*w.height*.3;})):[];
 }
@@ -191,7 +238,12 @@ export async function extractPage(pdf,index,layer=false){
     // Parse only pages with a field label or caption candidate, and release
     // the operator list right away (fonts stay document-wide), so extracting
     // a long paper neither re-parses every page nor keeps its images.
-    const fonts=content.items.some(item=>/^\s*(?:[A-Z][A-Za-z ]{1,30}:|(?:fig(?:ure)?\.?|table)\s*[A-Z]?\d)/i.test(item.str||''));
+    // Also a page where words of two fonts stand side by side on a line (a word set in bold or in a typewriter face
+    // inside a sentence) and one of those fonts is not known yet: fonts are the document's, so few pages are parsed.
+    const known=name=>{try{return page.commonObjs.has(name);}catch{return false;}};
+    const sized=item=>Math.hypot(item.transform[2],item.transform[3]);
+    const mixed=()=>{let prev=null;for(const item of content.items){if(!/\p{L}{2}/u.test(item.str||''))continue;if(prev&&prev.fontName!==item.fontName&&Math.abs(prev.transform[5]-item.transform[5])<1&&Math.abs(sized(prev)-sized(item))<.5&&!(known(prev.fontName)&&known(item.fontName)))return true;prev=item;}return false;};
+    const fonts=content.items.some(item=>/^\s*(?:[A-Z][A-Za-z ]{1,30}:|(?:fig(?:ure)?\.?|table)\s*[A-Z]?\d)/i.test(item.str||''))||mixed();
     if(fonts)await page.getOperatorList().catch(()=>{});
     const embedded=name=>{try{return page.commonObjs.has(name)&&page.commonObjs.get(name)?.name||'';}catch{return '';}};
     // A patchwork layer (patchworkPage) is read line by line; `layer` asks for it as it is.
@@ -209,7 +261,9 @@ export async function extractPage(pdf,index,layer=false){
       // `heavy` (embedded bold) drives labels and emphasis only; the `bold`
       // heading rule in headingLine is not fed from extraction.
       const family=content.styles[item.fontName]?.fontFamily||'',real=embedded(item.fontName);
-      runs.push({x,y,width,height,fontSize:size,baseline:tx[5],text:item.str,fontName:real||family||item.fontName,heavy:/bold|black|demi|heavy|semibold/i.test(real),serif:serifFont(real,family)});
+      runs.push({x,y,width,height,fontSize:size,baseline:tx[5],text:item.str,fontName:real||family||item.fontName,heavy:/bold|black|demi|heavy|semibold/i.test(real),serif:serifFont(real,family),
+        // For the words a paragraph sets apart (pdf-layout.js marksOf): bold, TeX's bold extended faces among them (cmbx, cmssbx, lmsans…-bx), a typewriter face and italics (a text font's: not a math italic, which sets every variable), by the font's own name (the family PDF.js reads from a font's flags calls some math fonts fixed-pitch).
+        ...(/bold|black|demi|heavy|semibold|(?:^|[+\-_])(?:cm|lm|ec|sf)[a-z]*bx\d*$|bx\d+$/i.test(real)?{strong:true}:{}),...(/italic|oblique|slanted|(?:^|[+\-_])(?:cm|lm|ec|sf)[a-z]*(?:ti|sl)\d*$/i.test(real)&&!/math|(?:cm|lm)mi/i.test(real)?{italic:true}:{}),...(/mono|courier|typewriter|(?:^|[+\-_])(?:cm|lm|ec|sf)[a-z]*tt\d*$|consol|menlo|inconsolata|sourcecode/i.test(real)?{mono:true}:{})});
     }
     if(fonts)page.cleanup();
     // A page with almost no text over a picture (slides exported as images, a
@@ -245,6 +299,14 @@ export async function ocrPageImage(pdf,index){
   const page=await pdf.getPage(index),base=page.getViewport({scale:1}),viewport=page.getViewport({scale:Math.min(2,1600/base.width)}),canvas=document.createElement('canvas');
   canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
   const url=canvas.toDataURL('image/png');canvas.width=canvas.height=0;return url;
+}
+// A page sent with an AI tab question, as a reader of the printed page sees it (formulas, figures, tables): PNG on
+// white, about 1.15 megapixels (some 900×1270 px for a letter or A4 page), which a model reads at about 1,568 image
+// tokens, as when a PDF is given to Claude whole.
+export async function questionPageImage(pdf,index){
+  const page=await pdf.getPage(index),base=page.getViewport({scale:1}),viewport=page.getViewport({scale:Math.min(2,Math.sqrt(1150000/(base.width*base.height)),2000/Math.max(base.width,base.height))}),canvas=document.createElement('canvas');
+  canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);const context=canvas.getContext('2d');context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);
+  await page.render({canvasContext:context,viewport}).promise;const url=canvas.toDataURL('image/png');canvas.width=canvas.height=0;page.cleanup();return url;
 }
 async function renderImage(pdf,index){
   const {canvas}=await renderCanvas(pdf,index),result=canvas.toDataURL('image/png');canvas.width=0;canvas.height=0;return result;
@@ -350,7 +412,7 @@ const graphicCrops=new Map();let graphicDocument='';
 function graphicNode(spec){
   const span=document.createElement('span');span.className='graphic-math';span.dataset.graphic=spec;
   const crop=graphicCrops.get(graphicDocument+'|'+spec);
-  if(crop){if(crop.url){const image=document.createElement('img');image.alt=tr('수식');image.src=crop.url;image.style.width=crop.width+'em';image.style.height=crop.height+'em';span.append(image);}span.dataset.filled='true';}
+  if(crop){if(crop.url){const image=document.createElement('img');image.alt=tr('수식');image.src=crop.url;image.style.width=crop.width+'em';image.style.height=crop.height+'em';image.dataset.w=crop.w;image.dataset.h=crop.h;span.append(image);}span.dataset.filled='true';}
   else span.textContent=tr('[수식]');
   return span;
 }
@@ -376,23 +438,52 @@ async function fillGraphics(root,pdf){
         const left=Math.max(0,Math.floor(x*k)),right=Math.min(pixels.width,Math.ceil((x+width)*k)),top=Math.max(0,Math.floor((y-height*.6)*k)),bottom=Math.min(pixels.height,Math.ceil((y+height*1.6)*k));
         const back=backgroundSample(pixels,{x:left,y:Math.floor(y*k),width:right-left,height:Math.ceil(height*k)}).color.match(/\d+/g).map(Number);
         const inked=(px,py)=>{const i=(py*pixels.width+px)*4;return pixels.data[i+3]>200&&Math.abs(pixels.data[i]-back[0])+Math.abs(pixels.data[i+1]-back[1])+Math.abs(pixels.data[i+2]-back[2])>60;};
-        // Above and below its box the drawing reaches only as far as ink goes on without a blank band of a
-        // quarter of its height (a fraction's parts do; the next line of a tightly set slide does not).
-        const rowInk=py=>{for(let px=left;px<right;px++)if(inked(px,py))return true;return false;},gap=Math.max(2,Math.round(height*k*.25));
-        const boxTop=Math.max(top,Math.floor(y*k)),boxBottom=Math.min(bottom-1,Math.ceil((y+height)*k));let from=boxTop,to=boxBottom;
-        for(let py=boxTop-1,blank=0;py>=top;py--){if(rowInk(py)){from=py;blank=0;}else if(++blank>gap)break;}
-        for(let py=boxBottom+1,blank=0;py<bottom;py++){if(rowInk(py)){to=py;blank=0;}else if(++blank>gap)break;}
+        // Above and below its box the drawing goes on with its own strokes (ink joined to the ink at the box's edge: a
+        // descender, a thin stroke OCR's box left out), then over blank bands of up to a quarter of its height (a
+        // fraction's parts). It stops before ink that also stands beside the box (within its height) without being
+        // joined to the line's own letters there: a line of text passing over or under, or a frame's rule. Lines set
+        // tight leave no blank band ("[0, 1]," under "nn.Sigmoid(): every" came with the ends of those letters). Its own
+        // strokes stop there too where they run out of the box sideways (a frame's corner in the box, followed round).
+        const rowInk=py=>{for(let px=left;px<right;px++)if(inked(px,py))return true;return false;},gap=Math.max(2,Math.round(height*k*.25)),reach=Math.round(height*k);
+        const sides=[];for(let px=Math.max(0,left-reach);px<left-2;px++)sides.push(px);for(let px=right+2;px<Math.min(pixels.width,right+reach);px++)sides.push(px);
+        // The ink of a row joined to the row before it: the pixels next to that row's, and the runs of ink they stand in.
+        const joined=(columns,py,before)=>{const out=new Set();let run=[],hit=false;const end=()=>{if(hit)for(const px of run)out.add(px);run=[];hit=false;};
+          columns.forEach((px,i)=>{if(i&&px!==columns[i-1]+1)end();if(!inked(px,py)){end();return;}run.push(px);if(before.has(px)||before.has(px-1)||before.has(px+1))hit=true;});end();return out;};
+        const own=[];for(let px=left;px<right;px++)own.push(px);
+        // Ink beside the box is the line's own while it is joined to the letters beside the box's edge, unless it fills
+        // seven tenths of that room in one row: a frame's rule, though joined to the frame's side.
+        const passing=line=>!line.size||line.size>sides.length*.7;
+        const grow=(edge,step,end)=>{
+          let mine=new Set(own.filter(px=>inked(px,edge))),line=new Set(sides.filter(px=>inked(px,edge))),py=edge+step,at=edge;
+          for(;py!==end&&mine.size;py+=step){mine=joined(own,py,mine);if(!mine.size)break;line=joined(sides,py,line);if((mine.has(left)||mine.has(right-1))&&passing(line)&&sides.some(px=>inked(px,py)))return at;at=py;}
+          let kept=at;
+          for(let blank=0;py!==end;py+=step){
+            const beside=sides.some(px=>inked(px,py)),ink=rowInk(py);line=joined(sides,py,line);
+            if(beside&&passing(line)&&ink)return kept;
+            if(ink){at=py;blank=0;}else{kept=at;if(++blank>gap)break;}
+          }
+          return at;
+        };
+        const boxTop=Math.max(top,Math.floor(y*k)),boxBottom=Math.min(bottom-1,Math.ceil((y+height)*k)),from=grow(boxTop,-1,top-1),to=grow(boxBottom,1,bottom);
         let x0=right,x1=left,y0=bottom,y1=top;
         for(let py=from;py<=to;py++)for(let px=left;px<right;px++)if(inked(px,py)){if(px<x0)x0=px;if(px>x1)x1=px;if(py<y0)y0=py;if(py>y1)y1=py;}
         if(x1>=x0&&y1>=y0){
-          x0=Math.max(left,x0-2);x1=Math.min(right-1,x1+2);y0=Math.max(top,y0-2);y1=Math.min(bottom-1,y1+2);
+          x0=Math.max(left,x0-2);x1=Math.min(right-1,x1+2);y0=Math.max(from,y0-2);y1=Math.min(to,y1+2);
           const canvas=document.createElement('canvas');canvas.width=x1-x0+1;canvas.height=y1-y0+1;canvas.getContext('2d').putImageData(pixels,-x0,-y0,x0,y0,canvas.width,canvas.height);
-          const line=Math.max(1,height*k);crop={url:canvas.toDataURL('image/png'),width:canvas.width/line,height:canvas.height/line};
+          const line=Math.max(1,height*k);crop={url:canvas.toDataURL('image/png'),width:canvas.width/line,height:canvas.height/line,w:canvas.width/k,h:canvas.height/k};
         }
       }catch(error){console.error(error);}
       graphicCrops.set(id,crop);
     }
     const node=graphicNode(spec);span.replaceWith(node);
+  }
+  // A drawing in a translated paragraph is as large as it was beside that paragraph's type: its size on the page over
+  // the paragraph's type size, in em (so it follows the translation's fit). In em of its own box, which for a word read
+  // by OCR is its ink, a lone x stood larger than the type and two formulas of one line at two sizes. Elsewhere (the
+  // section view, a note) it keeps the size of its box.
+  for(const image of root.querySelectorAll('.graphic-math img[data-w]')){
+    const base=parseFloat(image.closest('.translated-block')?.dataset.baseSize);
+    if(base>0){image.style.width=Number(image.dataset.w)/base+'em';image.style.height=Number(image.dataset.h)/base+'em';}
   }
 }
 // Source emphasis (bold "Received:" labels, bold caption titles) stays bold.
@@ -610,6 +701,7 @@ export async function paint(container,record,id,paperId,onVisible=()=>{},onPaint
     // are settled against what stays visible, then the page is built.
     // A colliding block set around the other block's place (collisionHoles) is no conflict.
     const uncertain=blocks.filter(b=>b.mappingUncertain),holes=collisionHoles(blocks,collisions);
+    const sourceBox=new Map(repaired.blocks.map(b=>[b.id,b]));
     const decided=blocks.map(block=>{
       const collides=collisions.has(block.id)&&!holes.has(block.id);
       const sample=backgroundSample(pixels,{x:block.x*pixels.width/page.width,y:block.y*pixels.height/page.height,width:block.width*pixels.width/page.width,height:block.height*pixels.height/page.height});
@@ -622,12 +714,12 @@ export async function paint(container,record,id,paperId,onVisible=()=>{},onPaint
       // A collision with an older translation's block that no longer matches
       // today's paragraphs is a mapping problem: translating the page again fixes it.
       const reason=untranslated?'untranslated':collides?(block.mappingUncertain||uncertain.some(o=>o!==block&&Math.min(o.x+o.width,block.x+block.width)-Math.max(o.x,block.x)>2&&Math.min(o.y+o.height,block.y+block.height)-Math.max(o.y,block.y)>2)?'mapping':'overlap'):block.preserveSource?'math':!sample.safe?'background':'overflow';
-      return {...block,reason,untranslated,layoutConflict:conflict,...(holes.get(block.id)?.length?{holes:holes.get(block.id)}:{}),...(reason==='overlap'&&collisions.partners?.get(block.id)?{collidedWith:collisions.partners.get(block.id)}:{}),backgroundColor:sample.color,...(sample.ink?{inkColor:sample.ink}:{}),sourceOnly,preserveSource:!sourceOnly&&(block.preserveSource||!sample.safe||conflict)};
+      return {...block,reason,untranslated,layoutConflict:conflict,...(holes.get(block.id)?.length?{holes:holes.get(block.id)}:{}),...(reason==='overlap'&&collisions.partners?.get(block.id)?{collidedWith:collisions.partners.get(block.id)}:{}),backgroundColor:sample.color,...(sample.ink||textInk(pixels,page,sourceBox.get(block.id))?{inkColor:sample.ink||textInk(pixels,page,sourceBox.get(block.id))}:{}),...(markInk(pixels,page,block)?{markInk:markInk(pixels,page,block)}:{}),sourceOnly,preserveSource:!sourceOnly&&(block.preserveSource||!sample.safe||conflict)};
     });
     for(const block of settleMasks(decided)){
       // A dark panel keeps its colour; its translation is set in light ink.
       const open=!block.sourceOnly&&!block.preserveSource&&block.holes?.length?block.holes:null;
-      const node=makeBlock({...styledById.get(block.id),holes:open});node.style.backgroundColor=block.backgroundColor;if(block.inkColor)node.style.color=block.inkColor;
+      const node=makeBlock({...styledById.get(block.id),holes:open});node.style.backgroundColor=block.backgroundColor;if(block.inkColor)node.style.color=block.inkColor;if(block.markInk)node.style.setProperty('--mark-ink',block.markInk);
       // The mask, grown or not, never covers an opening.
       if(open)node.style.clipPath=holeClip(open,block.width,block.height,{top:1e5,right:1e5,bottom:1e5,left:1e5});
       if(block.sourceOnly||block.preserveSource)node.classList.add('source-preserved');
@@ -639,6 +731,15 @@ export async function paint(container,record,id,paperId,onVisible=()=>{},onPaint
     // Drawings in sentences take their size before the text is fitted.
     await fillGraphics(layer,pdf);if(!current()){layer.remove();return;}
     for(const node of layer.querySelectorAll('.translated-block')){const planned=plannedById.get(node.dataset.blockId),fit=fitBlock(node,planned.translation,planned.label);planned.fitScale=fit.scale;if(fit.head!==null)planned.splitAt=fit.head;planned.overflow=false;planned.grown=node.classList.contains('block-grow');planned.clipped=node.classList.contains('block-clipped');}
+    // Siblings take the smallest fit among them (pdf-layout.js fitGroups): a set of labels or a list's items reads at
+    // one size. None gives up more than a quarter of its own fit for it (SIBLING_FIT): one label far too long for its
+    // box does not make the whole table small. A block that was split, grew or was cut keeps the fit it was given.
+    {const nodes=new Map([...layer.querySelectorAll('.translated-block')].map(node=>[node.dataset.blockId,node])),plain=id=>{const b=plannedById.get(id),node=nodes.get(id);return b&&node&&!node.classList.contains('source-preserved')&&!Number.isInteger(b.splitAt)&&!b.grown&&!b.clipped;};
+      for(const group of fitGroups(plan.blocks)){
+        const ids=group.filter(plain);if(ids.length<2)continue;
+        const least=Math.min(...ids.map(id=>plannedById.get(id).fitScale??1));
+        for(const id of ids){const b=plannedById.get(id),node=nodes.get(id),base=parseFloat(node.dataset.baseSize);const own=b.fitScale??1,to=Math.max(least,own*SIBLING_FIT);if(!(base>0)||!(own>to+.005))continue;b.fitScale=to;node.dataset.fitScale=to;node.style.setProperty('--type-size',base*to+'px');node.style.fontSize=base*to+'px';}
+      }}
     await continuationFor(pdf,index,repaired,plan,controller,pageView,current);if(!current())return;
     unmatchLinks(pageView.div);
     // English-only results count as untranslated; pending paragraphs of a
@@ -663,11 +764,33 @@ export async function paint(container,record,id,paperId,onVisible=()=>{},onPaint
   if(!container.dataset.initialPage){container.dataset.initialPage=String(record.startPage||1);controller.viewer.currentPageNumber=record.startPage||1;}
 
 }
-export async function exportImages(id,paperId,attachmentId){
-  const {pdf}=await documentFor(id,paperId,false,attachmentId),images=[];for(let index=1;index<=pdf.numPages;index++)images.push(await imageFor(pdf,index));return images;
+// The pages under a saved translation. Each page has its share of what the save still has room for (EXPORT_BYTES less
+// the pages before, over the pages left, and a quarter more: a light page leaves its room to the heavier ones after
+// it): a PNG when it fits (text and line art), else a JPEG at less quality and then a smaller size until it does (a
+// scanned page, a slide of photos). A long paper whose pages fit together is saved as it is drawn, and a scanned book
+// does not fail at the end, after every page was drawn.
+const EXPORT_BYTES=140e6;
+export async function exportImages(id,paperId,attachmentId,budget=EXPORT_BYTES){
+  const {pdf}=await documentFor(id,paperId,false,attachmentId),images=[];let used=0;
+  for(let index=1;index<=pdf.numPages;index++){
+    const left=Math.max(0,budget-used),share=Math.min(4.5e6,left,1.25*left/(pdf.numPages-index+1));
+    let image=await imageFor(pdf,index);
+    if(image.length>share){
+      const {canvas}=await renderCanvas(pdf,index);
+      try{
+        for(const [quality,scale] of [[.9,1],[.8,1],[.75,.8],[.7,.65],[.6,.5],[.5,.4]]){
+          let source=canvas;if(scale<1){source=document.createElement('canvas');source.width=Math.max(1,Math.round(canvas.width*scale));source.height=Math.max(1,Math.round(canvas.height*scale));source.getContext('2d').drawImage(canvas,0,0,source.width,source.height);}
+          const jpeg=source.toDataURL('image/jpeg',quality);if(source!==canvas)source.width=source.height=0;
+          if(jpeg.length<image.length)image=jpeg;if(image.length<=share)break;
+        }
+      }finally{canvas.width=canvas.height=0;}
+    }
+    images.push(image);used+=image.length;
+  }
+  return images;
 }
 
-export async function clearDocuments(){pixelPages.length=0;graphicCrops.clear();ocrPages.clear();handles.clear();images.clear();crops.clear();for(const pending of documents.values()){try{await(await pending).destroy();}catch{/* a document that failed to open has nothing to destroy */}}documents.clear();}
+export async function clearDocuments(){pixelPages.length=0;graphicCrops.clear();ocrPages=new WeakMap();handles.clear();images.clear();crops.clear();for(const pending of documents.values()){try{await(await pending).destroy();}catch{/* a document that failed to open has nothing to destroy */}}documents.clear();}
 
 // Crops already cut are reused (section view repaints while a job streams and
 // would otherwise decode a full page image for every caption and formula).
@@ -733,7 +856,7 @@ export async function exportLayout(container,record,id,paperId,attachmentId,imag
     if(blocks.some(b=>!b.sourceOnly&&(!b.translation?.trim()||b.missingTranslation)))throw Error(tr('원문 {n}페이지에 누락된 번역이 있습니다. 이 페이지를 다시 번역한 뒤 저장하세요.',{n:i+1}));
     for(const block of blocks){
       const sampled=backgroundSample(pixels,{x:block.x*pixels.width/page.width,y:block.y*pixels.height/page.height,width:block.width*pixels.width/page.width,height:block.height*pixels.height/page.height});
-      block.backgroundColor=sampled.color;if(sampled.ink)block.inkColor=sampled.ink;
+      block.backgroundColor=sampled.color;{const ink=sampled.ink||textInk(pixels,page,repaired.blocks.find(b=>b.id===block.id));if(ink)block.inkColor=ink;}{const ink=markInk(pixels,page,block);if(ink)block.markInk=ink;}
       block.preserveSource=block.preserveSource||!sampled.safe||collisions.has(block.id)&&!holes.has(block.id);
       if(!block.sourceOnly&&!block.preserveSource&&holes.get(block.id)?.length)block.holes=holes.get(block.id);
     }

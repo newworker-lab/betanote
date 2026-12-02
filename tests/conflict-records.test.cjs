@@ -87,7 +87,7 @@ test('another file that cannot be read says which, and whether git left conflict
   await assert.rejects(readJson(notebook, null), error => error.code === 'APP_FILE_UNREADABLE' && error.conflict === false);
   assert.equal(await readJson(path.join(root, 'none.json'), 7), 7);
   // A diff3 conflict (with the base between) and marks that are not whole.
-  assert.deepEqual(conflictSides('a\n<<<<<<< ours\nb\n||||||| base\nc\n=======\nd\n>>>>>>> theirs\ne'), { ours: 'a\nb\ne', theirs: 'a\nd\ne' });
+  assert.deepEqual(conflictSides('a\n<<<<<<< ours\nb\n||||||| base\nc\n=======\nd\n>>>>>>> theirs\ne'), { ours: 'a\nb\ne', theirs: 'a\nd\ne', theirsLabel: 'theirs' });
   assert.equal(conflictSides('a\n<<<<<<< ours\nb\n=======\nc'), null); assert.equal(conflictSides('{"a":1}'), null);
 });
 
@@ -154,4 +154,66 @@ test('a write that left something out reports counts and the file name only', as
   await store.add(1, id, { kind: 'ask', question: 'q', sections: { answer: [] } }, { connection: 'c', model: 'm', sourceHash: 'h' });
   assert.deepEqual(reports, [{ file: `.${appName.id}/ai/${id}.json`, results: 300, unreadable: null, cut: 101 }]);
   assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).results.length, 200);
+});
+
+// library.json git could not merge (the vault "paper" kept in a git repository, pulled with changes made on two
+// computers): the vault opens with both sides joined, as a sync joins two devices.
+const { Library, readLibraryJson } = require('../desktop/storage.cjs');
+const { resolveConflict } = require('../desktop/sync.cjs');
+// The file as git leaves it: the lines both sides share, then the lines that differ between the marks.
+function gitConflict(ours, theirs, other = 'origin/main') {
+  const a = JSON.stringify(ours, null, 2).split('\n'), b = JSON.stringify(theirs, null, 2).split('\n');
+  let head = 0; while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0; while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  return [...a.slice(0, head), '<<<<<<< HEAD', ...a.slice(head, a.length - tail), '=======', ...b.slice(head, b.length - tail), `>>>>>>> ${other}`, ...a.slice(a.length - tail)].join('\n') + '\n';
+}
+const paperOf = (id, title, tags) => ({ id, title, tags, authors: [], status: '읽기 전', star: false, collectionIds: [], attachments: [], primaryAttachmentId: null });
+async function conflictedVault(t, change = data => data) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), `${appName.id}-git-`)); t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const base = (await Library.open(root)).data, file = path.join(root, appName.vaultDir, 'library.json');
+  const of = extra => JSON.parse(JSON.stringify({ ...base, ...extra }));
+  base.papers = [paperOf(1764500000000001, 'Attention', ['nlp'])]; base.notes = { '1764500000000001-memo': 'base' };
+  const ours = of({ papers: [paperOf(1764500000000001, 'Attention (ours)', ['nlp', 'ours']), paperOf(1764500000000002, 'Ours only', [])], notes: { '1764500000000001-memo': 'written here' }, collections: [{ id: 'c-ours', name: 'Reading' }] });
+  const theirs = of({ papers: [paperOf(1764500000000001, 'Attention (theirs)', ['nlp', 'theirs']), paperOf(1764500000000003, 'Theirs only', [])], notes: { '1764500000000001-memo': 'written there', '1764500000000003-memo': 'their memo' }, tagColors: { theirs: '#ff0000' } });
+  const text = gitConflict(...change({ ours, theirs }));
+  await fs.writeFile(file, text);
+  return { root, file, text };
+}
+
+test('library.json left with git conflict marks: the vault opens with both sides joined, each difference kept to choose', async t => {
+  const { root, file, text } = await conflictedVault(t, ({ ours, theirs }) => [ours, theirs]);
+  const library = await Library.open(root), data = library.data;
+  assert.deepEqual(data.papers.map(p => p.title), ['Attention (ours)', 'Ours only', 'Theirs only'], 'items added on either side are kept');
+  assert.deepEqual(data.papers[0].tags, ['nlp', 'ours', 'theirs'], 'tags of both');
+  assert.deepEqual(data.notes, { '1764500000000001-memo': 'written here', '1764500000000003-memo': 'their memo' });
+  assert.deepEqual(data.collections.map(c => c.id), ['c-ours']); assert.deepEqual(data.tagColors, { theirs: '#ff0000' });
+  // The two things both sides changed differently are kept as conflicts, the other side named by git's mark.
+  assert.deepEqual(data.syncConflicts.map(c => [c.key, c.field, c.local, c.remote, c.device]), [
+    ['paper:1764500000000001', 'title', 'Attention (ours)', 'Attention (theirs)', 'git (origin/main)'],
+    ['note:1764500000000001-memo', undefined, 'written here', 'written there', 'git (origin/main)'],
+  ]);
+  // The file is written clean; the file as git left it is kept byte for byte in the backups, and the open says so.
+  assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')).papers.length, 3);
+  const copies = (await backups(root)).filter(name => name.startsWith('conflict-'));
+  assert.equal(copies.length, 1); assert.equal(await fs.readFile(path.join(root, appName.vaultDir, 'backups', copies[0]), 'utf8'), text);
+  assert.deepEqual(library.gitJoined, { conflicts: 2, other: 'origin/main', file: `${appName.vaultDir}/library.json`, copy: `${appName.vaultDir}/backups/${copies[0]}` });
+  // The other side's title chosen in the vault manager.
+  resolveConflict(library, data.syncConflicts[0], 'remote'); assert.equal(data.papers[0].title, 'Attention (theirs)'); assert.equal(data.syncConflicts.length, 1);
+  // Opened again: a plain file, nothing joined or copied.
+  await library.save(); assert.equal((await Library.open(root)).gitJoined, undefined);
+});
+
+test('a library.json conflict that cannot be joined is refused as before; reading it to look writes nothing', async t => {
+  // Sides of two different vaults: damaged, with git's marks named (the open offers a backup).
+  const two = await conflictedVault(t, ({ ours, theirs }) => [ours, { ...theirs, id: 'another-vault' }]);
+  await assert.rejects(Library.open(two.root), e => e.code === 'APP_VAULT_DAMAGED' && e.conflict === true);
+  assert.equal(await fs.readFile(two.file, 'utf8'), two.text);
+  // A side that is not JSON.
+  await fs.writeFile(two.file, '{\n<<<<<<< HEAD\n  "id": \n=======\n  "id": "x"\n>>>>>>> b\n}\n');
+  await assert.rejects(Library.open(two.root), e => e.code === 'APP_VAULT_DAMAGED' && e.conflict === true);
+  // A look (peek, the relocate check) reads the joined records and leaves the file as git left it.
+  const one = await conflictedVault(t, ({ ours, theirs }) => [ours, theirs]);
+  assert.equal((await Library.peek(one.root)).data.papers.length, 3);
+  assert.equal((await readLibraryJson(one.file, null)).joined.conflicts, 2);
+  assert.equal(await fs.readFile(one.file, 'utf8'), one.text); assert.deepEqual(await backups(one.root), []);
 });

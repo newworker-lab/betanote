@@ -159,6 +159,27 @@ test('column reading order, full-width headings and small footnotes keep stable 
  assert.equal(blocks[0].kind,'heading');assert.equal(blocks[5].kind,'footnote');
  assert.deepEqual(paragraphs(input,600,800,1),blocks);assert.equal(new Set(blocks.map(b=>b.id)).size,6);
 });
+test('three columns are read one after another, each from the top, around a full-width caption',()=>{
+ const {paragraphs}=require('../core/pdf-layout.js');
+ const line=(text,x,y,width=170,fontSize=12)=>({text,x,y,width,height:15,fontSize});
+ // Three columns (x 30, 215, 400) above a caption across the page, and three below it.
+ const input=[line('Paper title',30,10,540,20),
+  line('A1 first.',30,60),line('B1 first.',215,60),line('C1 first.',400,60),
+  line('A2 next.',30,110),line('B2 next.',215,110),line('C2 next.',400,110),
+  line('Figure 1. A caption across the whole page.',30,300,540),
+  line('A3 lower.',30,360),line('B3 lower.',215,360),line('C3 lower.',400,360),
+  line('A4 last.',30,410),line('B4 last.',215,410),line('C4 last.',400,410)];
+ assert.deepEqual(paragraphs(input,600,800,1).map(b=>b.text),['Paper title','A1 first.','A2 next.','B1 first.','B2 next.','C1 first.','C2 next.',
+  'Figure 1. A caption across the whole page.','A3 lower.','A4 last.','B3 lower.','B4 last.','C3 lower.','C4 last.']);
+ // A centred heading inside the second column belongs to that column; an indented paragraph to its own.
+ const withHeading=[line('A1 first.',30,60),line('B heading',240,60,120),line('C1 first.',400,60),line('A2 next.',40,110,160),line('B1 body.',215,110),line('C2 next.',400,110)];
+ assert.deepEqual(paragraphs(withHeading,600,800,1).map(b=>b.text),['A1 first.','A2 next.','B heading','B1 body.','C1 first.','C2 next.']);
+ // A centred title and byline narrower than half the page, above the columns, come first; a first column running on
+ // below the others is still read before the second.
+ const titled=[line('A short title',200,10,200,20),line('Authors here',220,40,160),line('A1 first.',30,80),line('B1 first.',215,80),line('C1 first.',400,80),
+  line('A2 next.',30,130),line('B2 next.',215,130),line('C2 next.',400,130),line('A3 runs on below the others.',30,400)];
+ assert.deepEqual(paragraphs(titled,600,800,1).map(b=>b.text),['A short title','Authors here','A1 first.','A2 next.','A3 runs on below the others.','B1 first.','B2 next.','C1 first.','C2 next.']);
+});
 test('mixed backgrounds request source-preserving fallback, uniform grey stays in layout',()=>{
  const {backgroundSample}=require('../core/pdf-layout.js'),width=100,height=60,data=new Uint8ClampedArray(width*height*4);
  for(let y=0;y<height;y++)for(let x=0;x<width;x++)data.set(x<50?[240,240,240,255]:[180,210,240,255],(y*width+x)*4);
@@ -528,12 +549,12 @@ test('source paragraph style: bold field labels split, justified edges, serif cl
  assert.ok(Math.abs(styled[0].fontSize-translationFontSize(9)*.9)<1e-9);assert.ok(Math.abs(styled[1].fontSize-translationFontSize(9)*.65)<1e-9);
 });
 test('layout plan and export keep source style, bold labels and escape label text',()=>{
- const {applyLayoutPlan}=require('../desktop/translation.cjs'),page=pageAt(1);page.blocks[0].translation='접수일<b>: 2020년';
+ const {applyLayoutPlan}=require('../desktop/translation.cjs'),page=pageAt(1);page.blocks[0].translation='접수일<u>: 2020년';
  const block={...page.blocks[0],sourceIds:[page.blocks[0].id],serif:true,align:'justify',label:true,linePitch:14,fitScale:.9};
  const planned=applyLayoutPlan([page],[{width:600,height:800,blocks:[block]}]);
  assert.deepEqual([planned[0].blocks[0].serif,planned[0].blocks[0].align,planned[0].blocks[0].label,planned[0].blocks[0].linePitch],[true,'justify','field',14]);
  const html=exportHtml(planned,['data:image/png;base64,aA==']);
- assert.match(html,/data-serif="true" data-heavy="false" data-align="justify" data-label="field"/);assert.match(html,/<strong>접수일&lt;b&gt;:<\/strong> 2020년/);assert.match(html,/--type-leading:1\.\d+/);
+ assert.match(html,/data-serif="true" data-heavy="false" data-align="justify" data-label="field"/);assert.match(html,/<strong>접수일&lt;u&gt;:<\/strong> 2020년/);assert.match(html,/--type-leading:1\.\d+/);
  assert.equal(applyLayoutPlan([page],[{width:600,height:800,blocks:[{...block,align:'<x>',linePitch:'9'}]}])[0].blocks[0].align,'start');
 });
 
@@ -1049,7 +1070,7 @@ test('smaller raised or lowered runs are marked as superscripts and subscripts i
  assert.equal(block.text,lines[0].text);assert.equal(block.rich,lines[0].rich);assert.equal(hat.rich,undefined);assert.match(hat.text,/^f̂\(t\)/);
  // Only the exact tags are markup; unbalanced tags are closed or dropped.
  assert.deepEqual(scriptTokens('a<sub>r</sub>(t) < b'),[{text:'a',tags:[]},{text:'r',tags:['sub']},{text:'(t) < b',tags:[]}]);
- assert.equal(richHtml('x</sub>y<sup>z & <b>'),'xy<sup>z &amp; &lt;b&gt;</sup>');assert.equal(plainScripts('σ<sup>2</sup><sub>m</sub>'),'σ2m');
+ assert.equal(richHtml('x</sub>y<sup>z & <u>'),'xy<sup>z &amp; &lt;u&gt;</sup>');assert.equal(plainScripts('σ<sup>2</sup><sub>m</sub>'),'σ2m');
  const text='분산 σ<sup>2</sup><sub>m</sub>과 길이 척도 ℓ<sub>m</sub>을 함께 추정한다';
  for(let i=0;i<=text.length;i++)if(!scriptCut(text,i))assert.ok(i>text.indexOf('σ')+1&&i<text.indexOf('과')||i>text.indexOf('ℓ')+1&&i<text.indexOf('을'),String(i));
  // Shares of a joined translation never split a marked script.
@@ -2012,4 +2033,403 @@ test('a bulleted item carries its hanging indent, stays ragged and keeps its lef
  const record=[{width:484,height:363,blocks:[{...stored.blocks[0],sectionId:'s',sectionTitle:''}]}];
  const html=exportHtml(applyLayoutPlan(record,[{width:484,height:363,blocks:[{...box,sourceIds:['p6-b1'],backgroundColor:'rgb(255, 255, 255)'}]}]),['data:image/png;base64,AAAA'],'layout');
  assert.match(html,/data-list="\{&quot;hang&quot;:[\d.]+,&quot;size&quot;:[\d.]+,&quot;items&quot;:\[\{&quot;dx&quot;:0/);assert.match(html,/\.tl-bullet\{display:inline-block/);
+});
+test('a formula written twice in a paragraph and dropped once by the model is not taken for the other one\'s copy', () => {
+  const { restoreUnit } = require('../core/translation-core.cjs');
+  const unit = { math: [{ token: 'M_0_END', text: '$x$' }, { token: 'M_1_END', text: '$x$' }] };
+  assert.equal(restoreUnit(unit, '먼저 M_0_END 그리고 M_1_END'), '먼저 $x$ 그리고 $x$');
+  assert.throws(() => restoreUnit(unit, '먼저 M_0_END 그리고 끝'), /수식 식별자가 누락/, 'one dropped: refused, not silently lost');
+  assert.equal(restoreUnit(unit, '먼저 $x$ 그리고 $x$'), '먼저 $x$ 그리고 $x$', 'both written out by the model');
+  assert.equal(restoreUnit(unit, '먼저 M_0_END 그리고 $x$'), '먼저 $x$ 그리고 $x$', 'one marker and one copy');
+});
+test('a paragraph with dollar amounts goes to the model as prose: its chunk is asked anew, the rest keep their cache', () => {
+  const { pageChunks, validatePages } = require('../core/translation-core.cjs');
+  const page = validatePages([{ width: 600, height: 800, blocks: [
+    { id: 'p1-b1', text: 'The program cost $5 million in 2020 and wages rose from $41,000 to $48,500 over the decade.', x: 20, y: 20, width: 500, height: 40, fontSize: 11 },
+    { id: 'p1-b2', text: 'Let $x^2$ be the variance of the sample drawn from the population.', x: 20, y: 80, width: 500, height: 40, fontSize: 11 }] }])[0];
+  const sent = pageChunks(page, { title: 'T' }, 'm', 'h').flatMap(c => c.blocks.map(b => b.text));
+  assert.ok(sent.some(t => t.includes('$5 million in 2020') && t.includes('$41,000 to $48,500') && !/PAPINOTE_MATH_/.test(t)), JSON.stringify(sent));
+  assert.ok(sent.some(t => /PAPINOTE_MATH_\w+_0_END/.test(t) && !t.includes('$x^2$')), 'a formula is still kept out of the text');
+});
+
+test('a formula that begins with a digit is a formula; money with words between two dollar signs is prose', () => {
+  const { mathSpans } = require('../core/pdf-layout.js'), spans = text => mathSpans(text).map(m => m.text);
+  assert.deepEqual(spans('error is $10^{-3}$ here, with $2n+1$ terms, at rate $0.5$ on a $3 \\times 3$ grid'), ['$10^{-3}$', '$2n+1$', '$0.5$', '$3 \\times 3$']);
+  assert.deepEqual(spans('cost $5 million in 2019 and $12 million, from $41,000 to $48,500'), []);
+  assert.deepEqual(spans('pay $5 or 5$ more, where $x$ is the price'), ['$x$']);
+});
+
+test('a line ended before a word that would have fit is a paragraph of its own; a wrapped sentence and a value under its head stay together',()=>{
+ const {textLines,paragraphs}=require('../core/pdf-layout.js');
+ const run=(x,baseline,width,text,size=14.7)=>({x,y:baseline-size,width,height:size,fontSize:size,baseline,text,fontName:'sans'});
+ // A slide's contents: an entry and three lines under it, each a label of its own.
+ const contents=paragraphs(textLines([run(13,60,121,'1. Watching a Run'),run(13,92,138,'2. What a Trace Tells'),run(45,111,65,'Coverage'),run(45,129,32,'Taint'),run(45,147,97,'More Analyses'),run(13,180,134,'3. Generating Inputs')]),485,364,0);
+ assert.deepEqual(contents.map(b=>b.text),['1. Watching a Run','2. What a Trace Tells','Coverage','Taint','More Analyses','3. Generating Inputs']);
+ // Prose set ragged in a column: its lines run as far as the column goes, and a sentence that starts a line stays in the paragraph.
+ const prose=paragraphs(textLines([run(40,100,300,'The corpus holds every input that reached something new so far.'),run(40,118,296,'Each round picks one input and changes it a little before it runs.'),run(40,136,180,'Coverage decides what is kept.')]),485,364,0);
+ assert.equal(prose.length,1,JSON.stringify(prose.map(b=>b.text)));
+ // A phrase carried over the line end is one paragraph, whatever room the line had.
+ const carried=paragraphs(textLines([run(40,100,120,'A study of the'),run(40,118,150,'Growth of Cultures')]),485,364,0);
+ assert.equal(carried.length,1,JSON.stringify(carried.map(b=>b.text)));
+});
+test('lines set about one middle are centred, each in its own paragraph or together; a list entry under a wider line is not',()=>{
+ const {textLines,paragraphs}=require('../core/pdf-layout.js');
+ const run=(x,baseline,width,text,size=10.7)=>({x,y:baseline-size,width,height:size,fontSize:size,baseline,text,fontName:'sans'});
+ const boxed=paragraphs(textLines([run(205,70,44,'pick one,'),run(189,83,75,'change it a little')]),485,364,0);
+ assert.deepEqual(boxed.map(b=>[b.text,b.align]),[['pick one,','center'],['change it a little','center']]);
+ // An entry whose middle falls under the line above's, but which starts where the entries around it start.
+ const list=paragraphs(textLines([run(13,92,138,'2. What a Trace Tells',14.7),run(45,111,65,'Coverage',14.7),run(45,129,32,'Taint',14.7)]),485,364,0);
+ assert.ok(list.every(b=>b.align==='start'),JSON.stringify(list.map(b=>[b.text,b.align])));
+});
+test('the translation takes the colour its source is set in, when that is not black',()=>{
+ const {backgroundSample}=require('../core/pdf-layout.js');
+ // A white box with strokes of one colour in every fourth column, an anti-aliased column beside each.
+ const page=(ink,ground=[255,255,255])=>{const width=160,height=40,data=new Uint8ClampedArray(width*height*4);for(let y=0;y<height;y++)for(let x=0;x<width;x++){const i=(y*width+x)*4,c=x%8===0?ink:x%8===1?ink.map((v,k)=>Math.round((v+ground[k])/2)):ground;data.set([...c,255],i);}return {data,width,height};};
+ const box={x:0,y:0,width:160,height:40},near=(a,b)=>a.match(/\d+/g).map(Number).every((v,k)=>Math.abs(v-b[k])<=12);
+ assert.equal(backgroundSample(page([17,17,17]),box).ink,undefined,'black text stays the default');
+ assert.ok(near(backgroundSample(page([46,139,61]),box).ink,[46,139,61]),'a green label');
+ assert.ok(near(backgroundSample(page([201,203,224]),box).ink,[201,203,224]),'a dimmed entry');
+ assert.ok(near(backgroundSample(page([42,63,157]),box).ink,[42,63,157]),'a title in blue');
+});
+test('the mask reaches for a glyph left outside its box, not for a line drawn past it',()=>{
+ const {maskPads}=require('../core/pdf-layout.js');
+ const width=300,height=200,blank=()=>{const data=new Uint8ClampedArray(width*height*4).fill(255);return {data,width,height};};
+ const dot=(pixels,x,y)=>{const i=(y*width+x)*4;pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=0;};
+ const block={id:'b',x:100,y:80,width:100,height:20,fontSize:20,text:'new',translation:'새로운'},page={width,height,blocks:[block]};
+ // A glyph's top two rows above the box, standing on the box's first row: the mask covers it.
+ const tall=blank();for(let y=78;y<=84;y++)for(let x=120;x<=123;x++)dot(tall,x,y);
+ assert.ok(maskPads(page,[block],tall)[0].maskPad.top>=2.9,JSON.stringify(maskPads(page,[block],tall)[0].maskPad));
+ // A diamond's edge crossing the rows above the box and running on away from it: left as drawn.
+ const edge=blank();for(let d=0;d<40;d++){dot(edge,150+d,79-d);dot(edge,151+d,79-d);dot(edge,150-d,79-d);dot(edge,149-d,79-d);}
+ assert.ok(maskPads(page,[block],edge)[0].maskPad.top<=1,JSON.stringify(maskPads(page,[block],edge)[0].maskPad));
+});
+
+test('words a paragraph sets apart go to the model in <b> and <tt> and come back around their translation; a reply that breaks the pairs loses them',()=>{
+ const {textLines,paragraphs}=require('../core/pdf-layout.js');
+ const {tagMarks,wholeMarks,pageChunks,restoreUnit}=require('../core/translation-core.cjs');
+ const run=(x,width,text,extra={})=>({x,y:100,width,height:14,fontSize:14,baseline:112,text,fontName:'sans',...extra});
+ // "Red at return: a leak." with return in a typewriter face and leak in bold; the rest plain.
+ const [block]=paragraphs(textLines([run(40,44,'Red at'),run(88,42,'return',{mono:true}),run(130,22,': a'),run(156,28,'leak',{strong:true}),run(184,4,'.')]),485,364,0);
+ assert.deepEqual(block.marks.map(m=>[m.kind,m.text]),[['tt','return'],['b','leak']]);
+ assert.equal(block.text,'Red at return: a leak.','the paragraph\'s own text carries no tags');
+ // A paragraph all in bold sets nothing apart; neither does a heading.
+ assert.equal(paragraphs(textLines([run(40,200,'Everything here is bold',{strong:true})]),485,364,0)[0].marks,undefined);
+ // What is sent, and what a broken reply keeps.
+ assert.equal(tagMarks(block.text,block.marks),'Red at <tt>return</tt>: a <b>leak</b>.');
+ assert.equal(tagMarks('cost $x leak$ and a leak',[{kind:'b',text:'leak'}]),'cost $x leak$ and a <b>leak</b>','not inside math');
+ const page={width:485,height:364,blocks:[{...block,sectionId:'s',sectionTitle:'',sectionContext:''}]},[chunk]=pageChunks(page,{},'m','hash');
+ assert.equal(chunk.units[0].text,'Red at <tt>return</tt>: a <b>leak</b>.');
+ const unit=chunk.units[0];
+ assert.equal(restoreUnit(unit,'<tt>return</tt> 시 빨간색이면 정보 <b>유출</b>이다.'),'<tt>return</tt> 시 빨간색이면 정보 <b>유출</b>이다.');
+ assert.equal(restoreUnit(unit,'<tt>return</tt> 시 빨간색이면 정보 <b>유출이다.'),'<tt>return</tt> 시 빨간색이면 정보 유출이다.','an open pair goes, the whole one stays');
+ assert.equal(restoreUnit(unit,'<b>return</b> 시 <b>빨간색</b>이면 유출이다.'),'return 시 빨간색이면 유출이다.','more pairs than were sent');
+ assert.equal(restoreUnit({...unit,text:'Plain words.'},'평범한 <b>낱말</b>.'),'평범한 낱말.','a kind never sent');
+ assert.equal(wholeMarks('a <b>cut'),'a cut');
+});
+
+test('a slide\'s sentences are no headings though they are larger than its code; a bulleted item never is; a title still is',()=>{
+ const {textLines,paragraphs}=require('../core/pdf-layout.js');
+ const run=(x,baseline,width,text,size=13.9,extra={})=>({x,y:baseline-size,width,height:size,fontSize:size,baseline,text,fontName:'sans',...extra});
+ // Most lines are code (10); the text beside it is larger, wraps, and its first lines end no sentence.
+ const code=['def query(uid, safe):','sql = "SELECT * FROM users WHERE id = "','tmp = uid','if safe:','sql = sql + "1"','else:','sql = sql + tmp','n = 0','return sql'].map((t,i)=>run(20,60+i*13,t.length*5,t,10,{mono:true}));
+ const blocks=paragraphs(textLines([run(11,30,135,'Taint at Runtime',18.5),...code,
+  run(285,64,166,'Every value carries a label.'),run(285,83,126,'Red: it came from a'),run(285,101,70,'parameter.'),
+  run(299,127,173,'• Red in, red out: a result is'),run(313,145,140,'red if an operand is.'),
+  run(280,200,181,'Change: add 8, 1, or'),run(280,218,113,'100 to each input.')]),485,364,0);
+ const of=start=>blocks.find(b=>b.text.startsWith(start))||assert.fail(JSON.stringify(blocks.map(b=>b.text)));
+ assert.equal(of('Taint at Runtime').kind,'heading');
+ const red=blocks.find(b=>b.text.includes('Red: it came from a parameter.'))||assert.fail(JSON.stringify(blocks.map(b=>b.text)));
+ assert.equal(red.kind,'body','the sentence and its second line are one paragraph of text');
+ assert.equal(of('• Red in').kind,'body');
+ assert.equal(of('Change: add').text,'Change: add 8, 1, or 100 to each input.','the sentence is one paragraph');assert.equal(of('Change: add').kind,'body');
+ // A paper's section heading, larger than its text and alone at its size, is a heading as before.
+ const paper=paragraphs(textLines([run(40,100,120,'2. Related Work',12),run(40,120,400,'Earlier studies measured growth curves under several conditions and compared the',10),run(40,133,400,'estimates across hierarchical models with shared variance terms in each of them.',10),run(40,146,390,'A second line of work fitted the same curves with splines and reported the fit.',10)]),816,1056,0);
+ assert.equal(paper.find(b=>b.text.startsWith('2. Related')).kind,'heading',JSON.stringify(paper.map(b=>[b.kind,b.text.slice(0,20)])));
+});
+test('two cells of a table\'s row set close are two paragraphs; words of a sentence and a reference\'s number are not cells',()=>{
+ const {textLines,paragraphs}=require('../core/pdf-layout.js');
+ const run=(x,baseline,width,text,size=10.6)=>({x,y:baseline-size,width,height:size,fontSize:size,baseline,text,fontName:'sans'});
+ // A column set to the right (ends at 315) beside one set to the left (starts at 323), on five rows.
+ const table=[run(298.8,94.8,16.9,'run'),run(323.2,94.8,22,'kept'),run(376.9,94.8,20,'new'),run(294.5,113,21.2,'seed'),run(323.2,113,26,'(0, 0)'),run(309,131.2,6.7,'2'),run(323.2,131.2,37,'(100, 8)'),run(303.4,149.4,12.3,'16'),run(323.2,149.4,46,'(−1, 100)'),run(292.1,167.6,23.6,'2000'),run(323.2,167.6,12,'—')];
+ const cells=paragraphs(textLines(table),485,364,0).map(b=>b.text);
+ for(const cell of ['run','kept','seed'])assert.ok(cells.includes(cell),JSON.stringify(cells));
+ assert.ok(!cells.some(t=>/run kept|seed \(/.test(t)),JSON.stringify(cells));
+ // Words set as runs of their own, a wide space before the second on three lines (the first words end where each
+ // ends, not on one edge): one line each.
+ const words=[run(40,100,32,'These'),run(80,100,40,'results'),run(40,113,33.5,'There'),run(80,113,40,'remain'),run(40,126,35,'Those'),run(80,126,40,'methods')];
+ assert.deepEqual(textLines(words).map(l=>l.text).sort(),['There remain','These results','Those methods']);
+});
+test('a typewriter name of one letter is told apart, in a heading too, as a word of its own',()=>{
+ const {textLines,paragraphs}=require('../core/pdf-layout.js'),{tagMarks}=require('../core/translation-core.cjs');
+ const run=(x,baseline,width,text,size,extra={})=>({x,y:baseline-size,width,height:size,fontSize:size,baseline,text,fontName:'sans',...extra});
+ const blocks=paragraphs(textLines([run(11,30,62,'Fuzzing',18.5),run(78,30,10,'f',18.5,{mono:true}),run(40,80,300,'The corpus holds every input that reached something new so far.',10),run(40,93,300,'Each round picks one input and changes it a little before it runs.',10),run(40,106,300,'Coverage decides what is kept and what is dropped after each run.',10)]),485,364,0);
+ const title=blocks.find(b=>b.text==='Fuzzing f');assert.equal(title.kind,'heading');assert.deepEqual(title.marks.map(m=>[m.kind,m.text]),[['tt','f']]);
+ assert.equal(tagMarks('Fuzzing f',title.marks),'Fuzzing <tt>f</tt>');
+ assert.equal(tagMarks('of f and of g',[{kind:'tt',text:'f'}]),'of <tt>f</tt> and of g','not the f of "of"');
+});
+
+test('a caption under its label and a slide footer beside nothing: the label keeps its caption, the last entries stand apart',()=>{
+ const {textLines,paragraphs}=require('../core/pdf-layout.js');
+ const run=(x,baseline,width,text,size=10,extra={})=>({x,y:baseline-size,width,height:size,fontSize:size,baseline,text,fontName:'serif',...extra});
+ // "Table 3" over its caption, each on a line of its own (Elsevier): one paragraph, as before.
+ const caption=paragraphs(textLines([run(40,100,34,'Table 3',10,{heavy:true}),run(40,112,330,'Results of three types of spatiotemporal modeling prediction tasks.'),run(40,140,400,'The models were trained on the same batches and compared on held-out runs of the plant.'),run(40,152,400,'Their errors were measured at the end of each batch and averaged over the folds used.')]),816,1056,0);
+ assert.ok(caption.some(b=>/^Table 3 Results of three/.test(b.text)),JSON.stringify(caption.map(b=>b.text)));
+ // The last two entries of a contents slide, with the footer three lines below and to the right: each its own.
+ const size=14.5,entries=paragraphs(textLines([run(14,234,132,'4. Concolic Execution',size),run(50.8,252,86.5,'Flip and Solve',size),run(50.8,270,91.3,'Hybrid Fuzzing',size),run(14.5,307,82,'5. In Practice',size),run(187,359,110,'Lecture 11 – Dynamic Analysis',8)]),485,364,0).map(b=>b.text);
+ assert.ok(entries.includes('Flip and Solve')&&entries.includes('Hybrid Fuzzing'),JSON.stringify(entries));
+});
+
+test('a word in italics is told apart; a math variable and "et al." are not',()=>{
+ const {textLines,paragraphs}=require('../core/pdf-layout.js'),{tagMarks,restoreUnit}=require('../core/translation-core.cjs');
+ const run=(x,width,text,extra={})=>({x,y:100,width,height:14,fontSize:14,baseline:112,text,fontName:'sans',...extra});
+ const [block]=paragraphs(textLines([run(40,48,'Static:',{strong:true}),run(92,30,'leak',{italic:true}),run(124,130,', whatever we test.')]),485,364,0);
+ assert.ok(block.marks.some(m=>m.kind==='i'&&m.text==='leak'),JSON.stringify(block.marks));
+ assert.match(tagMarks(block.text,block.marks),/<i>leak<\/i>/);
+ const [plain]=paragraphs(textLines([run(40,60,'Let'),run(104,8,'x',{italic:true}),run(116,200,'be the input, after Kim'),run(320,30,'et al.',{italic:true})]),485,364,0);
+ assert.equal(plain.marks,undefined,JSON.stringify(plain.marks));
+ assert.equal(restoreUnit({text:'a <i>leak</i> here',math:[]},'여기 <i>누출</i>이 있다'),'여기 <i>누출</i>이 있다');
+ assert.equal(restoreUnit({text:'a leak here',math:[]},'여기 <i>누출</i>이 있다'),'여기 누출이 있다');
+});
+test('siblings are grouped to share a size: a list\'s items, labels set close; prose and far labels are not',()=>{
+ const {fitGroups}=require('../core/pdf-layout.js');
+ const b=(id,x,y,width,height,text,extra={})=>({id,x,y,width,height,fontSize:13.9,text,kind:'body',typographyRole:'body',...extra});
+ const blocks=[b('i1',299,115,173,39,'• Red in, red out: a result is red if an operand is.',{bullet:true}),b('i2',299,160,158,23,'• Red at return: a leak.',{bullet:true}),
+  b('p',285,52,166,18,'Every value carries a label, and that label says where the value came from in the run.'),
+  b('c1',378,55,28,14,'static',{fontSize:10}),b('c2',422,55,41,14,'dynamic',{fontSize:10}),b('c3',382,73,20,14,'leak',{fontSize:10}),b('far',20,300,30,14,'note',{fontSize:10}),b('src',400,91,20,14,'x',{fontSize:10,sourceOnly:true})];
+ const groups=fitGroups(blocks).map(g=>g.slice().sort().join(',')).sort();
+ assert.deepEqual(groups,['c1,c2,c3','i1,i2']);
+});
+
+test('an OCR line read across a drawing and the text beside it keeps the text: its words, its confidence, its size',()=>{
+ const {ocrRuns}=require('../core/pdf-layout.js');
+ const w=(text,confidence,x0,x1,y0,y1)=>({text,confidence,x0,x1,y0,y1});
+ const lines=[
+  // Text alone, read well: the page's usual lines.
+  {confidence:90,rowHeight:44,baseline:null,words:[w('•',90,1680,1700,520,540),w('last',95,1750,1830,512,545),w('layer',95,1850,1960,512,552),w('of',95,1980,2020,512,545),w('the',95,2040,2110,512,545),w('network',95,2130,2300,512,545)]},
+  {confidence:90,rowHeight:46,baseline:null,words:[w('pixel',95,1750,1850,572,612),w('of',95,1870,1910,572,605),w('each',95,1930,2020,572,605),w('image',95,2040,2160,572,612),w('like',95,2180,2260,572,605),w('the',95,2280,2350,572,605)]},
+  // The drawing's strokes, misread, and the paragraph's last word far to their right: the line's confidence is 0.
+  {confidence:0,rowHeight:104,baseline:null,words:[w('LRaEs"',0,1450,1535,621,662),w('data',96,1754,1854,628,662)]},
+  // Strokes twice the type's height before a sentence: the row is measured 190 px high.
+  {confidence:66,rowHeight:190,baseline:null,words:[w('ee)',29,406,540,723,790),w('(FETE',15,546,752,650,823),w('Es',22,762,1144,700,840),w('line',94,1754,1854,790,825),w('fourteen',97,1887,2050,790,825),w('of',97,2070,2110,790,825),w('the',96,2130,2200,790,825),w('first',97,2220,2310,790,825),w('cell.',80,2330,2450,790,825)]}];
+ const runs=ocrRuns(lines,2.0833,[],12),of=text=>runs.find(r=>r.text.includes(text));
+ assert.ok(of('data'),JSON.stringify(runs.map(r=>r.text)));
+ assert.ok(!runs.some(r=>/LRaEs|FETE|ee\)/.test(r.text)),JSON.stringify(runs.map(r=>r.text)));
+ const sentence=of('fourteen');assert.ok(sentence&&!/Es/.test(sentence.text),JSON.stringify(runs.map(r=>r.text)));
+ const usual=of('pixel').fontSize;assert.ok(sentence.fontSize<usual*1.25&&sentence.fontSize>usual*.75,JSON.stringify([sentence.fontSize,usual]));
+});
+
+test('a list item keeps the source\'s mark, whatever the translation opens with',()=>{
+ const {sourceMark}=require('../core/pdf-layout.js');
+ const item=(translation,extra={})=>sourceMark({id:'b',bullet:true,text:'• No gradients needed: (line 4)',translation,...extra}).translation;
+ assert.equal(item('● 기울기 계산이 필요하지 않음'),'• 기울기 계산이 필요하지 않음');
+ assert.equal(item('- 기울기 계산이 필요하지 않음'),'• 기울기 계산이 필요하지 않음');
+ assert.equal(item('기울기 계산이 필요하지 않음'),'• 기울기 계산이 필요하지 않음','a mark the translation dropped');
+ assert.equal(item('• 기울기 계산이 필요하지 않음'),'• 기울기 계산이 필요하지 않음');
+ assert.equal(item('● 첫째\n계속\n○ 둘째',{items:[{bullet:true},{},{bullet:true}]}),'• 첫째\n계속\n• 둘째');
+ // Not a paragraph that is no item, nor one kept as its source; a minus sign in a formula is no mark.
+ assert.equal(sourceMark({id:'p',text:'Plain text.',translation:'● 글'}).translation,'● 글');
+ assert.equal(item('-3 이하의 값'),'• -3 이하의 값');
+});
+
+test('a sign OCR read for certain is text, not a picture cut from the page; beside an unread symbol it stays in the picture',()=>{
+ const {ocrRuns}=require('../core/pdf-layout.js');
+ const w=(text,confidence,x0,x1)=>({text,confidence,x0,x1,y0:790,y1:825});
+ const line=words=>[{confidence:90,rowHeight:44,baseline:null,words}];
+ const [alone]=ocrRuns(line([w('=',96,1754,1774),w('all',96,1806,1880),w('weights',96,1910,2090),w('of',97,2124,2172),w('lines',93,2204,2330)]),2.0833,[],12);
+ assert.equal(alone.text,'= all weights of lines');
+ const [greek]=ocrRuns(line([w('the',96,1754,1830),w('rate',96,1860,1950),w('ω',90,1980,2004),w('of',97,2034,2080),w('each',96,2110,2200),w('step',96,2230,2320)]),2.0833,[],12);
+ assert.equal(greek.text,'the rate ω of each step');
+ const [place]=ocrRuns(line([w('needed:',96,1500,1650),w('(line',95,1680,1790),w('4)',93,1810,1850),w('and',96,1880,1950),w('with',96,1980,2070),w('care',96,2100,2190)]),2.0833,[],12);
+ assert.equal(place.text,'needed: (line 4) and with care');
+ // "9 =" where the 9 is a θ read with little confidence: both are one formula, left to the picture.
+ const [beside]=ocrRuns(line([w('where',96,1600,1720),w('9',30,1754,1774),w('=',96,1800,1820),w('all',96,1856,1930),w('weights',96,1960,2140),w('here',96,2170,2260)]),2.0833,[],12);
+ assert.match(beside.text,/^where ⟦g:12:[\d:]+⟧ all weights here$/);
+});
+
+test('on a page sent with its picture, a marker that is one symbol may be written out; a formula\'s marker may not',()=>{
+ const {pageChunks,restoreUnit,checkCachedMath}=require('../core/translation-core.cjs'),{SYMBOL_MARKERS_NOTE}=require('../core/translation-policy.cjs');
+ const block={id:'p4-b0',text:'one pass through ⟦g:4:479:377:30:17⟧ gives a score ⟦g:4:372:431:61:23⟧ for it',x:60,y:370,width:900,height:32,fontSize:23,kind:'body',sectionId:'s',sectionTitle:'',sectionContext:''};
+ const page={width:1280,height:720,blocks:[block]};
+ const [withPicture]=pageChunks(page,{pageImage:'hash'},'m','h'),[unit]=withPicture.units,[symbol,formula]=unit.math;
+ assert.deepEqual(withPicture.context.symbolMarkers,[symbol.token]);assert.equal(withPicture.context.symbolMarkersNote,SYMBOL_MARKERS_NOTE);
+ assert.ok(symbol.symbol&&!formula.symbol);
+ // The symbol written out: accepted, and the formula's picture is put back.
+ const written=restoreUnit(unit,`θ 를 한 번 통과하면 ${formula.token} 점수가 나온다`);
+ assert.equal(written,'θ 를 한 번 통과하면 ⟦g:4:372:431:61:23⟧ 점수가 나온다');
+ assert.doesNotThrow(()=>checkCachedMath(withPicture,[{id:unit.id,text:written}]));
+ // Its marker kept: the picture, as before.
+ assert.match(restoreUnit(unit,`${symbol.token} 를 통과하면 ${formula.token} 점수`),/^⟦g:4:479:377:30:17⟧ 를 통과하면 ⟦g:4:372:431:61:23⟧ 점수$/);
+ // The formula's marker dropped: refused, as before.
+ assert.throws(()=>restoreUnit(unit,`${symbol.token} 를 통과하면 s(x) 점수`),e=>e.kind==='math');
+ // Without the page's picture nothing is listed and nothing may be written out.
+ const [plain]=pageChunks(page,{},'m','h');assert.equal(plain.context.symbolMarkers,undefined);
+ assert.throws(()=>restoreUnit(plain.units[0],`θ 를 통과하면 ${plain.units[0].math[1].token} 점수`),e=>e.kind==='math');
+});
+test('an item set further in whose mark OCR read as a ring keeps a ring',()=>{
+ const {ocrRuns}=require('../core/pdf-layout.js');
+ const w=(text,confidence,x0,x1,y0,y1)=>({text,confidence,x0,x1,y0,y1});
+ const row=(mark,x,y,words)=>({confidence:92,rowHeight:50,baseline:null,words:[w(mark,90,x,x+20,y+12,y+32),...words.map(([t,x0,x1])=>w(t,95,x+x0,x+x1,y,y+38))]});
+ const lines=[row('e',128,780,[['Direct:',60,200],['one',230,300],['pass',330,420],['through',450,600],['here',630,720]]),
+  row('e',128,900,[['Indirect:',60,240],['a',270,290],['score',320,430],['says',460,550],['more',580,670]]),
+  row('o',224,1070,[['generating',60,270],['then',300,390],['needs',420,530],['a',560,580],['search',610,740]])];
+ const marks=ocrRuns(lines,2.0833,[],4).filter(r=>/^[•◦]$/.test(r.text)).map(r=>r.text);
+ assert.deepEqual(marks,['•','•','◦']);
+});
+
+test('a line that opens with math is its paragraph\'s line when text stands right over or under it; alone it is left to the picture',()=>{
+ const {ocrRuns}=require('../core/pdf-layout.js');
+ const w=(text,confidence,x0,x1,y0,y1)=>({text,confidence,x0,x1,y0,y1});
+ const text=(y,words)=>({confidence:92,rowHeight:46,baseline:null,words:words.map(([t,x0,x1,c=95])=>w(t,c,x0,x1,y,y+36))});
+ // "trunk, then two heads μ and" over "log σ² on the same h": the second line opens with math and has two words.
+ const under=ocrRuns([text(430,[['trunk,',1200,1320],['then',1350,1440],['two',1470,1540],['heads',1570,1680],['of',1710,1750],['the',1780,1850],['network',1880,2040]]),
+  text(478,[['log',1200,1262,30],['a?',1266,1300,20],['on',1340,1380],['the',1410,1480],['same',1510,1610]])],2.0833,[],11).map(r=>r.text);
+ assert.equal(under.length,2,JSON.stringify(under));assert.match(under[1],/⟦g:11:[\d:]+⟧ on the same/);
+ // "σ₀ is fixed: …" over "line 14 of the Step 1 cell.": the first line opens with math.
+ const over=ocrRuns([text(700,[['®e',1754,1790,23],['is',1826,1870],['fixed:',1902,2050],['SIGMAG',2098,2250,0],['=',2284,2302,96],['0.1,',2338,2428,90]]),
+  text(748,[['line',1754,1854],['fourteen',1887,2050],['of',2070,2110],['the',2130,2200],['first',2220,2310],['cell.',2330,2450]])],2.0833,[],12).map(r=>r.text);
+ assert.equal(over.length,2,JSON.stringify(over));assert.match(over[0],/is fixed:/);
+ // The same line with nothing over or under it: a formula's line, left as drawn.
+ assert.deepEqual(ocrRuns([text(700,[['®e',1754,1790,23],['is',1826,1870],['fixed:',1902,2050],['SIGMAG',2098,2250,0],['=',2284,2302,96],['0.1,',2338,2428,90]])],2.0833,[],12),[]);
+});
+
+test('room for a line OCR passed over is found under a line of text; only a line of that type\'s height is taken from it',()=>{
+ const {ocrGaps,ocrStrip}=require('../core/pdf-layout.js');
+ const run=(text,x,y,width,size=24)=>({text,x,y,width,height:size,fontSize:size,ocr:true});
+ // "trunk, then two heads μ and" at 248, the next item at 313: 41 px of room, a line and its gap.
+ const gaps=ocrGaps([run('trunk, then two heads ⟦g:10:1133:256:26:15⟧ and',845,248,355),run('•',808,313,9),run('encode(), lines 84 to 86, runs',841,313,371),run('them. all their weights',841,344,347)]);
+ assert.equal(gaps.length,1);assert.equal(gaps[0].y,272);assert.equal(gaps[0].height,41);assert.equal(gaps[0].fontSize,24);
+ // Lines of one paragraph (7 px apart) and a short label leave no such room; nor does a line with nothing under it.
+ assert.deepEqual(ocrGaps([run('encode(), lines 84 to 86, runs',841,313,371),run('them. all their weights',841,344,347)]),[]);
+ assert.deepEqual(ocrGaps([run('Bird',100,100,60),run('a long line of text some way further down',100,160,500)]),[]);
+ assert.deepEqual(ocrGaps([run('a long line of text with nothing under it',100,100,500)]),[]);
+ // The strip's lines, put back on the page; a smaller line (a code cell's title under a sentence) is left out.
+ const w=(text,x0,x1,y0,y1)=>({text,confidence:90,x0,x1,y0,y1}),gap={fontSize:24};
+ const kept=ocrStrip([{confidence:90,rowHeight:40,baseline:[0,60,400,60],words:[w('on',200,240,24,60),w('the',260,320,22,60),w('same',340,440,30,60)]},
+  {confidence:90,rowHeight:20,baseline:null,words:[w('Step',20,60,80,100),w('cell,',70,120,80,104)]}],gap,1000,500,2);
+ assert.equal(kept.length,1);assert.equal(kept[0].strip,true);assert.deepEqual(kept[0].words.map(x=>[x.x0,x.y0]),[[1200,524],[1260,522],[1340,530]]);assert.deepEqual(kept[0].baseline,[1000,560,1400,560]);
+ assert.deepEqual(ocrStrip(null,gap,0,0,2),[]);
+});
+test('a mark OCR could not read in the page\'s column of bullets is a bullet, not the start of a formula',()=>{
+ const {ocrRuns}=require('../core/pdf-layout.js');
+ const w=(text,confidence,x0,x1,y0,y1)=>({text,confidence,x0,x1,y0,y1});
+ const line=(y,words)=>({confidence:90,rowHeight:46,baseline:null,words:words.map(([t,x0,x1,c=95,h=36,dy=0])=>w(t,c,x0,x1,y+dy,y+dy+h))});
+ const first=line(500,[['e',1683,1702,74,17,12],['last',1754,1840],['layer',1870,1990],['of',2020,2060],['the',2090,2160],['decoder',2190,2360]]);
+ // After a drawing's words on its line: "®e" at 23 where the bullets stand, then the item.
+ const second=line(700,[['Linear,',1031,1131],['®e',1683,1702,23,17,12],['fixed',1754,1870],['at',1900,1940],['a',1960,1980],['tenth',2010,2110],['here',2140,2230]]);
+ const texts=ocrRuns([first,second],2.0833,[],12).map(r=>r.text);
+ assert.deepEqual(texts,['•','last layer of the decoder','•','fixed at a tenth here']);
+ // Elsewhere on the line the same blob is no bullet.
+ const off=line(700,[['Linear,',1031,1131],['®e',1500,1519,23,17,12],['fixed',1571,1687],['at',1717,1757],['a',1777,1797],['tenth',1827,1927],['here',1957,2047]]);
+ assert.ok(!ocrRuns([first,off],2.0833,[],12).filter(r=>r.text==='•')[1]);
+});
+
+test('a symbol left unread at a line\'s end joins its line from the ink beside it; garbled math words are drawings',()=>{
+ const {ocrRuns,ocrTails,ocrTail}=require('../core/pdf-layout.js');
+ const w=(text,confidence,x0,x1,y0,y1)=>({text,confidence,x0,x1,y0,y1});
+ const line=(y,words)=>({confidence:90,rowHeight:46,baseline:null,words:words.map(([t,x0,x1,c=95])=>w(t,c,x0,x1,y,y+36))});
+ const lines=[line(700,[['line',1754,1854],['fourteen',1887,2050],['of',2070,2110],['the',2130,2200],['first',2220,2310],['cell.',2330,2450]]),
+  line(760,[['and',1754,1830],['all',1860,1920],['the',1950,2020],['weights',2050,2200],['of',2230,2270],['lines',2300,2400],['below',2430,2554]])];
+ const scale=2.0833,runs=ocrRuns(lines,scale,[],12),tails=ocrTails(runs);
+ // The first line stops 104 px short of the second: room for a symbol after "cell.".
+ assert.equal(tails.length,1);assert.ok(Math.abs(tails[0].end*scale-2450)<1);
+ const rx=Math.floor(tails[0].x*scale),ry=Math.floor(tails[0].y*scale);
+ // Ink that runs to the room's edge is a drawing's; a box a third of an em in is the symbol.
+ assert.equal(ocrTail(lines,tails[0],{x0:20,y0:4,x1:Math.ceil(tails[0].width*scale),y1:30},rx,ry,scale),false);
+ assert.equal(ocrTail(lines,tails[0],null,rx,ry,scale),false);
+ assert.equal(ocrTail(lines,tails[0],{x0:20,y0:4,x1:48,y1:32},rx,ry,scale),true);
+ assert.equal(lines[0].words.length,7);
+ assert.match(ocrRuns(lines,scale,[],12)[0].text,/cell\. ⟦g:12:[\d:]+⟧$/);
+ // Lines of one length leave no room.
+ assert.deepEqual(ocrTails(ocrRuns([lines[1],line(820,lines[1].words.map(x=>[x.text,x.x0,x.x1]))],scale,[],12)),[]);
+ // "gg," at 16 (σ₀,) and "logo?" at 55 before a lower-case word (log σ²) are math, not words to translate.
+ const texts=ocrRuns([line(500,[['gg,',1754,1790,16],['is',1826,1870],['fixed',1902,2020],['at',2050,2090],['one',2120,2200],['tenth',2230,2340]]),
+  line(560,[['logo?',1754,1900,55],['on',1940,1990],['the',2020,2090],['same',2120,2230],['trunk',2260,2380]])],scale,[],12).map(r=>r.text);
+ assert.match(texts[0],/^⟦g:12:[\d:]+⟧ is fixed at one tenth$/);assert.match(texts[1],/^⟦g:12:[\d:]+⟧ on the same trunk$/);
+ // A question read well, or one that ends its line, is text.
+ assert.match(ocrRuns([line(500,[['Why',1754,1850],['does',1880,1980],['this',2010,2100],['work?',2130,2260,55]])],scale,[],12)[0].text,/work\?$/);
+});
+
+test('a slide\'s second-level dash items are items of their own, and a short bullet item keeps its bullet',()=>{
+ const L=require('../core/pdf-layout.js');
+ const run=(text,x,base,size,width,font='Calibri')=>({text,x,y:base-size*.8,width:width??text.length*size*.5,height:size,fontSize:size,baseline:base,fontName:font});
+ const col=(x0)=>[
+  run('Supervised',x0,100,24,110,'Calibri-Bold'),
+  run('•',x0,147,22,8,'ArialMT'),run('Data: (',x0+30,147,22,62),run('x, y',x0+92,147,22,34,'CambriaMath'),run(')',x0+126,147,22,6),
+  run('–',x0+30,177,20,10),run('Pair of input features and labels',x0+60,177,20,290),
+  run('•',x0,207,22,8,'ArialMT'),run('Goal',x0+30,207,22,44),
+  run('–',x0+30,237,20,10),run('Learn a function to map ',x0+60,237,20,210),run('x → y',x0+270,237,20,50,'CambriaMath'),
+  run('•',x0,267,22,8,'ArialMT'),run('Examples',x0+30,267,22,90),
+  run('–',x0+30,297,20,10),run('Classification, regression, object detection,',x0+60,297,20,390),
+  run('semantic segmentation, image captioning,',x0+60,321,20,380),run('etc.',x0+60,344,20,34),
+ ];
+ const two=[run('Supervised vs Unsupervised learning',40,45,36,640,'Rounded-Bold'),...col(40),...col(560)];
+ const second=[run('Supervised vs Unsupervised learning',40,45,36,640,'Rounded-Bold'),
+  run('•',40,147,22,8,'ArialMT'),run('Earlier work mainly focused on finding intrinsic structures from the following perspectives:',70,147,22,880),
+  run('–',70,173,22,10),run('Clustering (e.g., ',100,173,22,150),run('K',250,173,22,12,'Calibri-Italic'),run('-means)',262,173,22,70),
+  run('–',70,198,22,10),run('Dimensionality reduction (e.g., PCA)',100,198,22,330),
+  run('–',70,222,22,10),run('etc.',100,222,22,34),
+  run('•',40,272,22,8,'ArialMT'),run('More recently, we focus on',70,272,22,260),
+  run('–',70,298,22,10),run('Improving supervised learning from unlabeled samples',100,298,22,520),
+  run('–',70,322,22,10),run('Generative models',100,322,22,180),run(' for image, text, and other complex data',280,322,22,380)];
+ const texts=runs=>L.paragraphs(L.textLines(runs),1280,720,1).map(b=>b.text);
+ // Two columns: "• Goal" is one item (the bullet stands an em before four letters), each dash line its own.
+ const a=texts(two);
+ for(const t of ['• Data: (x, y)','– Pair of input features and labels','• Goal','– Learn a function to map x → y','• Examples','– Classification, regression, object detection, semantic segmentation, image captioning, etc.'])assert.equal(a.filter(x=>x===t).length,2,t+' in '+JSON.stringify(a));
+ assert.deepEqual(texts(second).slice(1),['• Earlier work mainly focused on finding intrinsic structures from the following perspectives:','– Clustering (e.g., K-means)','– Dimensionality reduction (e.g., PCA)','– etc.','• More recently, we focus on','– Improving supervised learning from unlabeled samples','– Generative models for image, text, and other complex data']);
+ const dashed=L.paragraphs(L.textLines(second),1280,720,1).filter(b=>b.dashed);assert.equal(dashed.length,5);
+ // The dash is the source's in the translation, given back or not.
+ assert.equal(L.sourceMark({dashed:true,text:'– etc.',translation:'기타'}).translation,'– 기타');
+ assert.equal(L.sourceMark({dashed:true,text:'– etc.',translation:'- 기타'}).translation,'– 기타');
+ // A table's "–" cell (its row's cells left of it, a number after it) is no item.
+ const table=[run('Model',40,100,20,60),run('–',130,100,20,10),run('87.0',160,100,20,40),run('Other',40,130,20,60),run('–',130,130,20,10),run('87.8',160,130,20,40)];
+ assert.ok(!L.paragraphs(L.textLines(table),1280,720,1).some(b=>b.dashed));
+});
+
+test('a drawing\'s marker is no number of the text; a slide read from its picture has no paragraph going on elsewhere',()=>{
+ const {reviewTranslation}=require('../core/translation-quality.cjs');
+ // The model wrote the one-symbol drawing out as "G": the marker's figures are not numbers left out.
+ assert.deepEqual(reviewTranslation('• A generator ⟦g:2:276:155:30:16⟧ turns noise ⟦g:2:491:153:124:23⟧ into an image','• 생성자 G는 잡음 ⟦g:2:491:153:124:23⟧을 이미지로 바꾼다'),[]);
+ assert.ok(reviewTranslation('gives ⟦g:3:681:575:260:25⟧ and 0.11 in 3 steps','⟦g:3:681:575:260:25⟧ 을 준다')[0].includes('0.11'));
+ const {structureTranslationPages}=require('../core/pdf-layout.js'),block=(id,text,y,extra={})=>({id,text,x:40,y,width:800,height:50,fontSize:18,kind:'body',...extra});
+ const blocks=()=>[block('a','• We only have samples from an unknown data distribution, such as photos of faces or',114),block('b','one invertible map does both things at once',447,{x:180,width:600,height:28})];
+ // As text of the PDF the second box may be the paragraph going on after a figure; on a page read by OCR it is a label.
+ assert.deepEqual(structureTranslationPages([{width:960,height:540,blocks:blocks()}],'h')[0].blocks.find(b=>b.id==='a').flowIds,['b']);
+ const [slide]=structureTranslationPages([{width:960,height:540,ocr:true,blocks:blocks()}],'h');
+ assert.equal(slide.blocks.find(b=>b.id==='a').flowIds,undefined);assert.equal(slide.blocks.find(b=>b.id==='b').flowHead,undefined);
+});
+test('a line read with a drawing\'s strokes keeps its bullet on its text\'s line; a bullet whose text is not kept goes',()=>{
+ const {ocrRuns,textLines,paragraphs}=require('../core/pdf-layout.js');
+ const w=(text,confidence,x0,x1,y0,y1)=>({text,confidence,x0,x1,y0,y1});
+ // "x) • Note: x and z are continuous …": the bracket (57 px high, read at 23) tilts the baseline OCR gives.
+ const note={confidence:83,rowHeight:31,baseline:[137,629,1342,579],words:[w('x)',23,137,212,546,632),w('e',72,399,410,567,578),w('Note:',97,437,512,561,581),w('these',97,539,620,561,581),w('two',93,640,690,561,581),w('are',96,712,760,567,581),w('continuous',96,780,930,561,581),w('and',96,950,1000,561,581),w('alike',95,1020,1090,561,581)]};
+ const runs=ocrRuns([note],1.5,[],17);
+ assert.deepEqual(runs.map(r=>r.text),['•','Note: these two are continuous and alike']);
+ assert.ok(Math.abs(runs[0].baseline-runs[1].baseline)<1,JSON.stringify(runs.map(r=>r.baseline)));
+ assert.deepEqual(paragraphs(textLines(runs),960,540,17).map(b=>b.text),['• Note: these two are continuous and alike']);
+ // "- Ou 1 0 1 Calr wi)": a drawing's strokes after a dash read as a bullet; neither is kept.
+ const junk={confidence:60,rowHeight:26,baseline:null,words:[w('-',60,438,450,340,350),w('Ou',55,520,560,335,365),w('1',70,600,612,335,365),w('0',70,650,662,335,365),w('1',70,700,712,335,365)]};
+ assert.deepEqual(ocrRuns([junk],1.5,[],16),[]);
+});
+test('a figure dash marks a second-level item, and the item may open with a number on a page with bullets',()=>{
+ const L=require('../core/pdf-layout.js');
+ const run=(text,x,base,size,width,font='Calibri')=>({text,x,y:base-size*.8,width:width??text.length*size*.5,height:size,fontSize:size,baseline:base,fontName:font});
+ const runs=[run('•',40,147,28,10,'ArialMT'),run('Handwritten digits',76,147,28,230),run('‒',76,190,26,13),run('28 x 28 pixels',112,190,26,170),run('‒',76,230,26,13),run('Ten classes of digits',112,230,26,250)];
+ assert.deepEqual(L.paragraphs(L.textLines(runs),1280,720,1).map(b=>b.text),['• Handwritten digits','‒ 28 x 28 pixels','‒ Ten classes of digits']);
+ assert.equal(L.sourceMark({dashed:true,text:'‒ 28 x 28 pixels',translation:'28 × 28 화소'}).translation,'‒ 28 × 28 화소');
+});
+
+test('a few words between other things of their row are a cell: rows of them are not one paragraph',()=>{
+ const {ocrRuns,textLines,paragraphs}=require('../core/pdf-layout.js');
+ const w=(text,confidence,x0,x1,y0,y1)=>({text,confidence,x0,x1,y0,y1});
+ // "q(x_t | x_{t-1})   one forward step   N(…)": a formula on each side, read too poorly to keep (a slide's rows as read).
+ const rows=[{confidence:57,rowHeight:33,words:[["q(x",65,466,518,672,705],["|",86,535,537,671,705],["x;",47,557,575,680,702],["1)",49,590,615,672,704],["one",97,691,745,680,697],["forward",96,768,897,672,697],["step",96,922,993,676,703],["Nai",0,1075,1189,665,712],["xi,",4,1192,1252,680,702],["(1—a)l)",52,1282,1419,669,707]]},
+  {confidence:62,rowHeight:34,words:[["q(Xi—1",5,466,544,724,756],["|",94,563,565,723,757],["Xo)",70,580,618,723,757],["jump",95,693,764,725,755],["to",95,787,821,728,749],["step",93,845,917,728,755],["t—1",71,940,1006,726,749],["NaS",32,1075,1206,721,759],["xo,",76,1218,1255,731,754],["(1—a@)I)",0,1285,1450,721,759]]},
+  {confidence:66,rowHeight:32,words:[["q(x:",37,466,520,775,808],["|",89,535,537,775,809],["Xo)",55,552,590,775,808],["jump",96,693,764,778,807],["to",96,787,821,780,801],["step",91,845,916,780,807],["¢",89,939,949,779,800],["N(aixy,",3,1075,1227,773,810],["(L—a)l)",42,1257,1394,773,810]]}];
+ const runs=ocrRuns(rows.map(l=>({...l,baseline:null,words:l.words.map(x=>w(...x))})),1.5,[],16);
+ assert.deepEqual(runs.map(r=>r.cell),[true,true,true]);assert.match(runs[0].text,/^one forward step$/);
+ assert.equal(paragraphs(textLines(runs),960,540,16).length,3);
+ // Text with a drawing's strokes on one side only is a paragraph's line, as it was.
+ const side=(y,words)=>({confidence:80,rowHeight:33,baseline:null,words:[w('LRaEs',10,100,180,y,y+30),...words.map(([t,a,b])=>w(t,96,a,b,y+6,y+28))]});
+ const prose=ocrRuns([side(443,[['the',461,500],['first',512,570],['line',585,630],['of',645,670],['a',685,697],['paragraph',710,820],['that',835,880]]),side(481,[['goes',461,510],['on',525,550],['here',562,612]])],1,[],16);
+ assert.ok(!prose.some(r=>r.cell));assert.equal(paragraphs(textLines(prose),960,540,16).length,1);
 });

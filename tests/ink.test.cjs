@@ -428,3 +428,18 @@ test('a highlight of several lines is painted once everywhere: one box per line,
   assert.equal((svg.match(/fill-opacity/g) || []).length, 1, svg); assert.match(svg, /<path d="M[^"]*Z[^"]*Z[^"]*Z[^"]*Z[^"]*Z" fill="#facc15" fill-opacity="0\.35"/);
   // The same rule on the screen (desktop/ink.js) is checked by the pixels in tests/highlight-smoke.cjs.
 });
+test('an erased stroke stays a mark for a while, then goes when the file is written whole; a full file lets its erased strokes go first', async t => {
+  const { root, library, paperId, attachmentId } = await vault(t, await samplePdf());
+  const { ERASED_KEPT_DAYS } = require('../desktop/ink.cjs');
+  const ink = new InkStore(library);
+  await ink.apply(paperId, attachmentId, 'original', [1, 2, 3].map(n => ({ type: 'add', stroke: stroke(id(n)), geometry })));
+  await ink.apply(paperId, attachmentId, 'original', [{ type: 'delete', ids: [id(1), id(2)] }]);
+  // One mark is older than the days kept (as if erased long ago), one is new.
+  const state = await ink.state(attachmentId, 'original');
+  state.strokes.find(s => s.id === id(1)).deletedAt = new Date(Date.now() - (ERASED_KEPT_DAYS + 1) * 864e5).toISOString();
+  await ink.compact(attachmentId, 'original', state);
+  const stored = JSON.parse(await fs.readFile(path.join(root, appName.vaultDir, 'ink', attachmentId, 'original.json'), 'utf8'));
+  assert.deepEqual(stored.strokes.map(s => s.id), [id(2), id(3)], 'the old mark is gone, the new one stays (undo can still bring it back)');
+  const view = await new InkStore(await Library.open(root)).load(paperId, attachmentId, 'original');
+  assert.deepEqual(view.strokes.map(s => s.id), [id(3)]); assert.deepEqual(view.deleted, [id(2)]);
+});

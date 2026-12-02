@@ -1,7 +1,7 @@
 {
   "name": "betanote",
   "productName": "BetaNote",
-  "version": "1.1.8",
+  "version": "1.1.9",
   "private": true,
   "license": "AGPL-3.0-only",
   "repository": {
@@ -17,7 +17,7 @@
     "notices": "node scripts/third-party-notices.mjs",
     "package": "npm run build && node scripts/package.mjs linux",
     "package:win": "npm run build && node scripts/package.mjs win32",
-    "test": "node --test tests/update-check.test.cjs tests/slide-prose.test.cjs tests/empty-catch.test.cjs tests/content-index.test.cjs tests/ai-rules.test.cjs tests/notebook-board.test.cjs tests/prototype-gone.test.cjs tests/file-error.test.cjs tests/release-docs.test.cjs tests/vault-lock.test.cjs tests/settings-file.test.cjs tests/error-codes.test.cjs tests/i18n.test.cjs tests/language.test.cjs tests/i18n-lint.test.cjs tests/storage.test.cjs tests/chatgpt.test.cjs tests/llm.test.cjs tests/local-llm.test.cjs tests/api-llm.test.cjs tests/translation.test.cjs tests/bibliography.test.cjs tests/ink.test.cjs tests/fulltext.test.cjs tests/backup.test.cjs tests/diagnostics.test.cjs tests/vault-watch.test.cjs tests/core-boundary.test.cjs tests/insight.test.cjs tests/corrections.test.cjs tests/notebook.test.cjs tests/sync.test.cjs tests/features.test.cjs tests/markdown.test.cjs tests/themes.test.cjs tests/live-scan.test.cjs tests/print-text.test.cjs tests/memo-labels.test.cjs tests/ai-language.test.cjs tests/conflict-records.test.cjs tests/storage-keys.test.cjs tests/names.test.cjs tests/app-name.test.cjs tests/transfer.test.cjs",
+    "test": "node --test tests/update-check.test.cjs tests/slide-prose.test.cjs tests/empty-catch.test.cjs tests/content-index.test.cjs tests/ai-rules.test.cjs tests/notebook-board.test.cjs tests/prototype-gone.test.cjs tests/file-error.test.cjs tests/release-docs.test.cjs tests/vault-lock.test.cjs tests/settings-file.test.cjs tests/error-codes.test.cjs tests/i18n.test.cjs tests/language.test.cjs tests/i18n-lint.test.cjs tests/storage.test.cjs tests/chatgpt.test.cjs tests/llm.test.cjs tests/local-llm.test.cjs tests/api-llm.test.cjs tests/translation.test.cjs tests/bibliography.test.cjs tests/ink.test.cjs tests/fulltext.test.cjs tests/backup.test.cjs tests/diagnostics.test.cjs tests/vault-watch.test.cjs tests/core-boundary.test.cjs tests/insight.test.cjs tests/corrections.test.cjs tests/notebook.test.cjs tests/sync.test.cjs tests/features.test.cjs tests/markdown.test.cjs tests/themes.test.cjs tests/live-scan.test.cjs tests/print-text.test.cjs tests/memo-labels.test.cjs tests/ai-language.test.cjs tests/conflict-records.test.cjs tests/storage-keys.test.cjs tests/names.test.cjs tests/app-name.test.cjs tests/transfer.test.cjs tests/ui-protocol.test.cjs tests/local-names.test.cjs tests/vault-git.test.cjs",
     "test:desktop": "node tests/desktop-smoke.cjs",
     "pretest:transfer": "npm run build",
     "test:transfer": "node tests/transfer-smoke.cjs && node tests/transfer-guard-smoke.cjs && node tests/transfer-folder-smoke.cjs",
@@ -40,6 +40,14 @@
     "test:duplicates": "node tests/duplicate-delete-smoke.cjs",
     "pretest:ocr": "npm run build",
     "test:ocr": "node tests/ocr-smoke.cjs && node tests/patchwork-layer-smoke.cjs",
+    "test:export-images": "node tests/export-images-smoke.cjs",
+    "test:unopenable": "node tests/unopenable-pdf-smoke.cjs",
+    "test:keyboard-layout": "node tests/keyboard-layout-smoke.cjs",
+    "test:app-protocol": "node tests/app-protocol-smoke.cjs",
+    "test:three-column": "node tests/three-column-smoke.cjs",
+    "test:titlebar": "node tests/titlebar-smoke.cjs",
+    "pretest:slide-layout": "npm run build",
+    "test:slide-layout": "node tests/slide-layout-smoke.cjs",
     "pretest:multi-select": "npm run build",
     "test:multi-select": "node tests/multi-select-smoke.cjs",
     "pretest:ai": "npm run build",
@@ -93,6 +101,7 @@
     "bench:translation-start": "node tests/translation-start-bench.cjs"
   },
   "devDependencies": {
+    "@electron/fuses": "1.8.0",
     "@electron/get": "5.1.0",
     "@electron/packager": "20.3.0",
     "@fontsource/noto-sans-kr": "5.3.1",

@@ -6,7 +6,7 @@ const { watch } = require('node:fs');
 const {backgroundSample,emphasis,MIN_FIT,MIN_FIT_LINE,TAIL_FIT,HARD_FIT}=require('../core/pdf-layout.js');
 const {preparePrintDocument,printText}=require('../core/pdf-print.cjs');
 const { ChatGPT } = require('./chatgpt.cjs');
-const { Connections, withGlossary, notConnected, migrateSettings, rememberModel } = require('./llm.cjs');
+const { Connections, withGlossary, notConnected, migrateSettings, rememberModel, QUIET_LIMIT } = require('./llm.cjs');
 const { readSettingsFile, settingsShape } = require('./settings-file.cjs');
 const { isRawFileError, plainFileError } = require('./file-error.cjs');
 // Settings files set aside at start because they could not be read (settings-file.cjs), told once in the window.
@@ -27,11 +27,11 @@ const { TranslationJobs, source, exportHtml, applyLayoutPlan, applyFlow, repairP
 const { formulaOnly, escapeHtml } = require('../core/pdf-layout.js');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const {normalizeDOI,crossrefMetadata,dataciteMetadata,bestTitleMatch,pdfOwnMetadata,compareMetadata,fileNameFor,exportBibliography,referenceList,inTextCitation,parseBibliography}=require('./bibliography.cjs');
+const {titleCovered,normalizeDOI,crossrefMetadata,dataciteMetadata,bestTitleMatch,pdfOwnMetadata,compareMetadata,fileNameFor,exportBibliography,referenceList,inTextCitation,parseBibliography}=require('./bibliography.cjs');
 const {lockVault}=require('./vault-lock.cjs');
 const appName=require('../core/app-name.cjs');
 const {adoptUserData,adoptSyncFolder,oldSyncBeside,oldVaultBeside,VAULT_DIR}=require('./legacy.cjs');
-const { Library, readJson, atomicJson, mergePendingNotes, readAiRecords, keepConflictCopy } = require('./storage.cjs');
+const { Library, readJson, readLibraryJson, atomicJson, mergePendingNotes, readAiRecords, keepConflictCopy } = require('./storage.cjs');
 const { InkStore, renderRevision, inkedOriginal, cleanMarks, inkedHtml } = require('./ink.cjs');
 const { FullText } = require('./fulltext.cjs');
 const { ContentIndex } = require('./content-index.cjs');
@@ -44,10 +44,12 @@ const { NotebookStore, notebookHtml, notesMarkdown } = require('./notebook.cjs')
 const { ThemeStore } = require('./themes.cjs');
 const { releaseFeed, latestRelease, due, noticeFor, UPDATE_EVERY, storedRelease } = require('./update-check.cjs');
 const { normalizeLanguage, initialLanguage, languageAskAtStart, startupLanguage, patchLanguage, languageInfo, aiLanguage, translationLanguage, systemLanguagesFrom, keepLanguage } = require('./language.cjs');
-const { setUiLanguage, tr, trIn } = require('../core/i18n.js');
+const { setUiLanguage, tr, trIn, uiLocale } = require('../core/i18n.js');
 const { LANGUAGES } = require('../core/languages.cjs');
 require('../core/i18n-en.js'); // the English the main process's own text is looked up in
 const { SyncEngine, resolveConflict, sharedVaults, syncBase, vaultFolders, writeFileRecord } = require('./sync.cjs');
+const { uiUrl, isUiPage, uiResponse, printPage, moveLocalStorage } = require('./ui-protocol.cjs');
+const { noticeFile } = require('./notices.cjs');
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 // The app plays no video: on Linux, video acceleration is left off so an older system libva does not make Chromium print
 // "Installed VAAPI version is too old" at every start (DEVELOPMENT.md, 알려진 무해한 터미널 기록). Windows and macOS as they were.
@@ -156,8 +158,16 @@ function allowedSender(event,name){
 // Returns what 지금 확인 says: {store}, {off}, {failed}, or {current, latest, notice}.
 let pendingUpdate=null;
 const tellUpdate=()=>{if(pendingUpdate&&win&&!win.isDestroyed())win.webContents.send('update-available',pendingUpdate);};
+// APP_UPDATE_FEED: "off", or another feed for the tests. An installed app takes a feed only on this computer, so a
+// switch set from outside cannot point its update notice at another server.
+function updateFeedOverride(value){
+  if(!value||value==='off'||!app.isPackaged)return value||undefined;
+  try{const url=new URL(value);if(/^(localhost|127(\.\d+){3}|\[::1\])$/i.test(url.hostname))return value;}catch{/* not an address: ignored below */}
+  console.warn('APP_UPDATE_FEED ignored in an installed app:',value); // i18n:keep — a line in the log, not on screen
+  return undefined;
+}
 async function checkForUpdate({every=UPDATE_EVERY.start,now=false}={}){
-  const override=process.env.APP_UPDATE_FEED,current=app.getVersion();
+  const override=updateFeedOverride(process.env.APP_UPDATE_FEED),current=app.getVersion();
   if(process.windowsStore)return {store:true};
   if(override==='off'||!now&&!features(config).updateCheck?.enabled)return {off:true};
   if(!now&&!due(config.updateCheckedAt,Date.now(),every)){pendingUpdate=noticeFor({current,release:storedRelease(config.updateLatest),skipped:config.updateSkipped});tellUpdate();return {current};}
@@ -197,20 +207,22 @@ const toldOld=new Set();
 // Whether a translation job is running in this vault (for these papers, when given).
 function translating(id,paperIds){return [...(translations?.jobs.values()||[])].some(job=>job.libraryId===id&&job.state==='running'&&(!paperIds||paperIds.includes(job.paperId)));}
 const PRINT_TIMEOUT=()=>tr('PDF 출력이 응답하지 않아 중단했습니다. 다시 시도하세요.'); // read when a print stalls (the screen language can change)
-// Font faces point at the bundled files so the hidden print window can load them.
-async function inlineFonts(html){const fontDir=path.join(__dirname,'..','dist','fonts');const css=(await fs.readFile(path.join(fontDir,'font.css'),'utf8')).replace(/url\(\.\/files\/([^)]*)\)/g,(_match,name)=>`url("${pathToFileURL(path.join(fontDir,'files',name)).href}")`);return html.replace('</style>',()=>css+'</style>');}
+// Font faces point at the bundled files (app://ui/fonts/files/…, the print page's own origin) so the hidden print
+// window can load them.
+async function inlineFonts(html){const fontDir=path.join(__dirname,'..','dist','fonts');const css=(await fs.readFile(path.join(fontDir,'font.css'),'utf8')).replace(/url\(\.\/files\/([^)]*)\)/g,(_match,name)=>`url("${uiUrl('fonts/files/'+name)}")`);return html.replace('</style>',()=>css+'</style>');}
 // HTML to PDF bytes in a hidden sandboxed window (translation export, notebooks,
 // notes). prepare runs in the page first; its result comes back with the bytes.
+// The page is held in memory and served at app://ui/print/<token> (ui-protocol.cjs) while it prints. The window is
+// closed and waited for, not destroyed: a window made straight after one was destroyed can fail to load.
 async function printPdf(html,{prepare,pageSize}={}){
-  let printer,temp;
+  let printer;const page=printPage(html);
   try{
-    temp=await fs.mkdtemp(path.join(os.tmpdir(),appName.id+'-print-'));const file=path.join(temp,'print.html');await fs.writeFile(file,html);
     printer=new BrowserWindow({show:false,webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true}});
-    await within(printer.loadFile(file),60000,PRINT_TIMEOUT());
+    await within(printer.loadURL(page.url),60000,PRINT_TIMEOUT());
     const prepared=await within(printer.webContents.executeJavaScript(prepare),180000,PRINT_TIMEOUT());
     const bytes=await within(printer.webContents.printToPDF({printBackground:true,preferCSSPageSize:true,...(pageSize?{pageSize}:{}),margins:{top:0,bottom:0,left:0,right:0}}),300000,PRINT_TIMEOUT());
     return {bytes,prepared};
-  }finally{printer?.destroy();if(temp)await fs.rm(temp,{recursive:true,force:true});}
+  }finally{page.done();if(printer&&!printer.isDestroyed())await new Promise(resolve=>{printer.once('closed',resolve);printer.close();});}
 }
 // The main window opens where it was closed. A position on a display that is gone is
 // dropped (the size is kept), so the window can never open off screen.
@@ -226,6 +238,15 @@ function windowPlace(saved){
 // handles itself (Ctrl+F, Ctrl+K) are shown here but not registered a second time.
 // Reload and the developer tools are offered only in development: a reload stops running translations.
 const diagnosticReport=()=>diagnostics()?.report({Electron:process.versions.electron,Chromium:process.versions.chrome})||`${appName.name} ${app.getVersion()}`;
+// The main window's title bar is drawn by the screen on Windows and Linux (as VS Code and Slack do): the system's bar is
+// hidden, and the screen draws the bar whole (desktop/titlebar.js): the menus at the left, the title, and the window
+// buttons at the right, in the bar's own colours (not Electron's overlay, a box of its own over the bar). A menu pressed there opens this menu's own submenu under it (menu-popup), so what the menus
+// hold and do is the menu below, unchanged. macOS keeps its menus in the system's bar. APP_NATIVE_TITLEBAR=1 keeps the
+// system's bar and the menu row (to compare, or where a desktop draws the buttons badly).
+// Without a display (--ozone-platform=headless: the tests) the system's bar is kept unless APP_TEST_TITLEBAR=1 asks for
+// this one (tests/titlebar-smoke.cjs): the other tests measure their windows for the app's height as it was.
+const headless=app.commandLine.getSwitchValue('ozone-platform')==='headless';
+const customTitleBar=process.platform!=='darwin'&&process.env.APP_NATIVE_TITLEBAR!=='1'&&(!headless||process.env.APP_TEST_TITLEBAR==='1'),TITLEBAR_HEIGHT=34;
 function buildMenu(){
   const send=(command,arg)=>()=>{if(win&&!win.isDestroyed()){if(win.isMinimized())win.restore();win.focus();win.webContents.send('menu-command',command,arg);}};
   const item=(label,command,accelerator,extra={})=>({label,click:send(command,extra.arg),...(accelerator?{accelerator}:{}),...(extra.shown?{registerAccelerator:false}:{})});
@@ -286,6 +307,7 @@ function buildMenu(){
       {label:tr('{app} 정보'),click:()=>dialog.showMessageBox(win,{type:'info',title:tr('{app} 정보'),message:`${appName.name} ${app.getVersion()}`,detail:`Electron ${process.versions.electron} · Chromium ${process.versions.chrome}\n${process.platform} ${os.release()} (${process.arch})`,buttons:[tr('확인')]})}]},
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  if(win&&!win.isDestroyed())win.webContents.send('menu-changed');
 }
 let windowSaved=false;
 async function saveWindowPlace(){
@@ -322,7 +344,11 @@ function reloadWindowsOnce(){return windowReload||=reloadWindows().finally(()=>{
 // reading the folder in full (refresh) records the tree it saw; one that only answers an edit does
 // not, so a change made outside just before it is never taken for seen.
 const vaultWatch=new VaultWatch({onProblem:record,onChange:root=>{if(library?.root===root&&closingVault!==library.data.id&&win&&!win.isDestroyed())win.webContents.send('vault-files-changed',library.data.id);}});
-function watchVault(target){const snapshot=target.snapshot.bind(target);target.snapshot=async(...args)=>{if(args[0]?.refresh===false||library!==target)return snapshot(...args);const seen=vaultWatch.reading(),result=await snapshot(...args);seen();return result;};vaultWatch.start(target.root);}
+// A reading that left a PDF still being written for later (storage.cjs stillWriting) asks the window to read the folder
+// again a moment later, even when nothing in it changes after that: one such asking at a time for a vault, 4 seconds
+// after the first reading and twice as long after each one that still finds it being written (a minute at most), so a
+// long download does not have the whole folder read every few seconds.
+function watchVault(target){const snapshot=target.snapshot.bind(target);target.snapshot=async(...args)=>{if(args[0]?.refresh===false||library!==target)return snapshot(...args);const seen=vaultWatch.reading(),result=await snapshot(...args);seen();if(!target.scanDeferred)target.rescanWait=0;else if(!target.rescanTimer){target.rescanWait=Math.min(60000,(target.rescanWait||2000)*2);target.rescanTimer=setTimeout(()=>{target.rescanTimer=null;if(library===target&&closingVault!==target.data.id&&win&&!win.isDestroyed())win.webContents.send('vault-files-changed',target.data.id);},target.rescanWait);target.rescanTimer.unref?.();}return result;};vaultWatch.start(target.root);}
 async function closeVault(){vaultWatch.stop();figureController?.abort();insightController?.abort();if(releaseVault)closingVault=library?.data.id??null;await translations?.writes;await library?.ink?.idle();await library?.notebooks?.idle();if(!releaseVault)return;try{if(!await vaultGone())await library?.backup(tr('종료 시 백업'));}catch(error){console.error('종료 백업 실패:',error.message);}try{await releaseVault();}catch(error){console.error('저장소 잠금 해제 실패:',error.message);}finally{releaseVault=null;}} // i18n:keep — lines in the log, not on screen
 async function connect(root) {
   root=await fs.realpath(root);
@@ -360,14 +386,26 @@ async function connect(root) {
     let syncReport=null;if(config.sync?.[next.data.id]&&syncVault){try{syncReport=await syncVault(next);}catch(error){syncReport={error:error.message};}}
     // 그림 설명 memos become figure annotations (once; a backup is made first).
     let movedFigures=0;try{movedFigures=await next.migrateFigureMemos();}catch(error){console.error('figure memo migration',error);}
+    // A vault kept in git that still tracks this computer's own files (metadata backups, sync state, translations in
+    // progress): every pull would meet the other computer's. Told once a run, with the command that stops it.
+    gitTrackedNotice(next).catch(()=>{});
     // An earlier app's folder beside the new one, holding items the new app does not see: told once a run.
     oldVaultBeside(next.root).then(old=>{if(!old||toldOld.has('vault:'+next.root)||!win||win.isDestroyed())return;toldOld.add('vault:'+next.root);dialog.showMessageBox(win,{type:'info',buttons:[tr('확인')],message:old.folders.length>1?tr('이 저장소에는 이전 앱이 만든 {folders} 폴더들도 있습니다(자료 {n}개). 이전 앱에서 더한 자료는 {app}에 보이지 않습니다. 이전 앱은 닫고 {app}만 쓰세요.',{folders:old.folders.join(', '),n:old.papers}):tr('이 저장소에는 이전 앱이 만든 {folder} 폴더도 있습니다(자료 {n}개). 이전 앱에서 더한 자료는 {app}에 보이지 않습니다. 이전 앱은 닫고 {app}만 쓰세요.',{folder:old.folders[0],n:old.papers})}).catch(()=>{});}).catch(()=>{});
-    const snapshot={...await next.snapshot({refresh:false}),syncReport,movedFigures};
+    const snapshot={...await next.snapshot({refresh:false}),syncReport,movedFigures,gitJoined:next.gitJoined||null};
     const recent={id:next.data.id,name:path.basename(next.root),root:next.root};
     const updated={...config,recents:[recent,...config.recents.filter(r=>r.root!==next.root)].slice(0,8)};
     await atomicJson(configFile,updated);translations?.stopAll();await closeVault();
     config=updated;library=next;releaseVault=release;closingVault=null;watchVault(next);if(win)buildMenu();return snapshot;
   }catch(error){await release();throw error;}
+}
+async function gitTrackedNotice(vault){
+  const {localTracked,untrackCommand}=require('./vault-git.cjs');
+  if(config.gitNoticeOff?.includes(vault.data.id)||toldOld.has('git:'+vault.root))return;
+  const found=await localTracked(vault.root);if(!found||!win||win.isDestroyed())return;toldOld.add('git:'+vault.root);
+  const command=untrackCommand(found.vault);
+  const {response}=await dialog.showMessageBox(win,{type:'info',buttons:[tr('확인'),tr('명령 복사'),tr('다시 알리지 않기')],defaultId:1,cancelId:0,message:tr('이 저장소는 git으로 관리되는데, 컴퓨터마다 따로 만드는 파일(백업·동기화 상태·번역 진행 중 파일)도 git에 올라가 있습니다.'),detail:tr('두 컴퓨터가 이 파일들을 서로 다르게 만들고 지워서 pull할 때마다 충돌이 납니다. 앞으로 생기는 파일은 {file} 파일이 git에서 뺍니다. 이미 올라간 파일은 git 저장소 맨 위 폴더({top})에서 아래 명령을 한 번 실행해 빼 주세요. 이 컴퓨터의 파일은 그대로 남습니다.\n\n{command}',{file:found.vault+'/.gitignore',top:found.top,command})});
+  if(response===1)clipboard.writeText(command);
+  if(response===2){config={...config,gitNoticeOff:[...(config.gitNoticeOff||[]),vault.data.id].slice(-50)};await atomicJson(configFile,config);}
 }
 if(singleInstance)app.whenReady().then(async () => {
   configFile = path.join(app.getPath('userData'), 'settings.json');
@@ -385,6 +423,16 @@ if(singleInstance)app.whenReady().then(async () => {
   { const { languageAsk: _asked, ...rest } = config; config = languageAskAtStart({ existingInstall, stored: config.languageAsk, override: process.env.APP_UI_LANG }) ? { ...rest, languageAsk: true } : rest; }
   language = startupLanguage(config.language, process.env.APP_UI_LANG); setUiLanguage(language.ui);
   // Asked synchronously by the preload, so the page's scripts know the language before they run.
+  // Whether this window's screen draws its title bar (the main window, customTitleBar), asked before its scripts run.
+  ipcMain.on('window-chrome', event => { event.returnValue = customTitleBar && win && !win.isDestroyed() && event.sender === win.webContents ? { titleBar: true, height: TITLEBAR_HEIGHT, maximized: win.isMaximized() } : { titleBar: false }; });
+  // The menus of that title bar: their names (with the &-letter), a submenu opened under its button; and its window
+  // buttons.
+  register('menu-items', () => (Menu.getApplicationMenu()?.items || []).map(item => ({ label: item.label })), false);
+  register('menu-popup', (index, x, y) => {
+    const item = Menu.getApplicationMenu()?.items[index]; if (!item?.submenu || !win || win.isDestroyed()) return;
+    item.submenu.popup({ window: win, x: Math.round(Number(x) || 0), y: Math.round(Number(y) || 0), callback: () => { if (win && !win.isDestroyed()) win.webContents.send('menu-closed', index); } });
+  }, false);
+  register('window-control', what => { if (!customTitleBar || !win || win.isDestroyed()) return; if (what === 'minimize') win.minimize(); else if (what === 'maximize') { if (win.isMaximized()) win.unmaximize(); else win.maximize(); } else if (what === 'close') win.close(); }, false);
   ipcMain.on('language-sync', event => { event.returnValue = allowedSender(event, 'language-sync') ? languageInfo(language, systemLanguages(), config.languageAsk === true) : null; });
   // The OS secure storage, through its asynchronous calls (the synchronous ones are deprecated).
   // Whether it can be used is asked once: it does not change while the app runs. What the earlier
@@ -413,6 +461,8 @@ if(singleInstance)app.whenReady().then(async () => {
   protocol.handle('app', async request => {
     try {
       const url = new URL(request.url); const parts = url.pathname.split('/').filter(Boolean);
+      // app://ui/…: the screen itself (dist/, ui-protocol.cjs).
+      if (url.hostname === 'ui') return await uiResponse(request);
       // app://note-image/<vault>/<name>: a picture saved with a memo.
       if (url.hostname === 'note-image' && parts.length === 2 && ['GET', 'HEAD'].includes(request.method)) { const file = await current(parts[0]).noteImagePath(parts[1]); return net.fetch(pathToFileURL(file).href, { method: request.method }); }
       if (url.hostname !== 'pdf' || parts.length !== 3 || !['GET', 'HEAD'].includes(request.method)) return new Response('Not found', { status: 404 });
@@ -420,8 +470,12 @@ if(singleInstance)app.whenReady().then(async () => {
       return net.fetch(pathToFileURL(file).href, { method: request.method, headers: request.headers });
     } catch { return new Response('PDF is unavailable', { status: 404 }); }
   });
-  win = new BrowserWindow({ ...windowPlace(config.window), minWidth: 800, minHeight: 600, title: appName.name, icon: path.join(__dirname, '..', 'dist', 'icon.png'), webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, plugins: true } });
+  win = new BrowserWindow({ ...windowPlace(config.window), ...(customTitleBar ? { titleBarStyle: 'hidden' } : {}), minWidth: 800, minHeight: 600, title: appName.name, icon: path.join(__dirname, '..', 'dist', 'icon.png'), webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, plugins: true } });
   if(config.window?.maximized)win.maximize();
+  // Full screen leaves no title bar: the screen hides the one it draws (desktop/titlebar.js).
+  if(customTitleBar){for(const [event,on] of [['enter-full-screen',true],['leave-full-screen',false]])win.on(event,()=>{if(!win.isDestroyed())win.webContents.send('window-full-screen',on);});
+    // The drawn maximize button shows restore while the window is maximized.
+    for(const [event,on] of [['maximize',true],['unmaximize',false]])win.on(event,()=>{if(!win.isDestroyed())win.webContents.send('window-maximized',on);});}
   watchWindow(win,'main');
   buildMenu();
   // Translation progress on the taskbar, and a system notification when a translation
@@ -446,7 +500,7 @@ if(singleInstance)app.whenReady().then(async () => {
     app.on('will-quit',()=>clearInterval(watch));
   }
   win.webContents.on('did-start-navigation',(_event,_url,_inPlace,isMainFrame)=>{if(isMainFrame){translations.stopAll();figureController?.abort();}});
-  const allowedPage = pathToFileURL(path.join(__dirname, '..', 'dist', 'index.html')).href;
+  const allowedPage = uiUrl();
   win.webContents.on('will-navigate', (event, url) => { if (url !== allowedPage) event.preventDefault(); });
   // 새 창에서 보기: the renderer opens a blank same-origin window and fills it itself (a memo, the
   // translation as shown). The window gets no preload, so it cannot call the app, and goes nowhere
@@ -519,7 +573,9 @@ if(singleInstance)app.whenReady().then(async () => {
     if(list.some(p=>p.id!==id&&p.name===provider.name))throw Error(tr('같은 이름의 공급자가 있습니다.'));
     if(editing&&[...translations.jobs.values()].some(job=>job.state==='running'&&job.connection===id))throw Error(tr('이 공급자로 번역하는 중에는 바꿀 수 없습니다.'));
     const client=new CompatibleAPI({ fetch:(...args)=>net.fetch(...args), keys:apiKeys, provider }),value=String(key??'').trim();
-    if(value)await client.setKey(value);else if(editing&&apiKeys.get(id))await client.listModels(apiKeys.get(id));else throw Error(tr('API 키를 입력하세요.'));
+    // The saved key goes only to the address it was given for: a new host needs the key typed again.
+    const sameHost=editing&&new URL(editing.url).origin===new URL(provider.url).origin;
+    if(value)await client.setKey(value);else if(sameHost&&apiKeys.get(id))await client.listModels(apiKeys.get(id));else throw Error(editing&&!sameHost?tr('주소를 바꾸면 API 키를 다시 입력하세요. 저장된 키는 새 주소로 보내지 않습니다.'):tr('API 키를 입력하세요.'));
     config={...config,llm:{...config.llm,providers:[...list.filter(p=>p.id!==id),provider]}};await atomicJson(configFile,config);
     connections.register(client);return client.status();
   }, false);
@@ -545,13 +601,14 @@ if(singleInstance)app.whenReady().then(async () => {
     const target=current(id),client=connections.get(context?.connection);
     if(!client.status().usable)throw notConnected(client);
     if(typeof image!=='string'||image.length>8e6||!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(image))throw Error(tr('선택 이미지 크기나 형식을 확인하세요.'));
-    if(!context||!Number.isInteger(context.page)||context.page<1||context.page>500||typeof context.question!=='string'||context.question.length>2000||typeof context.caption!=='string'||context.caption.length>6000)throw Error(tr('그림 설명 요청을 확인하세요.'));
+    if(!context||!Number.isInteger(context.page)||context.page<1||context.page>500||typeof context.question!=='string'||typeof context.caption!=='string'||context.caption.length>6000)throw Error(tr('그림 설명 요청을 확인하세요.'));
+    if(context.question.length>insight.QUESTION_LIMIT)throw Error(tr('질문이 너무 깁니다. 이 연결로는 {chars}자까지 보낼 수 있습니다.',{n:insight.QUESTION_LIMIT,chars:insight.QUESTION_LIMIT.toLocaleString(uiLocale())}));
     if(figureController)throw Error(tr('현재 그림 설명을 완료하거나 취소하세요.'));
     const controller=new AbortController();figureController=controller;
     try{
       if(!(await client.models()).some(m=>m.id===model))throw Error(tr('사용할 수 있는 모델을 선택하세요.'));
       if((await source(target,paperId,attachmentId)).hash!==hash)throw Error(tr('원문이 변경됐습니다. 다시 선택하세요.'));
-      const result=await insight.withAiRules(client,target.data.aiRules).explainFigure(model,image,{title:target.paper(paperId).title,page:context.page,caption:context.caption,question:context.question},AbortSignal.any([controller.signal,AbortSignal.timeout(client.requestTimeout||120000)]),aiLanguage(language));
+      const result=await aiCall(controller,client,client.requestTimeout||120000,'',(watched,signal)=>insight.withAiRules(watched,target.data.aiRules).explainFigure(model,image,{title:target.paper(paperId).title,page:context.page,caption:context.caption,question:context.question},signal,aiLanguage(language)));
       controller.signal.throwIfAborted();current(id);
       if((await source(target,paperId,attachmentId)).hash!==hash)throw Error(tr('설명 중 원문이 변경됐습니다. 다시 선택하세요.'));
       return result;
@@ -563,19 +620,50 @@ if(singleInstance)app.whenReady().then(async () => {
   // limit) goes to the diagnostic record as counts and the file's vault name, never its text.
   const conflictReport=info=>record('ai-records-conflict',Error(`${info.file}: ${info.results} results joined${info.unreadable?`, the ${info.unreadable} side could not be read`:''}${info.cut?`, ${info.cut} past the limit left out`:''}`));
   const insightsOf=target=>target.insights||=new insight.InsightStore(target,conflictReport);
+  // An AI request's time: the connection's own wait for the answer to begin (a long paper with page images takes a
+  // while), then at most QUIET_LIMIT (llm.cjs) with nothing coming while it is written, AI_LONGEST in all; a slow PC that is still
+  // writing is not cut off. What comes is shown as it comes (ai-progress, for the AI tab). A rate limit or a passing
+  // server error is sent again (insight.withRetries). Cancelling and running out of time reach the screen in words.
+  const AI_LONGEST=1800000;
+  function aiWatch(controller,client,first,source){
+    const quiet=new AbortController(),stop=()=>quiet.abort(new DOMException('no answer','TimeoutError'));let timer=setTimeout(stop,first),last=0;
+    const seen=text=>{clearTimeout(timer);timer=setTimeout(stop,QUIET_LIMIT);const now=Date.now();if(now-last<250)return;last=now;if(source&&win&&!win.isDestroyed())win.webContents.send('ai-progress',{source,chars:String(text).length,preview:insight.answerPreview(text)});};
+    const watched=Object.create(client);
+    // Each try of a request has the whole wait for its answer to begin: one sent again after a rate limit (withRetries)
+    // starts the wait anew, and no time runs while it waits to be sent again.
+    for(const name of ['respond','generate'])if(typeof client[name]==='function')watched[name]=async(model,input,instructions,signal,onDelta,...rest)=>{
+      clearTimeout(timer);timer=setTimeout(stop,first);
+      try{return await client[name](model,input,instructions,signal,text=>{seen(text);onDelta?.(text);},...rest);}catch(error){clearTimeout(timer);throw error;}
+    };
+    return {client:insight.withRetries(watched),signal:AbortSignal.any([controller.signal,quiet.signal,AbortSignal.timeout(AI_LONGEST)]),done:()=>clearTimeout(timer)};
+  }
+  // One AI request under that watch: run(client, signal) is the request itself; its failure is told in words.
+  async function aiCall(controller,client,first,source,run){
+    const watch=aiWatch(controller,client,first,source);
+    try{return await run(watch.client,watch.signal);}catch(error){throw aiFailure(error,controller,watch.signal);}finally{watch.done();}
+  }
+  function aiFailure(error,controller,signal){
+    if(controller.signal.aborted)return Object.assign(Error(tr('AI 요청을 취소했습니다.')),{code:'APP_AI_CANCELLED'});
+    if(signal.aborted&&signal.reason?.name==='TimeoutError')return Error(tr('AI가 오래 답하지 않아 멈췄습니다. 다시 시도하거나 더 빠른 모델을 고르세요.'));
+    return error;
+  }
   register('ai-run',async(id,paperId,attachmentId,kind,model,payload)=>{
     notWhileReloading();
     const target=current(id);if(!['summary','explain','ask'].includes(kind)||!payload||typeof payload!=='object')throw Error(tr('AI 요청을 확인하세요.'));
     const client=connections.get(payload.connection);if(!client.status().usable)throw notConnected(client);if(insightController)throw Error(tr('진행 중인 AI 요청을 완료하거나 취소하세요.'));
     const controller=new AbortController();insightController=controller;
     try{
-      if(!(await client.models()).some(m=>m.id===model))throw Error(tr('사용할 수 있는 모델을 선택하세요.'));
+      const listed=(await client.models()).find(m=>m.id===model);if(!listed)throw Error(tr('사용할 수 있는 모델을 선택하세요.'));
       const hash=(await source(target,paperId,attachmentId)).hash;if(hash!==payload.sourceHash)throw Error(tr('원문이 변경됐습니다. 다시 열어 주세요.'));
       // The answer is kept in this paper's AI records: one that cannot be read is refused before the model is asked.
-      await insightsOf(current(id)).list(paperId,attachmentId);
-      const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(client.requestTimeout||180000)]),input={title:target.paper(paperId).title,blocks:payload.blocks,selection:payload.selection,page:payload.page,question:payload.question,language:aiLanguage(language)};
-      const result=await (kind==='summary'?insight.summarize:kind==='explain'?insight.explain:insight.ask)(insight.withAiRules(client,target.data.aiRules),model,input,signal);
-      controller.signal.throwIfAborted();return insightsOf(current(id)).add(paperId,attachmentId,result,{connection:client.id,model,sourceHash:hash});
+      const records=await insightsOf(current(id)).list(paperId,attachmentId);
+      // A question in an AI tab conversation (thread) takes that conversation's earlier turns from these records.
+      const thread=kind==='ask'&&typeof payload.thread==='string'&&/^[-\w]{1,100}$/.test(payload.thread)?payload.thread:null;
+      const input={title:target.paper(paperId).title,blocks:payload.blocks,selection:payload.selection,page:payload.page,question:payload.question,language:aiLanguage(language),...(thread?{history:insight.turnsOf(records,thread)}:{}),
+        // A question's page images go to a model that takes images (a model listed as text-only does not get them).
+        ...(kind==='ask'&&listed.vision!==false&&typeof client.imageMessage==='function'&&Array.isArray(payload.pageImages)?{pageImages:payload.pageImages}:{})};
+      const result=await aiCall(controller,client,Math.max(client.requestTimeout||0,420000),'insight',(watched,signal)=>(kind==='summary'?insight.summarize:kind==='explain'?insight.explain:insight.ask)(insight.withAiRules(watched,target.data.aiRules),model,input,signal));
+      controller.signal.throwIfAborted();return insightsOf(current(id)).add(paperId,attachmentId,thread?{...result,thread}:result,{connection:client.id,model,sourceHash:hash});
     }finally{if(insightController===controller)insightController=null;}
   },false);
   // A comparison is kept in the vault, not under one paper.
@@ -588,7 +676,7 @@ if(singleInstance)app.whenReady().then(async () => {
       if(!(await client.models()).some(m=>m.id===model))throw Error(tr('사용할 수 있는 모델을 선택하세요.'));
       const papers=[];for(const item of items){const hash=(await source(target,item.paperId,item.attachmentId)).hash;if(hash!==item.sourceHash)throw Error(tr('원문이 변경됐습니다. 다시 시도하세요.'));papers.push({paperId:item.paperId,attachmentId:item.attachmentId,title:target.paper(item.paperId).title,blocks:item.blocks});}
       await readAiRecords(path.join(target.root,VAULT_DIR,'ai','comparisons.json')); // refused before the model is asked, as for ai-run
-      const result=await insight.compare(insight.withAiRules(client,target.data.aiRules),model,{papers,question,language:aiLanguage(language)},AbortSignal.any([controller.signal,AbortSignal.timeout(client.requestTimeout||240000)]));
+      const result=await aiCall(controller,client,client.requestTimeout||240000,'',(watched,signal)=>insight.compare(insight.withAiRules(watched,target.data.aiRules),model,{papers,question,language:aiLanguage(language)},signal));
       controller.signal.throwIfAborted();
       result.papers=result.papers.map((p,i)=>({...p,attachmentId:items[i].attachmentId,sourceHash:items[i].sourceHash}));
       const file=path.join(target.root,VAULT_DIR,'ai','comparisons.json'),read=await readAiRecords(file),data=read.data,saved={id:require('node:crypto').randomUUID(),createdAt:new Date().toISOString(),connection:client.id,model,...result};
@@ -603,7 +691,7 @@ if(singleInstance)app.whenReady().then(async () => {
     try{
       if(!(await client.models()).some(m=>m.id===model))throw Error(tr('사용할 수 있는 모델을 선택하세요.'));
       const mode=payload.mode==='ask'?'ask':'edit';
-      const result=await insight.memoAssist(insight.withAiRules(client,target.data.aiRules),model,{mode,title:target.paper(paperId)?.title||'',section:payload.section,memo:payload.memo,instruction:payload.instruction,selection:payload.selection,page:payload.page,images:payload.images,context:payload.context==='ai-result'?'ai-result':undefined,answerLanguage:typeof payload.answerLanguage==='string'?payload.answerLanguage:undefined},AbortSignal.any([controller.signal,AbortSignal.timeout(client.requestTimeout||180000)]));
+      const result=await aiCall(controller,client,client.requestTimeout||180000,'memo',(watched,signal)=>insight.memoAssist(insight.withAiRules(watched,target.data.aiRules),model,{mode,title:target.paper(paperId)?.title||'',section:payload.section,memo:payload.memo,instruction:payload.instruction,selection:payload.selection,page:payload.page,images:payload.images,blocks:mode==='ask'&&Array.isArray(payload.blocks)?payload.blocks.slice(0,20000):undefined,context:payload.context==='ai-result'?'ai-result':undefined,answerLanguage:typeof payload.answerLanguage==='string'?payload.answerLanguage:undefined},signal));
       controller.signal.throwIfAborted();return result;
     }finally{if(insightController===controller)insightController=null;}
   },false);
@@ -618,7 +706,7 @@ if(singleInstance)app.whenReady().then(async () => {
       if(!(await client.models()).some(m=>m.id===model))throw Error(tr('사용할 수 있는 모델을 선택하세요.'));
       if((await source(target,paperId,attachmentId)).hash!==payload.sourceHash)throw Error(tr('원문이 변경됐습니다. 다시 열어 주세요.'));
       const paper=target.paper(paperId),existing=[...new Set([...Object.keys(target.data.tagColors||{}),...target.data.papers.filter(p=>!p.trashedAt).flatMap(p=>p.tags||[])])];
-      const result=await insight.suggestTags(client,model,{title:paper.title,blocks:payload.blocks,existing,current:paper.tags||[],language:aiLanguage(language)},AbortSignal.any([controller.signal,AbortSignal.timeout(client.requestTimeout||120000)]));
+      const result=await aiCall(controller,client,client.requestTimeout||120000,'',(watched,signal)=>insight.suggestTags(watched,model,{title:paper.title,blocks:payload.blocks,existing,current:paper.tags||[],language:aiLanguage(language)},signal));
       controller.signal.throwIfAborted();current(id);return {...result,connection:client.id,model};
     }finally{if(insightController===controller)insightController=null;}
   },false);
@@ -663,6 +751,7 @@ if(singleInstance)app.whenReady().then(async () => {
   });
   register('translation-append', (id,pageNumber,page,context)=>{const job=translations.jobs.get(id);if(!job)throw Error(tr('번역 작업을 찾을 수 없습니다.'));current(job.libraryId);return translations.append(id,pageNumber,page,context);});
   register('translation-prioritize', (id,pageNumber)=>translations.prioritize(id,pageNumber),false);
+  register('translation-backlog', id=>translations.backlog(id),false);
   register('translation-seal', id=>translations.seal(id));
   register('translation-job', (id,revision)=>translations.result(id,revision),false);
   register('translation-cancel', id=>translations.cancel(id),false);
@@ -746,7 +835,8 @@ if(singleInstance)app.whenReady().then(async () => {
     const target = current(id);
     if (!Array.isArray(files) || !files.length || files.length > 100 || files.some(file => typeof file !== 'string' || !path.isAbsolute(file))) throw Error(tr('한 번에 최대 100개의 파일을 추가할 수 있습니다.'));
     const duplicates = allowDuplicates === true ? [] : await target.knownCopies(files), held = new Set(duplicates.map(d => d.file));
-    return { results: await target.importFiles(files.filter(file => !held.has(file)), null, folder), snapshot: await target.snapshot({refresh:false}), duplicates };
+    // 그래도 추가 (a copy of a PDF the vault has, asked for): a name already taken in the folder becomes "name (2).pdf".
+    return { results: await target.importFiles(files.filter(file => !held.has(file)), null, folder, { freeName: allowDuplicates === true }), snapshot: await target.snapshot({refresh:false}), duplicates };
   });
   register('attach-dropped-files',async(id,paperId,files,folder)=>{const target=current(id);target.paper(paperId);if(!Array.isArray(files)||!files.length||files.length>100||files.some(file=>typeof file!=='string'||!path.isAbsolute(file)))throw Error(tr('한 번에 최대 100개의 파일을 첨부할 수 있습니다.'));return {results:await target.importPDFs(files,{paperId,role:'supplement',folder}),snapshot:await target.snapshot({refresh:false})};});
   register('attach-files',async(id,paperId,role,folder)=>{const target=current(id);target.paper(paperId);const choice=await dialog.showOpenDialog(win,{title:tr('자료에 PDF 첨부'),properties:['openFile','multiSelections'],filters:[{name:'PDF',extensions:['pdf']}]});if(choice.canceled)return null;return {results:await target.importPDFs(choice.filePaths,{paperId,role,folder}),snapshot:await target.snapshot({refresh:false})};});
@@ -827,6 +917,9 @@ if(singleInstance)app.whenReady().then(async () => {
     let doi=null;for(const value of [clue.doi,paper.doi])if(!doi&&value)try{doi=normalizeDOI(String(value));}catch{/* not a DOI: the next clue is tried */}
     let metadata=null,source='';
     if(doi)try{metadata={...await doiLookup(doi),doi};source='doi';}catch(error){if(!error.notFound)throw error;}
+    // A DOI only read in the PDF's text (not its metadata) is taken only when its record has this paper's title: else
+    // it is a cited paper's, and the title search goes on as if there were none.
+    if(metadata&&source==='doi'&&clue.doiInText===true&&clue.doi&&!paper.doi&&!titleCovered(metadata.title,[clue.title,clue.metaTitle])){metadata=null;source='';}
     if(!metadata&&typeof clue.title==='string'&&clue.title.trim().length>=10){const found=await titleSearch({...clue,title:clue.title.trim().slice(0,300)});if(found){metadata=found;source='title';}}
     if(!metadata){const own=pdfOwnMetadata(clue);if(Object.keys(own).length){metadata=own;source='pdf';}}
     if(!metadata)return {filled:[],conflicts:0,source:''};
@@ -860,7 +953,7 @@ if(singleInstance)app.whenReady().then(async () => {
   });
   const bibliographyFormats={ris:['RIS','ris'],bib:['BibTeX','bib'],biblatex:['BibLaTeX','bib'],csl:['CSL JSON','json']};
   register('export-bibliography',async(id,format,paperIds)=>{const target=current(id);if(!Object.hasOwn(bibliographyFormats,format))throw Error(tr('내보내기 형식을 확인하세요.'));const papers=Array.isArray(paperIds)?target.data.papers.filter(p=>paperIds.includes(p.id)):target.data.papers,text=exportBibliography(papers,format),[name,extension]=bibliographyFormats[format],choice=await dialog.showSaveDialog(win,{title:tr('서지정보 내보내기'),defaultPath:`${path.basename(target.root)}.${extension}`,filters:[{name,extensions:[extension]}]});if(choice.canceled)return false;await fs.writeFile(choice.filePath,text,'utf8');return true;});
-  register('import-bibliography',async id=>{const target=current(id),choice=await dialog.showOpenDialog(win,{title:tr('서지정보 가져오기 (RIS·BibTeX·CSL JSON)'),properties:['openFile'],filters:[{name:tr('서지정보'),extensions:['ris','bib','json','txt']}]});if(choice.canceled)return null;if((await fs.stat(choice.filePaths[0])).size>5e6)throw Error(tr('5MB 이하 파일을 선택하세요.'));const text=await fs.readFile(choice.filePaths[0],'utf8'),name=path.basename(choice.filePaths[0]);
+  register('import-bibliography',async id=>{const target=current(id),choice=await dialog.showOpenDialog(win,{title:tr('서지정보 가져오기 (RIS·BibTeX·CSL JSON)'),properties:['openFile'],filters:[{name:tr('서지정보'),extensions:['ris','bib','json','txt']}]});if(choice.canceled)return null;if((await fs.stat(choice.filePaths[0])).size>2e7)throw Error(tr('20MB 이하 파일을 선택하세요.'));const text=await fs.readFile(choice.filePaths[0],'utf8'),name=path.basename(choice.filePaths[0]);
     // A file that names PDFs: the reader chooses whether they come along.
     let attachmentsFrom=null;const links=parseBibliography(text,name).report.attachments;
     if(links){const answer=await dialog.showMessageBox(win,{type:'question',title:tr('서지정보 가져오기'),message:tr('이 파일에 첨부파일 링크가 {n}개 있습니다.',{n:links}),detail:tr('첨부파일 포함: 이 PC에서 찾을 수 있는 PDF를 저장소로 복사해 각 항목에 붙입니다. 원본 파일은 그대로 둡니다.\n서지정보만: 항목만 만들고 PDF는 가져오지 않습니다.'),buttons:[tr('첨부파일 포함'),tr('서지정보만'),tr('취소')],defaultId:0,cancelId:2,noLink:true});if(answer.response===2)return null;if(answer.response===0)attachmentsFrom=path.dirname(choice.filePaths[0]);}
@@ -884,13 +977,12 @@ if(singleInstance)app.whenReady().then(async () => {
     const open=[...notebookWindows].find(w=>!w.isDestroyed()&&w.appNotebook===notebookId);if(open){open.show();open.focus();return;}
     const child=new BrowserWindow({width:900,height:1000,minWidth:420,minHeight:400,title:tr('{app} 노트북'),autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
     child.appNotebook=notebookId;notebookWindows.add(child);watchWindow(child,'notebook');
-    const page=pathToFileURL(path.join(__dirname,'..','dist','index.html')).href;
-    child.webContents.on('will-navigate',(event,url)=>{if(url.split('?')[0]!==page)event.preventDefault();});
+    child.webContents.on('will-navigate',(event,url)=>{if(!isUiPage(url))event.preventDefault();});
     child.webContents.setWindowOpenHandler(()=>({action:'deny'}));
     let saved=false;
     child.on('close',event=>{if(saved)return;event.preventDefault();saved=true;flushPage(child).finally(()=>{if(!child.isDestroyed())child.destroy();});});
     child.on('closed',()=>{notebookWindows.delete(child);if(win&&!win.isDestroyed())win.webContents.send('notebook-window-closed',notebookId);});
-    await child.loadFile(path.join(__dirname,'..','dist','index.html'),{query:{notebookWindow:'1',vault:String(id),paper:String(paperId??''),notebook:notebookId}});
+    await child.loadURL(uiUrl('index.html',{notebookWindow:'1',vault:id,paper:paperId??'',notebook:notebookId}));
   },false);
   // 원문·번역 새 창: the app's own reader with that pane alone (its tools, search, outline and
   // marks), for a second screen. The same page with a view-window query; it only reads.
@@ -901,10 +993,9 @@ if(singleInstance)app.whenReady().then(async () => {
     const key=`${kind}:${id}:${paperId}:${attachmentId||''}`,open=[...viewWindows].find(w=>!w.isDestroyed()&&w.appView===key);if(open){open.show();open.focus();return;}
     const child=new BrowserWindow({width:1000,height:1100,minWidth:420,minHeight:400,title:kind==='translation'?tr('{app} 번역'):tr('{app} 원문'),icon:path.join(__dirname,'..','dist','icon.png'),autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
     child.appView=key;viewWindows.add(child);watchWindow(child,kind);child.on('closed',()=>viewWindows.delete(child));
-    const index=pathToFileURL(path.join(__dirname,'..','dist','index.html')).href;
-    child.webContents.on('will-navigate',(event,url)=>{if(url.split('?')[0]!==index)event.preventDefault();});
+    child.webContents.on('will-navigate',(event,url)=>{if(!isUiPage(url))event.preventDefault();});
     child.webContents.setWindowOpenHandler(()=>({action:'deny'}));
-    await child.loadFile(path.join(__dirname,'..','dist','index.html'),{query:{viewWindow:kind,vault:String(id),paper:String(paperId),attachment:String(attachmentId||''),page:String(Number.isInteger(page)&&page>0?page:1)}});
+    await child.loadURL(uiUrl('index.html',{viewWindow:kind,vault:id,paper:paperId,attachment:attachmentId||'',page:Number.isInteger(page)&&page>0?page:1}));
   },false);
   register('notebook-list',id=>notebooksOf(current(id)).list(),false);
   register('notebook-get',(id,notebookId)=>notebooksOf(current(id)).get(notebookId),false);
@@ -937,7 +1028,7 @@ if(singleInstance)app.whenReady().then(async () => {
   async function device(){if(!/^[-a-f0-9]{36}$/.test(config.deviceId||'')){config.deviceId=require('node:crypto').randomUUID();await atomicJson(configFile,config);}return {deviceId:config.deviceId,deviceName:os.hostname().slice(0,100)};}
   // A computer still on an earlier app writes to its old sync folder: told once a run for each folder.
   const tellOldSync=folder=>oldSyncBeside(folder).then(old=>{if(!old||toldOld.has('sync:'+folder)||!win||win.isDestroyed())return;toldOld.add('sync:'+folder);dialog.showMessageBox(win,{type:'info',buttons:[tr('확인')],message:old.length>1?tr('동기화 폴더에 이전 앱의 {folders} 폴더들도 있습니다. 모든 PC를 {app}로 바꾼 뒤 동기화하세요.',{folders:old.join(', ')}):tr('동기화 폴더에 이전 앱의 {folder} 폴더도 있습니다. 모든 PC를 {app}로 바꾼 뒤 동기화하세요.',{folder:old[0]})}).catch(()=>{});}).catch(()=>{});
-  syncVault=async function(target){const folder=config.sync?.[target.data.id];if(!folder)throw Error(tr('동기화 폴더를 먼저 연결하세요.'));if(translating(target.data.id))throw Error(tr('번역을 완료하거나 중단한 뒤 동기화하세요.'));await adoptSyncFolder(folder);tellOldSync(folder);const report=await new SyncEngine({library:target,ink:inkOf(target),notebooks:notebooksOf(target),folder,onProblem:record,...await device()}).run();config.syncAt={...config.syncAt,[target.data.id]:new Date().toISOString()};await atomicJson(configFile,config);return report;};
+  syncVault=async function(target){const folder=config.sync?.[target.data.id];if(!folder)throw Error(tr('동기화 폴더를 먼저 연결하세요.'));if(translating(target.data.id))throw Error(tr('번역을 완료하거나 중단한 뒤 동기화하세요.'));await adoptSyncFolder(folder);tellOldSync(folder);const report=await new SyncEngine({library:target,ink:inkOf(target),notebooks:notebooksOf(target),folder,onProblem:record,discard:file=>shell.trashItem(file).catch(()=>fs.rm(file,{force:true})),...await device()}).run();config.syncAt={...config.syncAt,[target.data.id]:new Date().toISOString()};await atomicJson(configFile,config);return report;};
   register('sync-status',async id=>{const target=current(id);return {folder:config.sync?.[target.data.id]||null,at:config.syncAt?.[target.data.id]||null,device:(await device()).deviceName};});
   register('sync-connect',async id=>{const target=current(id),choice=await dialog.showOpenDialog(win,{title:tr('동기화 폴더 (Dropbox·Google Drive 등 공유 폴더)'),properties:['openDirectory','createDirectory']});if(choice.canceled)return null;const folder=await syncBase(await fs.realpath(choice.filePaths[0]));if(folder===target.root||folder.startsWith(target.root+path.sep)||target.root.startsWith(folder+path.sep))throw Error(tr('저장소와 겹치지 않는 폴더를 선택하세요.'));config.sync={...config.sync,[target.data.id]:folder};await atomicJson(configFile,config);const report=await syncVault(target);return {report,snapshot:await target.snapshot()};});
   register('sync-disconnect',async id=>{const target=current(id);if(config.sync)delete config.sync[target.data.id];await atomicJson(configFile,config);});
@@ -1090,7 +1181,7 @@ if(singleInstance)app.whenReady().then(async () => {
   register('vault-relocate',async(id,pending)=>{
     const target=current(id);if(translating(id))throw Error(tr('번역 중에는 다시 연결할 수 없습니다. 번역이 끝나거나 중단한 뒤 다시 시도하세요.'));
     const choice=await dialog.showOpenDialog(win,{title:tr('저장소 폴더 다시 고르기'),properties:['openDirectory']});if(choice.canceled||!choice.filePaths[0])return null;
-    const root=await fs.realpath(choice.filePaths[0]),found=await readJson(path.join(root,VAULT_DIR,'library.json'),null).catch(()=>null);
+    const root=await fs.realpath(choice.filePaths[0]),found=(await readLibraryJson(path.join(root,VAULT_DIR,'library.json'),null).catch(()=>null))?.data;
     if(found?.id!==id)throw Error(tr('고른 폴더는 이 저장소의 폴더가 아닙니다. 이름을 바꾸거나 옮긴 그 폴더를 고르세요.'));
     const before=target.data.notes,old=target.root;
     await connect(root);
@@ -1105,6 +1196,11 @@ if(singleInstance)app.whenReady().then(async () => {
   // the browser; the app installs nothing itself. A skipped version is kept and not offered again.
   register('update-pending',()=>pendingUpdate,false);
   register('update-open',async()=>{if(pendingUpdate)await shell.openExternal(pendingUpdate.url);},false);
+  // 설정 → 알림·도움말 → 라이선스: the licence and notices the package carries (desktop/notices.cjs). Chromium's
+  // notices are a large HTML page and open in the system's browser.
+  const notice=name=>{const file=noticeFile(name,{packaged:app.isPackaged,resourcesPath:process.resourcesPath,appPath:app.getAppPath()});if(!file)throw Error(tr('알 수 없는 고지입니다.'));return file;};
+  register('notice-text',async name=>{if(name==='chromium')throw Error(tr('알 수 없는 고지입니다.'));try{return await fs.readFile(notice(name),'utf8');}catch(error){if(error.code==='ENOENT')throw Error(tr('이 꾸러미에 고지 파일이 없습니다: {file}',{file:path.basename(notice(name))}));throw error;}},false);
+  register('notice-open',async()=>{const file=notice('chromium');await fs.access(file).catch(()=>{throw Error(tr('이 꾸러미에 고지 파일이 없습니다: {file}',{file:path.basename(file)}));});const failed=await shell.openPath(file);if(failed)throw Error(failed);},false);
   register('update-check-now',()=>checkForUpdate({now:true}),false);
   register('update-skip',async()=>{if(!pendingUpdate)return;config={...config,updateSkipped:pendingUpdate.version};pendingUpdate=null;await atomicJson(configFile,config);});
   register('preferences', async values => {
@@ -1121,7 +1217,13 @@ if(singleInstance)app.whenReady().then(async () => {
   register('themes-open-folder',async()=>{await themes.ensure();const error=await shell.openPath(themes.root);if(error)throw Error(error);},false);
   register('pdf-open-link',async value=>{if(typeof value!=='string'||value.length>8192)throw Error(tr('PDF 링크를 확인하세요.'));const url=new URL(value);if(!['https:','http:','mailto:'].includes(url.protocol))throw Error(tr('지원하지 않는 PDF 링크입니다.'));await shell.openExternal(url.href);},false);
   register('reveal-original', async (id, paperId) => { shell.showItemInFolder(await current(id).resolveFile(paperId, 'original')); });
-  await win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  // The screen's own settings (localStorage) from the file:// pages of 1.1.8 and before, once, in the main window
+  // (ui-protocol.cjs). A new install has none to move.
+  if (config.screenOrigin !== 'app') {
+    try { if (existingInstall) await moveLocalStorage({ window: win, tmpdir: os.tmpdir() }); config = { ...config, screenOrigin: 'app' }; await atomicJson(configFile, config); }
+    catch (error) { record('storage-move', error); }
+  }
+  await win.loadURL(uiUrl());
   checkForUpdate().catch(error=>record('update-check',error));
   {const every=Number(process.env.APP_UPDATE_EVERY_MS)>0?Number(process.env.APP_UPDATE_EVERY_MS):UPDATE_EVERY.open;
     setInterval(()=>checkForUpdate({every}).catch(error=>record('update-check',error)),every).unref?.();}

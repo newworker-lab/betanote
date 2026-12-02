@@ -35,6 +35,8 @@
       .replace(/\$\$([^$]+?)\$\$/g, (m, tex) => keep(math(tex, true)))
       .replace(/\$(?=\S)([^$\n]+?)(?<=\S)\$(?!\d)/g, (m, tex) => keep(math(tex, false)))
       .replace(/\\\((.+?)\\\)/g, (m, tex) => keep(math(tex, false)))
+      // A backslash before a mark keeps the mark as written: \* is a star, not italic (outside code and math).
+      .replace(/\\([*_~=`\\[\]#|<>])/g, (m, c) => keep(esc(c)))
       .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, label, url) => keep(`<a href="${esc(url)}" data-external-link title="${esc(url)}">${inlineMarks(esc(label))}</a>`))
       .replace(/(^|[\s(])(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g, (m, lead, url) => lead + keep(`<a href="${esc(url)}" data-external-link>${esc(url)}</a>`));
     s = inlineMarks(esc(s))
@@ -48,10 +50,17 @@
   const LIST = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
   function list(lines, i) {
     const indentOf = l => l.match(/^\s*/)[0].replace(/\t/g, '  ').length;
-    const base = indentOf(lines[i]), ordered = /\d/.test(lines[i].match(LIST)[2]);
+    const base = indentOf(lines[i]), ordered = /\d/.test(lines[i].match(LIST)[2]), start = ordered ? Number.parseInt(lines[i].match(LIST)[2], 10) : 1;
     const items = [];
     while (i < lines.length) {
       const line = lines[i], m = line.match(LIST);
+      // A blank line between two items of the list (a loose list) does not end it: 1. a, blank, 2. b is one list.
+      if (!line.trim() && items.length) {
+        let j = i + 1; while (j < lines.length && !lines[j].trim()) j++;
+        const n = j < lines.length && lines[j].match(LIST);
+        if (n && indentOf(lines[j]) === base && /\d/.test(n[2]) === ordered) { i = j; continue; }
+        break;
+      }
       if (m && indentOf(line) === base && /\d/.test(m[2]) !== ordered) break;
       if (m && indentOf(line) === base) { items.push({ text: m[3], children: [] }); i++; continue; }
       if (items.length && (m && indentOf(line) > base || line.trim() && indentOf(line) > base)) { items.at(-1).children.push(line); i++; continue; }
@@ -63,9 +72,20 @@
       const nested = item.children.length ? blocks(item.children.map(l => l.replace(new RegExp(`^\\s{0,${base + 4}}`), ''))) : '';
       return `<li${task ? ' class="md-task"' : ''}>${body}${nested}</li>`;
     }).join('');
-    return { html: ordered ? `<ol>${html}</ol>` : `<ul>${html}</ul>`, next: i };
+    return { html: ordered ? `<ol${start !== 1 ? ` start="${start}"` : ''}>${html}</ol>` : `<ul>${html}</ul>`, next: i };
   }
-  const cells = line => line.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  // A table row's cells: split at | outside `code` and not written as \| (kept as | in the cell).
+  function cells(line) {
+    const row = line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, ''), out = []; let cell = '', code = false;
+    for (let i = 0; i < row.length; i++) {
+      const c = row[i];
+      if (c === '\\' && row[i + 1] === '|' && !code) { cell += '|'; i++; continue; }
+      if (c === '`') code = !code;
+      if (c === '|' && !code) { out.push(cell.trim()); cell = ''; continue; }
+      cell += c;
+    }
+    out.push(cell.trim()); return out;
+  }
   function blocks(lines) {
     const out = []; let i = 0, para = [];
     const flush = () => { if (para.length) out.push(`<p>${para.map(inline).join('<br>')}</p>`); para = []; };
@@ -112,5 +132,7 @@
   const isFigureNote = source => Boolean(head(String(source ?? '').split('\n').map(l => l.trim()).find(Boolean) || ''));
   // The kind of a memo's head, by the Korean name the code compares with whatever language wrote it.
   const sourceKind = source => ({ explain: 'AI 설명', figure: '그림 설명' })[head(String(source ?? '').split('\n').map(l => l.trim()).find(Boolean) || '')?.kind] || ''; // i18n:keep — internal kind values
-  return { renderMarkdown, noteTitle, isFigureNote, sourceKind, FIGURE_ICON, AI_ICON, LINK_ICON };
+  // One line of text with its marks and math, for a statement shown inside other markup (an AI answer's list item).
+  const renderInlineMarkdown = text => inline(String(text ?? '').replace(/\s*\n\s*/g, ' '));
+  return { renderMarkdown, renderInlineMarkdown, noteTitle, isFigureNote, sourceKind, FIGURE_ICON, AI_ICON, LINK_ICON };
 });

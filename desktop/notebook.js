@@ -62,7 +62,7 @@ function nbRender(){
   const body=pane.querySelector('.nb-body');
   if(!nb.doc){nb.sel=null;body.innerHTML=`<div class="pdf-empty"><h3>${tr('자료를 보면서 쓸 노트북을 만드세요')}</h3><button class="primary" data-action="nb-new">${tr('새 노트북')}</button></div>`;return;}
   const pins=nbPinIndex(),keptScroll=body.querySelector('.nb-pages')?.scrollTop||0,keptLeft=body.querySelector('.nb-pages')?.scrollLeft||0;
-  body.innerHTML=`<div class="nb-tools" role="toolbar" aria-label="${tr('노트북 도구')}">${nbTool('nb-text',tr('텍스트 상자'),'nbText')}${nbTool('nb-card',tr('출처 카드 — 원문의 현재 쪽과 선택한 문장으로'),'nbCard')}${nbTool('nb-figure',tr('그림으로 넣기 — 원문에서 영역을 골라'),'figure')}${nbTool('nb-memo',tr('메모 넣기 — 이 논문의 메모를 페이지에 임베드'),'nbMemo')}<span class="nb-tools-sep" aria-hidden="true"></span><button type="button" class="pdf-tool nb-tool" data-nb-add aria-haspopup="menu" aria-expanded="false" title="${tr('페이지 추가 — 양식과 크기를 고르거나 PDF에서 가져오기')}" aria-label="${tr('페이지 추가')}">${icon('pagePlus')}</button><span class="nb-page-nav"><button type="button" class="pdf-tool" data-nb-step="-1" aria-label="${tr('이전 페이지')}">‹</button><input class="nb-page-input" inputmode="numeric" aria-label="${tr('현재 쪽 번호')}" value="1"><span class="nb-page-total">${tr('의 {total}',{total:nb.doc.pages.length})}</span><button type="button" class="pdf-tool" data-nb-step="1" aria-label="${tr('다음 페이지')}">›</button></span></div><div class="nb-pages" style="--nb-zoom:${nbZoom}">${nb.doc.pages.map((page,i)=>`<div class="nb-page-wrap"><button type="button" class="row-more nb-page-more" data-nb-page-menu="${esc(page.id)}" aria-haspopup="menu" aria-expanded="false" title="${page.board?tr('이 화이트보드: 양식 · 복제 · 순서 · 빈 아래쪽 잘라내기 · 삭제'):tr('이 페이지: 양식 · 복제 · 순서 · 삭제')}" aria-label="${tr('{n}쪽 메뉴',{n:i+1})}">⋯</button><div class="nb-page" data-template="${page.template}" data-page-id="${esc(page.id)}" data-w="${page.width}" data-h="${page.height}"${page.board?' data-board="1"':''} style="aspect-ratio:${page.width}/${page.height};--nb-w:${page.width}">${page.background?`<img class="nb-bg" data-asset="${esc(page.background)}" alt="" draggable="false">`:''}${page.items.map(item=>nbItemHtml(item,page)).join('')}<canvas class="nb-ink" aria-hidden="true"></canvas>${nbPinsHtml(pins.get(page.id),page)}</div></div>`).join('')}${nbAddSameHtml()}</div>`;
+  body.innerHTML=`<div class="nb-tools" role="toolbar" aria-label="${tr('노트북 도구')}">${nbTool('nb-text',tr('텍스트 상자'),'nbText')}${nbTool('nb-card',tr('출처 카드 — 원문의 현재 쪽과 선택한 문장으로'),'nbCard')}${nbTool('nb-figure',tr('그림으로 넣기 — 원문에서 영역을 골라'),'figure')}${nbTool('nb-memo',tr('메모 넣기 — 이 논문의 메모를 페이지에 임베드'),'nbMemo')}<span class="nb-tools-sep" aria-hidden="true"></span><button type="button" class="pdf-tool nb-tool" data-nb-add aria-haspopup="menu" aria-expanded="false" title="${tr('페이지 추가 — 양식과 크기를 고르거나 PDF에서 가져오기')}" aria-label="${tr('페이지 추가')}">${icon('pagePlus')}</button><span class="nb-page-nav"><button type="button" class="pdf-tool" data-nb-step="-1" aria-label="${tr('이전 페이지')}">‹</button><input class="nb-page-input" inputmode="numeric" aria-label="${tr('현재 쪽 번호')}" value="1"><span class="nb-page-total">${tr('의 {total}',{total:nb.doc.pages.length})}</span><button type="button" class="pdf-tool" data-nb-step="1" aria-label="${tr('다음 페이지')}">›</button></span></div><div class="nb-pages" style="--nb-zoom:${nbZoom}">${nb.doc.pages.map((page,i)=>`<div class="nb-page-wrap"><button type="button" class="row-more nb-page-more" data-nb-page-menu="${esc(page.id)}" aria-haspopup="menu" aria-expanded="false" title="${page.board?tr('이 화이트보드: 양식 · 복제 · 순서 · 빈 아래쪽 잘라내기 · 삭제'):tr('이 페이지: 양식 · 복제 · 순서 · 삭제')}" aria-label="${tr('{n}쪽 메뉴',{n:i+1})}">⋯</button><div class="nb-page" data-template="${esc(page.template)}" data-page-id="${esc(page.id)}" data-w="${Number(page.width)}" data-h="${Number(page.height)}"${page.board?' data-board="1"':''} style="aspect-ratio:${Number(page.width)}/${Number(page.height)};--nb-w:${Number(page.width)}">${page.background?`<img class="nb-bg" data-asset="${esc(page.background)}" alt="" draggable="false">`:''}${page.items.map(item=>nbItemHtml(item,page)).join('')}<canvas class="nb-ink" aria-hidden="true"></canvas>${nbPinsHtml(pins.get(page.id),page)}</div></div>`).join('')}${nbAddSameHtml()}</div>`;
   // A redraw (a template change, a box added) keeps the place in the pages.
   const list=body.querySelector('.nb-pages');nbEndSpace(); // before the place is restored: the room under the last page is part of how far the list scrolls
   if(list&&keptScroll)list.scrollTop=keptScroll;if(list&&keptLeft)list.scrollLeft=keptLeft;
@@ -85,26 +85,52 @@ function nbItemHtml(item,page={width:NB_W,height:NB_H}){
   const handle=`<span class="nb-resize" data-nb-resize aria-hidden="true"></span><button class="nb-remove" data-nb-remove aria-label="${tr('삭제')}" title="${tr('삭제 (Delete)')}">×</button>`;
   if(item.type==='text')return `<div class="nb-item nb-text" data-item-id="${esc(item.id)}" style="${box}" title="${tr('끌어서 옮기기 · 두 번 눌러 편집')}"><textarea aria-label="${tr('텍스트 상자')}" readonly tabindex="-1" style="${nbTextStyle(item)}">${esc(item.text)}</textarea>${nbMentionChips(item)}${handle}</div>`;
   if(item.type==='memo')return nbMemoCardHtml(item,page);
-  if(item.type==='image')return `<figure class="nb-item nb-image" data-item-id="${esc(item.id)}" style="${box}"><img data-asset="${esc(item.asset)}" alt="${esc(item.source?tr('{title} {page}쪽 발췌',{title:item.source.title,page:item.source.page}):tr('그림 발췌'))}">${item.source?`<figcaption><button class="nb-source-link" data-nb-source="${item.source.page}" data-nb-paper="${item.source.paperId}" data-nb-attachment="${esc(item.source.attachmentId)}">${tr('{title} · {page}쪽 ↗',{title:esc(item.source.title),page:item.source.page})}</button></figcaption>`:''}${handle}</figure>`;
-  return `<div class="nb-item nb-card" data-item-id="${esc(item.id)}" style="${box}"><button class="nb-source-link" data-nb-source="${item.source.page}" data-nb-paper="${item.source.paperId}" data-nb-attachment="${esc(item.source.attachmentId)}">${tr('<b>{title}</b> · {page}쪽 ↗',{title:esc(item.source.title),page:item.source.page})}</button>${item.quote?`<q>${esc(item.quote)}</q>`:''}${handle}</div>`;
+  if(item.type==='image')return `<figure class="nb-item nb-image" data-item-id="${esc(item.id)}" style="${box}"><img data-asset="${esc(item.asset)}" alt="${esc(item.source?tr('{title} {page}쪽 발췌',{title:item.source.title,page:item.source.page}):tr('그림 발췌'))}">${item.source?`<figcaption><button class="nb-source-link" data-nb-source="${esc(item.source.page)}" data-nb-paper="${esc(item.source.paperId)}" data-nb-attachment="${esc(item.source.attachmentId)}">${tr('{title} · {page}쪽 ↗',{title:esc(item.source.title),page:esc(item.source.page)})}</button></figcaption>`:''}${handle}</figure>`;
+  return `<div class="nb-item nb-card" data-item-id="${esc(item.id)}" style="${box}"><button class="nb-source-link" data-nb-source="${esc(item.source.page)}" data-nb-paper="${esc(item.source.paperId)}" data-nb-attachment="${esc(item.source.attachmentId)}">${tr('<b>{title}</b> · {page}쪽 ↗',{title:esc(item.source.title),page:esc(item.source.page)})}</button>${item.quote?`<q>${esc(item.quote)}</q>`:''}${handle}</div>`;
 }
 async function nbLoadAssets(root){for(const img of root.querySelectorAll('img[data-asset]')){const hash=img.dataset.asset;if(!nb.assets.has(hash))nb.assets.set(hash,window.appApi.notebookAssetGet(state.storageKey,hash).catch(()=>''));img.src=await nb.assets.get(hash);}}
 const nbPage=id=>nb.doc.pages.find(p=>p.id===id);
-// Every change records the previous pages, so undo restores exactly.
+// Every change records what it changed, so undo restores exactly. Only the pages a change touched are kept, each as
+// its fields with its strokes as the same stroke objects (a stroke is never changed in place, only replaced: no copy of
+// its points) and its items copied (a box is edited in place); a change that adds, removes or moves pages keeps every
+// page. A stroke drawn on a page full of writing costs a look at each stroke, not a copy of the notebook as text.
+const nbSnap=page=>({...page,strokes:page.strokes.slice(),items:page.items.map(i=>({...i}))});
+const nbThaw=nbSnap;
+const nbSameValue=(a,b)=>a===b||(typeof a==='object'&&typeof b==='object'&&a&&b&&JSON.stringify(a)===JSON.stringify(b));
+function nbSamePage(a,b){
+  for(const k of new Set([...Object.keys(a),...Object.keys(b)]))if(k!=='strokes'&&k!=='items'&&!nbSameValue(a[k],b[k]))return false;
+  if(a.strokes.length!==b.strokes.length||a.items.length!==b.items.length)return false;
+  for(let i=0;i<a.strokes.length;i++)if(a.strokes[i]!==b.strokes[i])return false;
+  for(let i=0;i<a.items.length;i++){const x=a.items[i],y=b.items[i];for(const k of new Set([...Object.keys(x),...Object.keys(y)]))if(!nbSameValue(x[k],y[k]))return false;}
+  return true;
+}
+// The pages as they are, and what changed from `before` (snapshots of every page): null when nothing did.
+function nbDiff(before){
+  const after=nb.doc.pages.map(nbSnap),order=a=>a.map(p=>p.id).join('\u0000');
+  if(order(before)!==order(after))return {pages:{before,after}};
+  const changed=[];for(let i=0;i<after.length;i++)if(!nbSamePage(before[i],after[i]))changed.push({before:before[i],after:after[i]});
+  return changed.length?{changed}:null;
+}
+// Puts one side of a change back: the whole page list, or the changed pages in their places.
+function nbApply(diff,side){
+  if(diff.pages){nb.doc.pages=diff.pages[side].map(nbThaw);return;}
+  for(const c of diff.changed){const i=nb.doc.pages.findIndex(p=>p.id===c[side].id);if(i>=0)nb.doc.pages[i]=nbThaw(c[side]);}
+}
 function nbChange(label,mutate,extra){
-  const before=JSON.stringify(nb.doc.pages);mutate();const grown=nb.doc.pages.filter(nbGrow),after=JSON.stringify(nb.doc.pages),id=nb.doc.id;
-  if(before===after)return false;
+  const before=nb.doc.pages.map(nbSnap);mutate();const grown=nb.doc.pages.filter(nbGrow),diff=nbDiff(before),id=nb.doc.id;
+  if(!diff)return false;
   // A change past what a page holds (as many strokes or items as a notebook file takes) is not kept: it would make
   // every later save fail. It is said instead, and the page is as it was.
   const over=nb.doc.pages.find(p=>p.strokes.length>NB_MAX_STROKES||p.items.length>NB_MAX_ITEMS);
-  if(over){const full=over.strokes.length>NB_MAX_STROKES;nb.doc.pages=JSON.parse(before);nbRender();toast(full?tr('한 쪽에는 필기를 {n}개까지 둘 수 있습니다. 다른 쪽에 이어 쓰세요.',{n:NB_MAX_STROKES.toLocaleString()}):tr('한 쪽에는 항목을 {n}개까지 둘 수 있습니다. 다른 쪽에 이어 넣으세요.',{n:NB_MAX_ITEMS.toLocaleString()}),6000);return false;}
+  if(over){const full=over.strokes.length>NB_MAX_STROKES;nbApply(diff,'before');nbRender();toast(full?tr('한 쪽에는 필기를 {n}개까지 둘 수 있습니다. 다른 쪽에 이어 쓰세요.',{n:NB_MAX_STROKES.toLocaleString()}):tr('한 쪽에는 항목을 {n}개까지 둘 수 있습니다. 다른 쪽에 이어 넣으세요.',{n:NB_MAX_ITEMS.toLocaleString()}),6000);return false;}
   // A whiteboard that grew takes its new height where it is (its items, pins and band follow); nothing on it is drawn
   // again, so a stroke started or a box being edited since goes on. The growth is part of the change (one undo).
   for(const page of grown)nbBoardResized(page);
   // extra: what the same step did elsewhere (ink that left a PDF for this page), undone and done again with it.
-  globalThis.appInk.record({custom:true,label,undo:()=>{if(nb.doc?.id!==id)return;extra?.undo();nb.sel=null;nb.doc.pages=JSON.parse(before);nbSave();nbRender();},redo:()=>{if(nb.doc?.id!==id)return;extra?.redo();nb.sel=null;nb.doc.pages=JSON.parse(after);nbSave();nbRender();}});
+  globalThis.appInk.record({custom:true,label,undo:()=>{if(nb.doc?.id!==id)return;extra?.undo();nb.sel=null;nbApply(diff,'before');nbSave();nbRender();},redo:()=>{if(nb.doc?.id!==id)return;extra?.redo();nb.sel=null;nbApply(diff,'after');nbSave();nbRender();}});
   nbSave();return true;
 }
+const NB_PDF_TEXT=2000; // a PDF page's text box (desktop/ink.cjs validStroke)
 // What a page holds (desktop/notebook.cjs validNotebook): past it a save would be refused.
 const NB_MAX_STROKES=20000,NB_MAX_ITEMS=2000;
 // How far down a page's items, strokes and memo pins reach (points).
@@ -130,7 +156,7 @@ function nbSave(now=false){nb.dirty=true;nb.saved=false;nb.status=tr('저장 중
 async function nbFlush(){
   clearTimeout(nb.timer);if(nb.saving)await nb.saving.catch(()=>{});if(!nb.dirty||!nb.doc)return;
   // Saved to the vault the notebook was opened from, even after another vault opened.
-  nbSyncMemos();nb.dirty=false;const id=nb.vault||state.storageKey,doc=JSON.parse(JSON.stringify(nb.doc));
+  nbSyncMemos();nb.dirty=false;const id=nb.vault||state.storageKey,doc=nb.doc; // sent as it is now: the call copies it at once
   nb.saving=window.appApi.notebookSave(id,doc).then(()=>{nb.status=nb.dirty?tr('저장 중…'):'';nb.saved=!nb.dirty;nbStatus();},error=>{if(id!==state.storageKey){nb.status=tr('이전 저장소가 닫혀 노트북 변경을 저장하지 못했습니다.');nbStatus();throw error;}nb.dirty=true;nb.status=tr('저장 실패: {error}',{error:shownError(error)});nbStatus();setTimeout(()=>nbFlush().catch(()=>{}),3000);throw error;}).finally(()=>{nb.saving=null;});
   return nb.saving;
 }
@@ -310,7 +336,9 @@ function nbMove(event){
     if(p.kind==='draw'&&e.shiftKey)p.ruler=true;
     if(p.ruler){globalThis.appInk.ruler(p.points,Math.round(x*100)/100,Math.round(y*100)/100,Math.max(0,Math.round(e.timeStamp-p.start)));continue;}
     // The partial eraser cuts out the points it touches; the rest stays.
-    if(p.kind==='erase'){const r=8/nbScale(p.el);for(const s of page.strokes){if(p.erased.has(s.id))continue;const reach=r+(s.tool==='highlighter'?s.width:s.width*1.6)/2;for(let i=0;i<s.points.length;i+=4)if(Math.hypot(s.points[i]-x,s.points[i+1]-y)<=reach){if(!p.partial){p.erased.add(s.id);break;}let cut=p.cut.get(s.id);if(!cut)p.cut.set(s.id,cut=new Set());cut.add(i);}}continue;}
+    // The eraser takes what its line passes over, not only the points a stroke was drawn through: a shape, a straight
+    // line or a straightened highlight has only its corners as points (as on PDF pages, appInk.strokeReach).
+    if(p.kind==='erase'){const r=8/nbScale(p.el),ink=globalThis.appInk;for(const s of page.strokes){if(p.erased.has(s.id))continue;if(!p.partial){if(ink.strokeReach(s,x,y,r))p.erased.add(s.id);continue;}const reach=r+(s.tool==='highlighter'?s.width:s.width*1.6)/2;const hits=ink.partialHits(s.points,x,y,reach);if(!hits.size)continue;let cut=p.cut.get(s.id);if(!cut)p.cut.set(s.id,cut=new Set());for(const i of hits)cut.add(i);}continue;}
     p.points.push(Math.round(x*100)/100,Math.round(y*100)/100,Math.round((e.pointerType==='pen'&&e.pressure>0?Math.min(1,e.pressure):.5)*1000)/1000,Math.max(0,Math.round(e.timeStamp-p.start)));
   }
   if(p.kind==='erase'){if(p.erased.size||p.cut.size)nbDrawPreview(p,page);return;}
@@ -367,12 +395,12 @@ function nbEnd(){
       page.strokes=page.strokes.filter(st=>!sel.strokes.includes(st.id));page.items=page.items.filter(i=>!sel.items.includes(i.id));});
     if(onto)nb.sel={...sel,pageId:onto.id};refresh();return;
   }
-  if(p.kind==='shape'){if(Math.hypot(p.last[0]-p.start[0],p.last[1]-p.start[1])<3){nbDrawPage(p.el);return;}nbChange('도형',()=>nbPage(pageId).strokes.push({id:nbId(),...nbShape(p)}));nbSave(true);nbDrawPage(p.el);return;} // i18n:keep — the undo label (not shown)
+  if(p.kind==='shape'){if(Math.hypot(p.last[0]-p.start[0],p.last[1]-p.start[1])<3){nbDrawPage(p.el);return;}nbChange('도형',()=>nbPage(pageId).strokes.push({id:nbId(),...nbShape(p)}));nbDrawPage(p.el);return;} // i18n:keep — the undo label (not shown)
   if(!p.points.length)return;const ink=globalThis.appInk;
   // Held still before lifting, a pen stroke becomes the shape it is close to
   // and a highlighter stroke a straight line, as on PDF pages.
   const held=ink.heldShape(p.tool,p.points,p.start);
-  nbChange(held?'도형':'필기',()=>nbPage(pageId).strokes.push({id:nbId(),tool:p.tool,color:ink.color[p.tool],width:ink.width[p.tool],points:held?held.points:p.points,...(held?{shape:held.shape}:{}),...(p.device?{device:p.device}:{})}));nbSave(true);nbDrawPage(p.el); // i18n:keep — the undo label (not shown)
+  nbChange(held?'도형':'필기',()=>nbPage(pageId).strokes.push({id:nbId(),tool:p.tool,color:ink.color[p.tool],width:ink.width[p.tool],points:held?held.points:p.points,...(held?{shape:held.shape}:{}),...(p.device?{device:p.device}:{})}));nbDrawPage(p.el); // i18n:keep — the undo label (not shown)
 }
 // A shape dragged on a notebook page: a pen stroke through its corners.
 function nbShape(p){const ink=globalThis.appInk;return {tool:'pen',shape:ink.shape,color:ink.color.pen,width:ink.width.pen,points:ink.shapePoints(ink.shape,p.start,p.shift?ink.constrain(ink.shape,p.start,p.last):p.last).flatMap(q=>[Math.round(q[0]*100)/100,Math.round(q[1]*100)/100,.5,0])};}
@@ -430,7 +458,11 @@ function nbForPdf(el,pdf,box,d,strokes,items){return globalThis.appInk.pdf.make(
 // Lets go of them over the PDF page: off the notebook page and onto that one, one step to undo. False when nothing went.
 function nbSendToPdf(el,pdf,box,d,strokeIds,itemIds){
   const page=nbPage(el.dataset.pageId);if(!page)return false;
-  const strokes=page.strokes.filter(st=>strokeIds.includes(st.id)),items=page.items.filter(i=>itemIds.includes(i.id)&&i.type==='text');if(!strokes.length&&!items.length)return false;
+  // A PDF page's text box holds at most NB_PDF_TEXT characters (desktop/ink.cjs): a longer box stays in the notebook,
+  // said so, and the rest goes (sending it would have the whole batch refused after the notebook let it go).
+  const strokes=page.strokes.filter(st=>strokeIds.includes(st.id)),texts=page.items.filter(i=>itemIds.includes(i.id)&&i.type==='text'),items=texts.filter(i=>String(i.text||'').length<=NB_PDF_TEXT);
+  if(items.length<texts.length)toast(tr('{n}자가 넘는 텍스트 상자는 PDF 쪽에 둘 수 없어 노트북에 남겼습니다.',{n:NB_PDF_TEXT.toLocaleString()}),6000);
+  if(!strokes.length&&!items.length)return false;
   const job=globalThis.appInk.pdf.job(pdf,nbForPdf(el,pdf,box,d,strokes,items)),gone=new Set([...strokes,...items].map(x=>x.id));
   if(nbChange('옮기기',()=>{page.strokes=page.strokes.filter(st=>!gone.has(st.id));page.items=page.items.filter(i=>!gone.has(i.id));},{undo:job.undo,redo:job.redo})!==true)return false; // i18n:keep — the undo label (not shown)
   job.run();return true;
@@ -481,7 +513,7 @@ function nbSelDuplicate(){
 function nbSelDelete(){const sel=nb.sel,el=sel&&nbPageEl(sel.pageId);if(!el)return;nbChange('삭제',()=>{const page=nbPage(sel.pageId);page.strokes=page.strokes.filter(st=>!sel.strokes.includes(st.id));page.items=page.items.filter(i=>!sel.items.includes(i.id));});nb.sel=null;nbRefreshPage(el);} // i18n:keep — the undo label (not shown)
 // With a selection holding strokes, a palette colour recolours them.
 const nbUseColorBase=inkUseColor;
-inkUseColor=function(color){const sel=nb.sel,el=sel&&nbPageEl(sel.pageId);if(el&&sel.strokes.length&&['lasso','hand','read'].includes(globalThis.appInk.tool)){nbChange('색',()=>{for(const st of nbPage(sel.pageId).strokes)if(sel.strokes.includes(st.id))st.color=color;});nbDrawPage(el);return;}nbUseColorBase(color);}; // i18n:keep — the undo label (not shown)
+inkUseColor=function(color){const sel=nb.sel,el=sel&&nbPageEl(sel.pageId);if(el&&sel.strokes.length&&['lasso','hand','read'].includes(globalThis.appInk.tool)){nbChange('색',()=>{const page=nbPage(sel.pageId);page.strokes=page.strokes.map(st=>sel.strokes.includes(st.id)?{...st,color}:st);});nbDrawPage(el);return;}nbUseColorBase(color);}; // i18n:keep — the undo label (not shown)
 // The page memo: typing goes into the text box under the pointer, or into a new one placed there.
 // The memo tool (Ctrl+7) pins a new memo where the page is pressed, as on the source pages, and opens it.
 function nbMemoAt(el,[x,y]){
@@ -695,14 +727,14 @@ function nbMemoCreate(){
   const key=newMemo();if(!key)return;refreshMemos();
   const id=nbId(),docId=nb.doc.id,title=memoTitle(key,nbMemos().findIndex(m=>m.key===key));
   // A whiteboard grows with the card as with anything placed (nbGrow), in the same undo step.
-  const before=JSON.stringify(nb.doc.pages);nbPage(pageId).items.push({id,type:'memo',x:50,y:nbFreeY(pageId,50,320,nbViewTop(pageId)+80),w:320,h:180,key,title:title.slice(0,200),text:''});nbGrow(nbPage(pageId));const after=JSON.stringify(nb.doc.pages);
+  const before=nb.doc.pages.map(nbSnap);nbPage(pageId).items.push({id,type:'memo',x:50,y:nbFreeY(pageId,50,320,nbViewTop(pageId)+80),w:320,h:180,key,title:title.slice(0,200),text:''});nbGrow(nbPage(pageId));const diff=nbDiff(before);
   // One Ctrl+Z takes the card off. A memo still empty then goes too (nothing was written in it); one written in stays in
   // the 메모 tab, as 페이지에서 빼기 leaves it.
   const emptyMemo=()=>!String(notes[key]??'').trim()&&!String(notes[key+TITLE]??'').trim();
   const label='메모'; // i18n:keep — the undo label (not shown)
-  globalThis.appInk.record({custom:true,label,undo:()=>{if(nb.doc?.id!==docId)return;nb.sel=null;nb.doc.pages=JSON.parse(before);nbSave();nbRender();
+  globalThis.appInk.record({custom:true,label,undo:()=>{if(nb.doc?.id!==docId)return;nb.sel=null;nbApply(diff,'before');nbSave();nbRender();
       if(emptyMemo()){delete notes[key];delete notes[key+TITLE];if(openMemoKey===key)openMemoKey=null;refreshMemos();desktopNotes().catch(()=>{});}},
-    redo:()=>{if(nb.doc?.id!==docId)return;if(!(key in notes))notes[key]='';nb.sel=null;nb.doc.pages=JSON.parse(after);nbSave();nbRender();refreshMemos();}});
+    redo:()=>{if(nb.doc?.id!==docId)return;if(!(key in notes))notes[key]='';nb.sel=null;nbApply(diff,'after');nbSave();nbRender();refreshMemos();}});
   nbSave();nbRender();nbMemoOpen(id);desktopNotes().catch(()=>{});
 }
 function nbEmbedMemo(key){const title=memoTitle(key,nbMemos().findIndex(m=>m.key===key)),pageId=nbTargetPage(),top=pageId?nbViewTop(pageId):0;nbAddItem({type:'memo',x:50,y:pageId?nbFreeY(pageId,50,320,top+80)-top:80,w:320,h:180,key,title:title.slice(0,200),text:String(notes[key]||'').slice(0,20000)});}
@@ -864,8 +896,8 @@ document.addEventListener('input',event=>{const area=event.target.closest('.nb-t
 // One editing of a box, from opening it to ending it, is one undo step: its text and every look chosen meanwhile, also
 // a colour of one's own picked in the system's colour dialog (which takes the focus from the box while it is open).
 let nbTextBefore=null;
-function nbTextStepStart(){if(!nbTextBefore&&nb.doc)nbTextBefore={id:nb.doc.id,pages:JSON.stringify(nb.doc.pages)};}
-function nbTextStepEnd(){const step=nbTextBefore;nbTextBefore=null;if(!step||nb.doc?.id!==step.id)return;const before=step.pages,after=JSON.stringify(nb.doc.pages),id=step.id;if(before!==after)globalThis.appInk.record({custom:true,label:'텍스트',undo:()=>{if(nb.doc?.id!==id)return;nb.doc.pages=JSON.parse(before);nbSave();nbRender();},redo:()=>{if(nb.doc?.id!==id)return;nb.doc.pages=JSON.parse(after);nbSave();nbRender();}});} // i18n:keep — the undo label (not shown)
+function nbTextStepStart(){if(!nbTextBefore&&nb.doc)nbTextBefore={id:nb.doc.id,pages:nb.doc.pages.map(nbSnap)};}
+function nbTextStepEnd(){const step=nbTextBefore;nbTextBefore=null;if(!step||nb.doc?.id!==step.id)return;const diff=nbDiff(step.pages),id=step.id;if(diff)globalThis.appInk.record({custom:true,label:'텍스트',undo:()=>{if(nb.doc?.id!==id)return;nbApply(diff,'before');nbSave();nbRender();},redo:()=>{if(nb.doc?.id!==id)return;nbApply(diff,'after');nbSave();nbRender();}});} // i18n:keep — the undo label (not shown)
 document.addEventListener('click',event=>{
   const action=event.target.closest('[data-nb-selection]');if(action){if(action.dataset.nbSelection==='delete')nbSelDelete();else nbSelDuplicate();return;}
   // As on PDF pages: the lasso, the hand and the select tool keep a selection; the drawing tools let go of it.

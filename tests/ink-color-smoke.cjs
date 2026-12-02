@@ -85,13 +85,16 @@ const root = path.resolve(__dirname, '..');
       const tail = await p.evaluate(() => { const pop = document.querySelector('.ink-color-panel').getBoundingClientRect(), plus = document.querySelector('.ink-toolbar [data-ink-add-color]').getBoundingClientRect(); return { below: pop.top >= plus.bottom, side: document.querySelector('.ink-color-panel').dataset.side }; });
       assert.deepEqual(tail, { below: true, side: 'below' }, `${tool}: under +`);
       if (photos && tool === 'pen') await p.screenshot({ path: path.join(photos, 'pen-colour-panel.png') });
-      // The highlighter: its four colours in the bar are the pastel ones; its panel's first row is the four it had before
-      // and a violet, its second row the four and an orange, and the violet of the example is in it too.
+      // The highlighter: its four colours in the bar are the pastel ones (the pink a lighter one since 1.1.9); its panel's
+      // first row is the four it had before and the orange, its second row the four and the purple (its pink until 1.1.9),
+      // and the violet of the example is in it too.
       if (tool === 'highlighter') {
-        assert.deepEqual(await bar.locator('.ink-colors [data-ink-color]:not([data-ink-custom])').evaluateAll(b => b.map(x => x.dataset.inkColor)), ['#fffc00', '#00f600', '#cc00ee', '#00f4f6']);
+        assert.deepEqual(await bar.locator('.ink-colors [data-ink-color]:not([data-ink-custom])').evaluateAll(b => b.map(x => x.dataset.inkColor)), ['#fffc00', '#00f600', '#ff3fbf', '#00f4f6']);
         const rows = await panel(p).locator('.ink-text-row').evaluateAll(r => r.map(row => [...row.querySelectorAll('[data-ink-swatch]')].map(b => b.dataset.inkSwatch)));
-        assert.deepEqual(rows[0], ['#fde047', '#4ade80', '#f472b6', '#60a5fa', '#c4b5fd'], 'the colours it had before, and a violet');
-        assert.deepEqual(rows[1], ['#fffc00', '#00f600', '#cc00ee', '#00f4f6', '#f1a118'], 'the four and the orange');
+        assert.deepEqual(rows[0], ['#fde047', '#4ade80', '#f472b6', '#60a5fa', '#f1a118'], 'the colours it had before, and the orange');
+        assert.deepEqual(rows[1], ['#fffc00', '#00f600', '#ff3fbf', '#00f4f6', '#cc00ee'], 'the four (the lighter pink third) and the purple fifth');
+        assert.equal(await panel(p).locator('[data-ink-swatch="#cc00ee"]').getAttribute('aria-label'), '형광펜 색 보라');
+        assert.equal(await panel(p).locator('[data-ink-swatch="#ff3fbf"]').getAttribute('aria-label'), '형광펜 색 분홍');
         assert.ok(rows.flat().includes('#1820e0'), 'the violet of the example');
         assert.ok(rows.slice(0, 4).every(r => r.length === 5), 'five in each row');
         if (photos) { await p.screenshot({ path: path.join(photos, 'highlighter-colour-panel.png') }); await bar.screenshot({ path: path.join(photos, 'highlighter-bar.png') }); }
@@ -146,7 +149,7 @@ const root = path.resolve(__dirname, '..');
     assert.deepEqual(await oldStroke(), ['#4ade80']);
     // The six colours of the example on white paper, laid as the highlighter lays them (multiply, the usual opacity): the
     // colour seen is the example's (each channel within 3).
-    const seen = { '#fffc00': '#fffea6', '#00f600': '#a6fca6', '#cc00ee': '#eda6f9', '#00f4f6': '#a6fbfc', '#f1a118': '#fadeae', '#1820e0': '#aeb1f4' };
+    const seen = { '#fffc00': '#fffea6', '#00f600': '#a6fca6', '#ff3fbf': '#ffbce9', '#cc00ee': '#eda6f9', '#00f4f6': '#a6fbfc', '#f1a118': '#fadeae', '#1820e0': '#aeb1f4' };
     const pixel = (x, y) => app.evaluate(async ({ BrowserWindow }, [px, py]) => { const w = BrowserWindow.getAllWindows().find(x => !x.isDestroyed()); const img = await w.webContents.capturePage({ x: Math.round(px), y: Math.round(py), width: 1, height: 1 }); const b = img.toBitmap(); return [b[2], b[1], b[0]]; }, [x, y]);
     const hex = rgb => '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join('');
     for (const [i, c] of Object.keys(seen).entries()) {

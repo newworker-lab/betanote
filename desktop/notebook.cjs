@@ -38,15 +38,30 @@ function validSource(s) { return s && Number.isSafeInteger(s.paperId) && typeof 
 // Pages are A4 by default; other paper sizes and pages taken from a PDF (its page size, drawn as the
 // page's background picture) are any size from 2 to about 28 inches a side.
 const validSize = v => Number.isFinite(v) && v >= 144 && v <= 2000;
+// A page's own fields (its items and strokes are checked one by one).
+function validPageShape(page) {
+  return !(!page || typeof page.id !== 'string' || !/^[-a-zA-Z0-9]{8,64}$/.test(page.id) || !TEMPLATES.includes(page.template) || !validSize(page.width) || !(page.board === undefined || page.board === true) || !(page.board ? num(page.height, 144, BOARD_MAX) : validSize(page.height)) || page.board && page.background !== undefined || page.background !== undefined && !/^[0-9a-f]{64}$/.test(page.background) || !Array.isArray(page.items) || page.items.length > 2000 || !Array.isArray(page.strokes) || page.strokes.length > 20000);
+}
 function validNotebook(n) {
   if (!n || typeof n.id !== 'string' || !/^[-a-f0-9]{36}$/.test(n.id) || typeof n.title !== 'string' || !n.title.trim() || n.title.length > 200 || !(n.paperId === null || Number.isSafeInteger(n.paperId)) || !Array.isArray(n.pages) || !n.pages.length || n.pages.length > 500) throw Error(tr('노트북 형식을 확인하세요.'));
   const ids = new Set();
   for (const page of n.pages) {
-    if (!page || typeof page.id !== 'string' || !/^[-a-zA-Z0-9]{8,64}$/.test(page.id) || ids.has(page.id) || !TEMPLATES.includes(page.template) || !validSize(page.width) || !(page.board === undefined || page.board === true) || !(page.board ? num(page.height, 144, BOARD_MAX) : validSize(page.height)) || page.board && page.background !== undefined || page.background !== undefined && !/^[0-9a-f]{64}$/.test(page.background) || !Array.isArray(page.items) || page.items.length > 2000 || !Array.isArray(page.strokes) || page.strokes.length > 20000) throw Error(tr('노트북 페이지를 확인하세요.'));
+    if (!validPageShape(page) || ids.has(page.id)) throw Error(tr('노트북 페이지를 확인하세요.'));
     ids.add(page.id);
     if (!page.items.every(item => validItem(item, page)) || !page.strokes.every(validStroke)) throw Error(tr('노트북 페이지 내용을 확인하세요.'));
   }
   return { id: n.id, title: n.title.trim(), paperId: n.paperId, createdAt: typeof n.createdAt === 'string' ? n.createdAt.slice(0, 40) : new Date().toISOString(), updatedAt: new Date().toISOString(), pages: n.pages.map(p => ({ id: p.id, template: p.template, width: p.width, height: p.height, ...(p.board ? { board: true } : {}), ...(p.background ? { background: p.background } : {}), items: p.items, strokes: p.strokes })) };
+}
+function readableNotebook(n) {
+  if (!n || typeof n.id !== 'string' || !/^[-a-f0-9]{36}$/.test(n.id) || !(n.paperId === null || Number.isSafeInteger(n.paperId)) || !Array.isArray(n.pages)) throw Error(tr('노트북 형식을 확인하세요.'));
+  const ids = new Set(), pages = [];
+  for (const page of n.pages.slice(0, 500)) {
+    if (!validPageShape(page) || ids.has(page.id)) continue;
+    ids.add(page.id); pages.push({ ...page, items: page.items.filter(item => validItem(item, page)), strokes: page.strokes.filter(validStroke) });
+  }
+  if (!pages.length) throw Error(tr('노트북 형식을 확인하세요.'));
+  const title = typeof n.title === 'string' && n.title.trim() ? n.title.trim().slice(0, 200) : tr('노트북');
+  return { ...n, title, pages };
 }
 class NotebookStore extends KeyedQueue {
   constructor(library) { super(); this.library = library; }
@@ -63,7 +78,9 @@ class NotebookStore extends KeyedQueue {
     }
     return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
-  async get(id) { if (!/^[-a-f0-9]{36}$/.test(id)) throw Error(tr('노트북을 찾을 수 없습니다.')); const n = await readJson(path.join(await this.dir(), id + '.json'), null); if (!n || n.trashedAt) throw Error(tr('노트북을 찾을 수 없습니다.')); return n; }
+  // A notebook is checked as it is read, not only as it is saved: a synced folder can bring a file another PC (or
+  // someone else) wrote. Pages, items and strokes not in shape are left out (saving them would be refused anyway).
+  async get(id) { if (!/^[-a-f0-9]{36}$/.test(id)) throw Error(tr('노트북을 찾을 수 없습니다.')); const n = await readJson(path.join(await this.dir(), id + '.json'), null); if (!n || n.trashedAt) throw Error(tr('노트북을 찾을 수 없습니다.')); return readableNotebook(n); }
   async create(title, paperId = null) {
     if (paperId !== null) this.library.paper(paperId);
     const notebook = validNotebook({ id: crypto.randomUUID(), title: String(title || '').trim() || tr('노트북'), paperId, pages: [{ id: crypto.randomUUID(), template: 'lined', ...A4, items: [], strokes: [] }] });
@@ -193,7 +210,7 @@ async function notebookHtml(notebook, asset) {
     const background = page.background ? `<img class="bg" src="${await asset(page.background)}" alt="">` : '';
     pages.push(`<section class="page" style="page:${size};width:${page.width}pt;height:${page.height}pt">${background}${templateSvg(page)}${await itemsHtml(page.items)}${strokeSvg(page.strokes, page)}</section>`);
   }
-  return `<!doctype html><html lang="${uiLanguage()}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src file:; style-src 'unsafe-inline'"><style>@page{size:A4;margin:0}${[...sizes].map(([name, p]) => `@page ${name}{size:${p.width}pt ${p.height}pt;margin:0}`).join('')}body{margin:0;font-family:'Noto Sans KR',sans-serif;color:#111}.page{position:relative;overflow:hidden;break-after:page}.page:last-child{break-after:auto}.tpl,.ink,.bg{position:absolute;left:0;top:0;width:100%;height:100%}.slice{position:absolute;left:0;top:0;width:100%;overflow:hidden}.bg{object-fit:fill}.ink{z-index:2}.text,figure,.source{position:absolute;margin:0;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.4}figure img{width:100%;height:calc(100% - 14pt);object-fit:contain}figcaption,.source{font-size:9pt;color:#334155}.source{border:1px solid #93c5fd;border-radius:4pt;padding:4pt;background:#eff6ff}.source q{display:block;margin-top:2pt}</style></head><body>${pages.join('')}</body></html>`;
+  return `<!doctype html><html lang="${uiLanguage()}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src 'self'; style-src 'unsafe-inline'"><style>@page{size:A4;margin:0}${[...sizes].map(([name, p]) => `@page ${name}{size:${p.width}pt ${p.height}pt;margin:0}`).join('')}body{margin:0;font-family:'Noto Sans KR',sans-serif;color:#111}.page{position:relative;overflow:hidden;break-after:page}.page:last-child{break-after:auto}.tpl,.ink,.bg{position:absolute;left:0;top:0;width:100%;height:100%}.slice{position:absolute;left:0;top:0;width:100%;overflow:hidden}.bg{object-fit:fill}.ink{z-index:2}.text,figure,.source{position:absolute;margin:0;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.4}figure img{width:100%;height:calc(100% - 14pt);object-fit:contain}figcaption,.source{font-size:9pt;color:#334155}.source{border:1px solid #93c5fd;border-radius:4pt;padding:4pt;background:#eff6ff}.source q{display:block;margin-top:2pt}</style></head><body>${pages.join('')}</body></html>`;
 }
 // Paper notes as Markdown: bibliography, summary, memo and annotations with
 // their pages, so the source stays identifiable outside the app.

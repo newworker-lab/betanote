@@ -130,3 +130,29 @@ test('the PDFs an entry names are read as each reference manager writes them',()
  assert.deepEqual(ris.records[0].files,['file:///home/me/a.pdf','internal-pdf://123/b.pdf']);assert.equal(ris.report.attachments,2);
  assert.equal(parseBibliography('TY  - JOUR\nTI  - T\nER  -\n','a.ris').records[0].files,undefined);
 });
+test('a DOI read in the text is the paper\'s only when its record has the paper\'s title',()=>{
+ const {titleCovered}=require('../desktop/bibliography.cjs');
+ assert.equal(titleCovered('Growth Curves of Fed-Batch Cultures',['Growth curves of fed-batch cultures Min Park, Seoul']),true,'the largest line runs on into the authors');
+ assert.equal(titleCovered('Attention Is All You Need',['Efficient Transformers: A Survey','']),false,'a cited paper\'s title');
+ assert.equal(titleCovered('Attention Is All You Need',['',null]),false);
+});
+test('BibTeX: an entry that cannot be read is skipped by its key; long fields are shortened; DBLP and Korean keys stay; "others" is et al.',()=>{
+ const bib=`@article{DBLP:journals/corr/VaswaniSPUJGKP17,
+  title={Attention Is All You Need}, author={Vaswani, Ashish and Shazeer, Noam and others}, year={2017}, keywords={${'x'.repeat(70)}, transformers}
+}
+@article{broken2020,
+  title={An entry with a brace left open, author={Kim, A},
+}
+@article{한국2021,
+  title={한국어 논문}, author={홍길동}, year={2021}, abstract={${'a'.repeat(25000)}}
+}`;
+ const {records,report}=parseBibTeX(bib);
+ assert.deepEqual(records.map(r=>r.citekey),['DBLP:journals/corr/VaswaniSPUJGKP17','한국2021']);
+ assert.equal(records[0].authors,'Ashish Vaswani; Noam Shazeer','"and others" is not an author');
+ assert.deepEqual(records[0].tags,['transformers']); assert.equal(records[1].abstract.length,20000);
+ assert.deepEqual(report.skipped.map(s=>s.reason),['구문 오류: broken2020']);
+ assert.ok(report.unsupported['60자가 넘는 키워드']&&report.unsupported['잘라서 가져온 필드']);
+ // More entries than one import takes: the first ones come, the rest are listed as left out.
+ const many=Array.from({length:5003},(_,i)=>`@misc{k${i},title={T ${i}}}`).join('\n'),big=parseBibTeX(many);
+ assert.equal(big.records.length,5000); assert.equal(big.report.skipped.length,3);
+});

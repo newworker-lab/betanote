@@ -142,6 +142,13 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     await p.mouse.move(...at(.5, .68)); await p.mouse.down(); await p.mouse.move(...at(.5, .72), { steps: 4 }); await p.mouse.up(); await saved();
     const after = await nbStrokes(); assert.equal(after.length, 3, 'the line is cut in two'); assert.ok(!after.some(s => s.id === cut.id));
     assert.doesNotMatch(await p.locator('.nb-status').textContent(), /실패/);
+    // A straight line has only its two ends as points: either eraser takes it where it crosses its middle.
+    const straight = id => p.evaluate(id => { const page = nb.doc.pages[0]; nbChange('필기', () => page.strokes.push({ id, tool: 'pen', color: '#111827', width: 1.5, points: [page.width * .2, page.height * .85, .5, 0, page.width * .8, page.height * .85, .5, 10] })); nbDrawPage(document.querySelector('.nb-page')); }, id);
+    await straight('straight-1'); await p.mouse.move(...at(.5, .84)); await p.mouse.down(); await p.mouse.move(...at(.5, .86), { steps: 4 }); await p.mouse.up();
+    await p.waitForFunction(() => !nb.doc.pages[0].strokes.some(s => s.id === 'straight-1'));
+    await p.locator('[data-ink-tool="eraser"]').click(); await p.locator('[data-ink-pick="eraser"][data-value="stroke"]').click();
+    await straight('straight-2'); await p.mouse.move(...at(.5, .84)); await p.mouse.down(); await p.mouse.move(...at(.5, .86), { steps: 4 }); await p.mouse.up();
+    await p.waitForFunction(() => !nb.doc.pages[0].strokes.some(s => s.id === 'straight-2')); await saved();
     await p.locator('[data-ink-tool="read"]').click();
 
     // Text box, source card from the visible page and selection, figure excerpt.
@@ -176,7 +183,9 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     // The same format bar as on PDF pages: colour panel, size, B / I / U, alignment, lists.
     const boxNode = p.locator(`.nb-text[data-item-id="${afterMove.id}"]`); await boxNode.dblclick(); await p.locator('.ink-text-bar').waitFor(); assert.equal(await boxNode.evaluate(n => n.classList.contains('editing')), true);
     assert.equal(await p.locator('.nb-text-bar').count(), 0, 'no separate notebook bar');
-    await p.locator('.ink-text-bar [data-tb="bold"]').click(); await p.locator('.ink-text-bar [data-tb="size"]').selectOption('20');
+    // The size from the bar's list (▾): the same bar as on PDF pages.
+    await p.locator('.ink-text-bar [data-tb="bold"]').click(); await p.locator('.ink-text-bar [data-tb="sizes"]').click(); await p.locator('.ink-text-pop [data-tb-size="20"]').click();
+    assert.equal(await p.locator('.ink-text-bar [data-tb="size"]').inputValue(), '20'); assert.equal(await p.locator('.ink-text-pop').count(), 0, 'the list closes once a size is chosen');
     await p.locator('.ink-text-bar [data-tb="color"]').click(); await p.locator('.ink-text-pop').filter({ hasText: '텍스트 색상' }).waitFor(); assert.equal(await p.locator('.ink-text-pop .ink-text-row.pen [data-tb-color]').count() >= 4, true, 'pen colours in the notebook panel too'); await p.locator('.ink-text-pop [data-tb-color="#9f1239"]').click(); await p.locator('.ink-text-pop').waitFor({ state: 'detached' });
     await p.locator('.ink-text-bar [data-tb="align"]').click(); assert.ok(await boxNode.locator('textarea').evaluate(a => a === document.activeElement), 'the text keeps its focus');
     await p.keyboard.press('ControlOrMeta+i');

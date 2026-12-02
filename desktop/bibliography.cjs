@@ -4,6 +4,10 @@ const {tr}=require('../core/i18n.js');
 // only when its source states them (RIS "Family, Given", BibTeX, CSL, Crossref).
 const TYPES={'article-journal':'학술지 논문','paper-conference':'학회 논문','book':'책','chapter':'책의 장','thesis':'학위논문','report':'보고서','webpage':'웹페이지','preprint':'프리프린트','other':'기타'}; // i18n:keep — only the keys are read
 const FIELDS=['abstract','date','volume','issue','pages','publisher','place','isbn','issn','url','accessed','citekey'];
+// A cite key: letters of any language, digits and _ : . - / + (DBLP's keys hold "/", a Korean bibliography Korean).
+const CITEKEY=/^[\p{L}\p{N}_:.\-\/+]{1,100}$/u;
+// What one import takes: entries and the file's size (a Zotero library export passes the old 1,000 and 2 MB easily).
+const IMPORT_LIMIT=5000,IMPORT_BYTES=2e7;
 const LIMITS={abstract:20000,url:2000};
 const plain=value=>String(value??'').replace(/[\r\n]+/g,' ').trim();
 
@@ -41,7 +45,7 @@ function bibliographyPatch(patch){
   if(typeof patch[key]!=='string'||patch[key].length>(LIMITS[key]||1000))throw Error(tr('서지정보를 확인하세요.'));
   out[key]=key==='abstract'?patch[key].trim():plain(patch[key]);
  }
- if(out.citekey&&!/^[A-Za-z0-9_:.\-]{1,100}$/.test(out.citekey))throw Error(tr('인용 키는 영문·숫자·_:.- 로 입력하세요.'));
+ if(out.citekey&&!CITEKEY.test(out.citekey))throw Error(tr('인용 키는 글자·숫자와 _:.-/+ 로 입력하세요.'));
  for(const key of ['date','accessed'])if(out[key]&&!/^\d{4}(-\d{2}(-\d{2})?)?$/.test(out[key]))throw Error(tr('날짜는 YYYY, YYYY-MM 또는 YYYY-MM-DD로 입력하세요.'));
  return out;
 }
@@ -73,6 +77,12 @@ function titleSimilarity(a,b){
  const pool=new Map();for(const w of y)pool.set(w,(pool.get(w)||0)+1);
  let shared=0;for(const w of x)if(pool.get(w)){shared++;pool.set(w,pool.get(w)-1);}
  return 2*shared/(x.length+y.length);
+}
+// Whether a record's title is the PDF's: most of its words (60%) are in one of the titles read from the PDF (the
+// largest type on page 1, which may run on into an author line or a DOI, or its metadata title).
+function titleCovered(title,candidates){
+ const words=titleWords(title);if(words.length<2)return false;
+ return (candidates||[]).some(c=>{const have=new Set(titleWords(c));return have.size>=2&&words.filter(w=>have.has(w)).length>=Math.ceil(words.length*.6);});
 }
 // A Crossref search result is taken only when its title is nearly the PDF's
 // (and its year, when the PDF states one, is within a year).
@@ -171,10 +181,15 @@ const fileLinks=list=>list.map(v=>String(v).trim()).filter(v=>v&&v.length<=2000)
 // Every importer returns records plus what it could not carry over.
 function report(){return {skipped:[],unsupported:{},attachments:0};}
 const note=(r,field)=>{r.unsupported[field]=(r.unsupported[field]||0)+1;};
+// An entry too long for a field is shortened (and a keyword over 60 characters left out), said in the report, instead
+// of refusing the whole file; entries past IMPORT_LIMIT are listed as left out.
 function finish(records,r){
- if(!records.length||records.length>1000)throw Error(records.length?tr('한 번에 1000개 이하의 항목을 가져오세요.'):tr('가져올 수 있는 서지 항목이 없습니다.'));
+ if(!records.length)throw Error(tr('가져올 수 있는 서지 항목이 없습니다.'));
+ if(records.length>IMPORT_LIMIT){for(let n=IMPORT_LIMIT;n<records.length;n++)r.skipped.push({index:n+1,reason:tr('한 번에 {n}개까지 가져옵니다',{n:IMPORT_LIMIT.toLocaleString('en-US')})});records=records.slice(0,IMPORT_LIMIT);}
  for(const record of records){
-  if(Object.values(record).some(v=>typeof v==='string'&&v.length>(v===record.abstract?20000:1000))||record.tags.length>100||record.tags.some(t=>t.length>60))throw Error(tr('서지 필드가 너무 깁니다.'));
+  for(const [key,v] of Object.entries(record)){const limit=key==='abstract'?20000:key==='citekey'?100:1000;if(typeof v==='string'&&v.length>limit){record[key]=v.slice(0,limit);note(r,tr('잘라서 가져온 필드'));}}
+  if(record.tags.some(t=>t.length>60)){record.tags=record.tags.filter(t=>t.length<=60);note(r,tr('60자가 넘는 키워드'));}
+  if(record.tags.length>100){record.tags=record.tags.slice(0,100);note(r,tr('100개가 넘는 키워드'));}
   Object.assign(record,bibliographyPatch(Object.fromEntries(Object.entries(record).filter(([k])=>k==='type'||k==='creators'||FIELDS.includes(k)))));
   if(record.doi){try{record.doi=normalizeDOI(record.doi);}catch{note(r,tr('DOI 형식 오류'));record.doi='';}}
  }
@@ -182,11 +197,11 @@ function finish(records,r){
 }
 function record(fields){
  const creators=(fields.creators||[]).slice(0,500),date=plain(fields.date);
- return {type:fields.type||'article-journal',title:plain(fields.title),authors:creatorsText(creators).slice(0,1000)||'저자 미입력',creators,year:(/\d{4}/.exec(date)||/\d{4}/.exec(plain(fields.year))||['—'])[0],date:/^\d{4}(-\d{2}(-\d{2})?)?$/.test(date)?date:'',journal:plain(fields.journal),volume:plain(fields.volume),issue:plain(fields.issue),pages:plain(fields.pages),publisher:plain(fields.publisher),place:plain(fields.place),isbn:plain(fields.isbn),issn:plain(fields.issn),url:plain(fields.url),accessed:/^\d{4}(-\d{2}(-\d{2})?)?$/.test(plain(fields.accessed))?plain(fields.accessed):'',abstract:String(fields.abstract||'').trim(),doi:plain(fields.doi),citekey:/^[A-Za-z0-9_:.\-]{1,100}$/.test(plain(fields.citekey))?plain(fields.citekey):'',tags:(fields.tags||[]).map(plain).filter(Boolean),...(fields.files?.length?{files:fields.files}:{})}; // i18n:keep — the stored value for no author
+ return {type:fields.type||'article-journal',title:plain(fields.title),authors:creatorsText(creators).slice(0,1000)||'저자 미입력',creators,year:(/\d{4}/.exec(date)||/\d{4}/.exec(plain(fields.year))||['—'])[0],date:/^\d{4}(-\d{2}(-\d{2})?)?$/.test(date)?date:'',journal:plain(fields.journal),volume:plain(fields.volume),issue:plain(fields.issue),pages:plain(fields.pages),publisher:plain(fields.publisher),place:plain(fields.place),isbn:plain(fields.isbn),issn:plain(fields.issn),url:plain(fields.url),accessed:/^\d{4}(-\d{2}(-\d{2})?)?$/.test(plain(fields.accessed))?plain(fields.accessed):'',abstract:String(fields.abstract||'').trim(),doi:plain(fields.doi),citekey:CITEKEY.test(plain(fields.citekey))?plain(fields.citekey):'',tags:(fields.tags||[]).map(plain).filter(Boolean),...(fields.files?.length?{files:fields.files}:{})}; // i18n:keep — the stored value for no author
 }
 const risDate=value=>{const m=/^(\d{4})(?:[\/-](\d{1,2})?(?:[\/-](\d{1,2})?)?)?/.exec(plain(value));return m?[m[1],m[2]&&m[2].padStart(2,'0'),m[2]&&m[3]&&m[3].padStart(2,'0')].filter(Boolean).join('-'):'';};
 function parseRIS(text,{withReport=false}={}){
- if(typeof text!=='string'||text.length>2e6)throw Error(tr('2MB 이하의 RIS 파일을 선택하세요.'));
+ if(typeof text!=='string'||text.length>IMPORT_BYTES)throw Error(tr('20MB 이하의 RIS 파일을 선택하세요.'));
  const records=[],r=report();let fields=null,last=null,type='';
  const used=new Set(['TY','ER','TI','T1','AU','A1','PY','Y1','DA','JO','JF','T2','JA','J2','BT','DO','KW','VL','IS','SP','EP','PB','CY','SN','UR','Y2','AB','N2','ID','L1','L4']);
  for(const line of text.replace(/^\uFEFF/,'').split(/\r?\n/)){
@@ -219,7 +234,8 @@ function bibNames(value){
  const names=[];let depth=0,start=0;
  for(let i=0;i<value.length;i++){const c=value[i];if(c==='{')depth++;else if(c==='}')depth--;else if(!depth&&/\s/.test(c)&&value.slice(i).match(/^\s+and\s+/i)){names.push(value.slice(start,i));const skip=value.slice(i).match(/^\s+and\s+/i)[0].length;i+=skip-1;start=i+1;}}
  names.push(value.slice(start));
- return names.map(n=>n.trim()).filter(Boolean).map(name=>{
+ // "and others" is BibTeX's "et al.": no author of that name.
+ return names.map(n=>n.trim()).filter(n=>n&&!/^others$/i.test(n)).map(name=>{
   if(/^\{[^{}]*\}$/.test(name))return {literal:latexText(name)};
   const parts=[];depth=0;let from=0;for(let i=0;i<name.length;i++){if(name[i]==='{')depth++;else if(name[i]==='}')depth--;else if(name[i]===','&&!depth){parts.push(name.slice(from,i));from=i+1;}}parts.push(name.slice(from));
   if(parts.length>=2)return {family:latexText(parts[0]),...(latexText(parts.at(-1))?{given:latexText(parts.at(-1))}:{})};
@@ -229,7 +245,7 @@ function bibNames(value){
  });
 }
 function parseBibTeX(text){
- if(typeof text!=='string'||text.length>2e6)throw Error(tr('2MB 이하의 BibTeX 파일을 선택하세요.'));
+ if(typeof text!=='string'||text.length>IMPORT_BYTES)throw Error(tr('20MB 이하의 BibTeX 파일을 선택하세요.'));
  const records=[],r=report(),strings={jan:'01',feb:'02',mar:'03',apr:'04',may:'05',jun:'06',jul:'07',aug:'08',sep:'09',oct:'10',nov:'11',dec:'12'};let i=0;
  const fail=()=>{throw Error(tr('BibTeX 구문을 확인하세요.'));};
  const space=()=>{while(i<text.length&&/\s/.test(text[i]))i++;};
@@ -242,9 +258,16 @@ function parseBibTeX(text){
   const open=text[i];if(open!=='{'&&open!=='(')continue;const close=open==='{'?'}':')';i++;
   if(kind==='comment'||kind==='preamble'){i--;if(open==='{')braced();else{const end=text.indexOf(')',i);i=end<0?text.length:end+1;}continue;}
   if(kind==='string'){space();const name=/^[A-Za-z0-9_:.\-]+/.exec(text.slice(i))?.[0];if(!name)fail();i+=name.length;space();if(text[i++]!=='=')fail();strings[name.toLowerCase()]=value();if(text[i]===close)i++;continue;}
+  // An entry that cannot be read (a brace left open, a field without "=") is skipped with its key, and reading goes on
+  // at the next entry (an @ at the start of a line), instead of refusing the whole file.
   const key=/^[^,\s]+/.exec(text.slice(i))?.[0]||'';i+=key.length;space();const fields={};
-  while(text[i]===','){i++;space();if(text[i]===close)break;const name=/^[A-Za-z0-9_:.\-]+/.exec(text.slice(i))?.[0];if(!name)fail();i+=name.length;space();if(text[i++]!=='=')fail();fields[name.toLowerCase()]=value();}
-  space();if(text[i]!==close)fail();i++;
+  try{
+   while(text[i]===','){i++;space();if(text[i]===close)break;const name=/^[A-Za-z0-9_:.\-]+/.exec(text.slice(i))?.[0];if(!name)fail();i+=name.length;space();if(text[i++]!=='=')fail();fields[name.toLowerCase()]=value();}
+   space();if(text[i]!==close)fail();i++;
+  }catch{
+   r.skipped.push({index:records.length+r.skipped.length+1,reason:key?tr('구문 오류: {key}',{key:key.slice(0,100)}):tr('구문 오류'),syntax:true});
+   const next=text.slice(at+1).search(/\n[ \t]*@/);i=next<0?text.length:at+1+next+1;continue;
+  }
   const get=(...names)=>{for(const n of names)if(fields[n])return latexText(fields[n]);return '';};
   if(!get('title')){r.skipped.push({index:records.length+r.skipped.length+1,reason:tr('제목 없음')});continue;}
   const known=['title','author','editor','year','date','month','journal','journaltitle','booktitle','volume','number','issue','pages','publisher','school','institution','organization','address','location','isbn','issn','doi','url','urldate','abstract','keywords','note','file'];
@@ -255,10 +278,12 @@ function parseBibTeX(text){
   const accessed=get('urldate')||(/accessed\s+(\d{4}-\d{2}-\d{2})/i.exec(get('note'))||[])[1]||'';
   records.push(record({type:BIB_IN[kind]||'other',title:get('title'),creators:fields.author?bibNames(fields.author):[],date,year,journal:get('journal','journaltitle','booktitle'),volume:get('volume'),issue:get('number','issue'),pages:get('pages'),publisher:get('publisher','school','institution','organization'),place:get('address','location'),isbn:get('isbn'),issn:get('issn'),doi:get('doi'),url:get('url'),accessed,abstract:get('abstract'),citekey:key,tags:get('keywords').split(/[,;]/).map(t=>t.trim()).filter(Boolean),files}));
  }
+ // Nothing could be read at all: the file's own problem is told, not "no entries".
+ if(!records.length&&r.skipped.some(x=>x.syntax))fail();
  return finish(records,r);
 }
 function parseCSL(text){
- if(typeof text!=='string'||text.length>5e6)throw Error(tr('5MB 이하의 CSL JSON 파일을 선택하세요.'));
+ if(typeof text!=='string'||text.length>IMPORT_BYTES)throw Error(tr('20MB 이하의 CSL JSON 파일을 선택하세요.'));
  let items;try{items=JSON.parse(text);}catch{throw Error(tr('CSL JSON 형식을 확인하세요.'));}
  if(!Array.isArray(items))items=items?.items;if(!Array.isArray(items))throw Error(tr('CSL JSON 항목 배열을 찾지 못했습니다.'));
  const records=[],r=report(),known=new Set(['id','type','title','author','issued','container-title','volume','issue','page','publisher','publisher-place','ISBN','ISSN','DOI','URL','accessed','abstract','keyword']);
@@ -338,4 +363,4 @@ function referenceList(papers,style){
  const groups=new Map();for(const p of sorted){const k=key(p)+'|'+yearOf(p);groups.set(k,[...(groups.get(k)||[]),p]);}
  return sorted.map(p=>{const group=groups.get(key(p)+'|'+yearOf(p)),suffix=group.length>1?String.fromCharCode(97+group.indexOf(p)):'';return {...apaReference(p,suffix),id:p.id,suffix};});
 }
-module.exports={TYPES,FIELDS,normalizeDOI,crossrefMetadata,dataciteMetadata,titleSimilarity,bestTitleMatch,pdfOwnMetadata,compareMetadata,fileNameFor,bibliographyPatch,creatorsOf,creatorsText,parseCreatorLines,creatorLines,citekeyOf,exportBibliography,cslItem,parseRIS,parseBibTeX,parseCSL,parseBibliography,apaReference,vancouverReference,inTextCitation,referenceList};
+module.exports={TYPES,FIELDS,titleCovered,normalizeDOI,crossrefMetadata,dataciteMetadata,titleSimilarity,bestTitleMatch,pdfOwnMetadata,compareMetadata,fileNameFor,bibliographyPatch,creatorsOf,creatorsText,parseCreatorLines,creatorLines,citekeyOf,exportBibliography,cslItem,parseRIS,parseBibTeX,parseCSL,parseBibliography,apaReference,vancouverReference,inTextCitation,referenceList};

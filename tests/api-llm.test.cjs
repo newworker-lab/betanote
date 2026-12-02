@@ -100,6 +100,13 @@ test('Claude: models with output limits and image support, streamed reply throug
  assert.equal(sent.headers['x-api-key'],'sk-ant-good');assert.ok(sent.headers['anthropic-version']);assert.equal(sent.path,'/v1/messages');assert.ok(!sent.url.includes('beta'));
  assert.equal(sent.body.model,'claude-haiku-5-5');assert.equal(sent.body.stream,true);assert.equal(sent.body.max_tokens,32000);assert.match(sent.body.system,/Korean/);assert.equal(sent.body.temperature,undefined);
  await client.respond('claude-text',[{role:'user',content:'x'}],'I');assert.equal(s.requests.at(-1).body.max_tokens,4096,'never above the model output limit');
+ // A paper asked about again: its part of the first message is marked for the prompt cache; the text stays the same.
+ await client.respond('claude-haiku-5-5',[{role:'user',content:'{"paper":1,"question":"q"}'}],'I',undefined,undefined,{json:true,cachePrefix:11});
+ assert.deepEqual(s.requests.at(-1).body.messages[0].content,[{type:'text',text:'{"paper":1,',cache_control:{type:'ephemeral'}},{type:'text',text:'"question":"q"}'}]);
+ await client.respond('claude-haiku-5-5',[{role:'user',content:'short'}],'I',undefined,undefined,{cachePrefix:99});assert.equal(s.requests.at(-1).body.messages[0].content,'short','nothing to mark: sent as before');
+ // The paper as a message of its own (its pages' pictures and text): the end of that message is marked.
+ await client.respond('claude-haiku-5-5',[client.imageMessage('{"paper":1}',['data:image/png;base64,QUJD']),{role:'user',content:'{"question":"q"}'}],'I',undefined,undefined,{json:true,cacheFirst:true});
+ const pair=s.requests.at(-1).body.messages;assert.deepEqual(pair[0].content.at(-1),{type:'text',text:'{"paper":1}',cache_control:{type:'ephemeral'}});assert.equal(pair[0].content[0].cache_control,undefined);assert.equal(pair[1].content,'{"question":"q"}');
  await client.explainFigure('claude-haiku-5-5','data:image/png;base64,QUJD',{page:1},undefined).catch(()=>{});
  const figureKo=JSON.stringify(s.requests.at(-1).body);assert.ok(figureKo.includes('Explain the selected research figure in Korean.'),'Korean by default');
  await client.explainFigure('claude-haiku-5-5','data:image/png;base64,QUJD',{page:1},undefined,'fr').catch(()=>{});assert.ok(JSON.stringify(s.requests.at(-1).body).includes('Explain the selected research figure in French.'),'the answer language');
@@ -141,6 +148,9 @@ test('Gemini: paged model list, JSON replies on request, thinking left out, bloc
  const figureKo=JSON.stringify(s.requests.at(-1).body);assert.ok(figureKo.includes('Explain the selected research figure in Korean.'),'Korean by default');
  await client.explainFigure('gemini-2.5-flash','data:image/png;base64,QUJD',{page:1},undefined,'fr').catch(()=>{});assert.ok(JSON.stringify(s.requests.at(-1).body).includes('Explain the selected research figure in French.'),'the answer language');
  sent=s.requests.at(-1);assert.deepEqual(sent.body.contents[0].parts[1],{inlineData:{mimeType:'image/png',data:'QUJD'}});assert.equal(sent.body.generationConfig,undefined);
+ // A question asked after its paper's own message (text and page pictures) goes as one turn, the parts in order.
+ await client.respond('gemini-2.5-flash',[client.imageMessage('paper',['data:image/png;base64,QUJD']),{role:'user',content:'question'}],'I').catch(()=>{});
+ assert.deepEqual(s.requests.at(-1).body.contents,[{role:'user',parts:[{text:'paper'},{inlineData:{mimeType:'image/png',data:'QUJD'}},{text:'question'}]}]);
  for(const [m,pattern] of [['blocked',/PROHIBITED_CONTENT/],['safety',/RECITATION/],['cut',/출력 길이 한도/]]){mode=m;await assert.rejects(client.respond('gemini-2.5-flash',[{role:'user',content:'x'}],'I'),pattern);}
  mode='limit';await assert.rejects(client.respond('gemini-2.5-flash',[{role:'user',content:'x'}],'I'),e=>e.status===429&&e.retryAfterMs===4000);
 });

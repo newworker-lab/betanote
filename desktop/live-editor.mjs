@@ -45,6 +45,17 @@ class ListWidget extends WidgetType {
   }
   ignoreEvent() { return false; }
 }
+// A table or a code block, drawn by the reading view's renderer (markdown.js, given as renderBlock) as it shows there.
+class BlockWidget extends WidgetType {
+  constructor(kind, text, render) { super(); this.kind = kind; this.text = text; this.render = render; }
+  eq(other) { return other.kind === this.kind && other.text === this.text; }
+  toDOM() {
+    const box = document.createElement('div'); box.className = `md cm-md-block cm-md-${this.kind}`;
+    if (this.render) box.innerHTML = this.render(this.text); else { const pre = document.createElement('pre'); pre.textContent = this.text; box.append(pre); }
+    return box;
+  }
+  ignoreEvent() { return false; }
+}
 const hidden = Decoration.replace({});
 // Enter in a list item starts the next item: the same indent and bullet, the next number (those after follow on), an
 // open box for a to-do. On an empty item it ends the list (an indented one comes out a level). One transaction, so one
@@ -90,16 +101,25 @@ const listAfterBreak = EditorState.transactionFilter.of(tr => {
 const focusSet = StateEffect.define();
 const focusField = StateField.define({ create: () => false, update: (value, tr) => { for (const e of tr.effects) if (e.is(focusSet)) value = e.value; return value; } });
 // A picture, a source head or a $$ block at the very end: a cursor put at the end would sit on it and show its source.
-const endsInBlock = state => scan(state.doc.toString()).some(m => ['image', 'source', 'mathBlock'].includes(m.kind) && m.to === state.doc.length);
+// What the scan found in a text, kept per document (a document is unchanged until it is edited): moving the cursor
+// does not read the memo again.
+const scans = new WeakMap();
+const scanOf = doc => { let found = scans.get(doc); if (!found) { found = scan(doc.toString()); scans.set(doc, found); } return found; };
+const endsInBlock = state => scanOf(state.doc).some(m => ['image', 'source', 'mathBlock', 'table', 'codeBlock'].includes(m.kind) && m.to === state.doc.length);
 function decorations(state, options) {
   const focused = state.field(focusField, false), ranges = [], cursorIn = (from, to) => focused && state.selection.ranges.some(r => r.from <= to && r.to >= from);
   let group = null; // the outermost of marks inside one another (**==x==**, ***x***): their markers show together
-  for (const m of scan(state.doc.toString())) {
+  for (const m of scanOf(state.doc)) {
     const active = cursorIn(m.from, m.to);
     if (m.kind === 'math') ranges.push(active ? Decoration.mark({ class: 'cm-math-source' }).range(m.from, m.to) : Decoration.replace({ widget: new MathWidget(m.tex, m.display, options.renderMath) }).range(m.from, m.to));
     else if (m.kind === 'mathBlock') {
       if (active) { for (let pos = m.from; pos <= m.to;) { const line = state.doc.lineAt(pos); ranges.push(Decoration.line({ class: 'cm-math-source-line' }).range(line.from)); pos = line.to + 1; } }
       else ranges.push(Decoration.replace({ widget: new MathWidget(m.tex, true, options.renderMath), block: true }).range(m.from, m.to));
+    }
+    // A table or a code block: drawn as a block unless the cursor is in it; then its lines show as source.
+    else if (m.kind === 'table' || m.kind === 'codeBlock') {
+      if (active) { for (let pos = m.from; pos <= m.to;) { const line = state.doc.lineAt(pos); ranges.push(Decoration.line({ class: m.kind === 'table' ? 'cm-table-source-line' : 'cm-code-source-line' }).range(line.from)); pos = line.to + 1; } }
+      else ranges.push(Decoration.replace({ widget: new BlockWidget(m.kind, m.text, options.renderBlock), block: true }).range(m.from, m.to));
     }
     else if (m.kind === 'image') { if (!active) ranges.push(Decoration.replace({ widget: new ImageWidget(m.name, m.alt, options.imageUrl) }).range(m.from, m.to)); }
     else if (m.kind === 'source') { if (!active) ranges.push(Decoration.replace({ widget: new SourceWidget(m, options.icons) }).range(m.from, m.to)); }
@@ -121,11 +141,24 @@ function decorations(state, options) {
   }
   return Decoration.set(ranges, true);
 }
+// A long memo (LONG_MEMO characters and more) is not read again at every key or cursor move: what is shown moves with
+// the edit, and is worked out anew (the marks around the cursor too) once typing or moving stops for a moment
+// (RESCAN_AFTER). A shorter one is read at every key as before.
+const LONG_MEMO = 50000, RESCAN_AFTER = 150, rescan = StateEffect.define();
 function create(parent, options) {
   const field = StateField.define({
     create: state => decorations(state, options),
-    update: (value, tr) => tr.docChanged || tr.selection || tr.effects.some(e => e.is(focusSet)) ? decorations(tr.state, options) : value,
+    update: (value, tr) => {
+      if (tr.effects.some(e => e.is(rescan))) return decorations(tr.state, options);
+      if (tr.state.doc.length >= LONG_MEMO && (tr.docChanged || tr.selection) && !tr.effects.some(e => e.is(focusSet))) return tr.docChanged ? value.map(tr.changes) : value;
+      return tr.docChanged || tr.selection || tr.effects.some(e => e.is(focusSet)) ? decorations(tr.state, options) : value;
+    },
     provide: f => EditorView.decorations.from(f),
+  });
+  let rescanTimer = 0;
+  const later = EditorView.updateListener.of(update => {
+    if (!(update.docChanged || update.selectionSet) || update.state.doc.length < LONG_MEMO) return;
+    clearTimeout(rescanTimer); rescanTimer = setTimeout(() => { if (view.dom.isConnected) view.dispatch({ effects: rescan.of(null) }); }, RESCAN_AFTER);
   });
   let external = false;
   // A line put under a picture at the end so the cursor has somewhere to be (focusEnd): the editor's own until something
@@ -138,7 +171,7 @@ function create(parent, options) {
     state: EditorState.create({
       doc: options.doc || '',
       extensions: [
-        history(), drawSelection(), EditorView.lineWrapping, focusField, EditorView.focusChangeEffect.of((state, focusing) => focusSet.of(focusing)), field, ...(options.placeholder ? [placeholder(options.placeholder)] : []),
+        history(), drawSelection(), EditorView.lineWrapping, focusField, EditorView.focusChangeEffect.of((state, focusing) => focusSet.of(focusing)), field, later, ...(options.placeholder ? [placeholder(options.placeholder)] : []),
         keymap.of([{ key: 'Enter', run: listEnter }, ...(options.keys || []), ...defaultKeymap, ...historyKeymap, indentWithTab]), listAfterBreak,
         EditorView.updateListener.of(update => { if (update.docChanged && !external) { padded = false; options.onChange?.(update.state.doc.toString()); } if (update.focusChanged && !update.view.hasFocus && padded) queueMicrotask(unpad); if (update.selectionSet || update.docChanged) options.onCursor?.(view); }),
         EditorView.contentAttributes.of({ 'aria-label': tr('메모 라이브 편집'), spellcheck: 'false' }),

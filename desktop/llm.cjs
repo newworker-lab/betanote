@@ -9,6 +9,8 @@
 //   respond(model, messages, instructions, signal, onDelta, {json}) -> text
 //     messages are [{role:'user', content:string}]; onDelta gets the text so far;
 //     json asks for a JSON object where the server can enforce it.
+//     cachePrefix (optional) is how much of the first message's text repeats between requests (a paper asked
+//     about again), for a connection whose prompt cache must be told (Claude API); others cache a repeated start themselves.
 //   translate(model, blocks, signal, context, onUnit) -> [{id, text}]
 //     usually translateBlocks(this, ...) below.
 //   explainFigure(model, image, context, signal, language) -> text (image is a PNG data URL; language: the answer's)
@@ -103,4 +105,16 @@ async function streamLines(response, onLine, limit = 2e6) {
   if(buffer.trim())onLine(buffer);
 }
 
-module.exports={DEFAULT_CONNECTION,streamLines,FIGURE_INSTRUCTIONS,figureInstructions,englishName,answerCode,connectionOf,notConnected,translateBlocks,withGlossary,Connections,migrateSettings,rememberModel};
+// Waits ms, or stops with the signal's reason when it is cancelled first (the wait between two tries of a request).
+function pause(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return; }
+    const stop = () => { clearTimeout(timer); reject(signal.reason); };
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', stop); resolve(); }, ms);
+    signal?.addEventListener('abort', stop, { once: true });
+  });
+}
+// An answer being written that sends nothing for this long has stopped (a local model's stream, an AI request).
+const QUIET_LIMIT = 180000;
+
+module.exports={pause,QUIET_LIMIT,DEFAULT_CONNECTION,streamLines,FIGURE_INSTRUCTIONS,figureInstructions,englishName,answerCode,connectionOf,notConnected,translateBlocks,withGlossary,Connections,migrateSettings,rememberModel};

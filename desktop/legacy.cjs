@@ -186,7 +186,22 @@ function renameSyncHeld(from, to) {
 // Chromium judges it: a SingletonLock (host-pid) of another host is in doubt, whatever else is there (a settings folder
 // shared between computers, its socket on that computer); on this host the socket the SingletonSocket link points to
 // answers while the app runs (refused or missing: gone), and without a socket a live pid counts as running.
-const SOCKET_CHECK = "const s=require('net').connect(process.argv[1]);s.on('connect',()=>process.exit(10));s.on('error',e=>process.exit(['ECONNREFUSED','ENOENT','ENOTSOCK'].includes(e.code)?11:12));setTimeout(()=>process.exit(12),1500)";
+// Whether a socket answers, asked without starting this app as Node (ELECTRON_RUN_AS_NODE: the app's RunAsNode fuse is
+// off): on Linux the kernel's table of listening sockets (/proc/net/unix, the listening flag 00010000); on macOS the
+// system's nc. 'yes', 'no' (not listening, or the file is gone), or 'maybe' when it cannot be told.
+function socketAnswers(socket) {
+  if (!present(socket)) return 'no';
+  if (process.platform === 'linux') {
+    let table; try { table = fsSync.readFileSync('/proc/net/unix', 'utf8'); } catch { return 'maybe'; }
+    const real = (() => { try { return fsSync.realpathSync(socket); } catch { return socket; } })();
+    return table.split('\n').slice(1).some(line => { const cols = line.trim().split(/\s+/); return cols.length >= 8 && (parseInt(cols[3], 16) & 0x10000) && [socket, real].includes(cols.slice(7).join(' ')); }) ? 'yes' : 'no';
+  }
+  if (process.platform === 'darwin') {
+    const answer = require('node:child_process').spawnSync('/usr/bin/nc', ['-U', '-z', socket], { timeout: 3000, stdio: 'ignore' });
+    return answer.error ? 'maybe' : answer.status === 0 ? 'yes' : 'no';
+  }
+  return 'maybe';
+}
 function runningFrom(dir) {
   const link = path.join(dir, 'SingletonLock');
   let target; try { target = fsSync.readlinkSync(link); } catch (error) { return error.code === 'ENOENT' ? 'no' : 'maybe'; }
@@ -196,9 +211,7 @@ function runningFrom(dir) {
   if (present(socketLink)) {
     // The socket itself (in a temporary folder), not the link in the settings folder: its path may be too long to connect to.
     let socket = socketLink; try { socket = path.resolve(dir, fsSync.readlinkSync(socketLink)); } catch { /* not a link: the name itself is the socket */ }
-    const { NODE_OPTIONS, ...env } = process.env;
-    const answer = require('node:child_process').spawnSync(process.execPath, ['-e', SOCKET_CHECK, socket], { env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 4000, stdio: 'ignore' });
-    return answer.status === 10 ? 'yes' : answer.status === 11 ? 'no' : 'maybe';
+    return socketAnswers(socket);
   }
   return alive(Number(pid)) ? 'yes' : 'no';
 }

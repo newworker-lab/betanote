@@ -87,6 +87,13 @@ const root = path.resolve(__dirname, '..');
     await p.locator('[data-action="settings"]').click(); await p.locator('[data-llm-section="general"] summary').click();
     assert.equal(await p.locator('#kn-notify').isChecked(), true); await p.locator('#kn-notify').uncheck();
     await p.waitForFunction(() => document.querySelector('[data-llm-section="general"] summary small').textContent.includes('끔'));
+    // 라이선스: the app's licence, the third-party notices, the commercial note and Electron's licence, read where the
+    // package keeps them; the commercial note names where to ask.
+    await p.locator('[data-action="licenses"]').click(); await p.locator('#dialog .license-text').filter({ hasText: 'GNU AFFERO GENERAL PUBLIC LICENSE' }).waitFor();
+    assert.deepEqual(await p.locator('[data-license]').evaluateAll(list => list.map(b => [b.dataset.license, b.getAttribute('aria-selected')])), [['app', 'true'], ['notices', 'false'], ['commercial', 'false'], ['electron', 'false']]);
+    await p.locator('[data-license="notices"]').click(); await p.locator('#dialog .license-text').filter({ hasText: 'PDF.js' }).waitFor();
+    await p.locator('[data-license="commercial"]').click(); await p.locator('#dialog .license-text').filter({ hasText: 'github.com/newworker-lab/betanote/issues' }).waitFor();
+    await p.locator('[data-license="electron"]').click(); await p.locator('#dialog .license-text').filter({ hasText: 'Electron contributors' }).waitFor();
     await p.locator('#dialog [data-action="close"]').first().click();
 
     // The window's place is saved on closing; the guide is gone now that a vault is known.

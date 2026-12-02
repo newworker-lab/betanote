@@ -102,18 +102,20 @@ function ollama() {
       ChatGPT.prototype.models = async () => [{ id: 'fixture-model', name: 'Fixture GPT' }];
       ChatGPT.prototype.respond = async () => { globalThis.gptCalled = true; throw Error('ChatGPT must not be called'); };
     });
-    await p.locator('[data-tab="요약"]').click(); await p.locator('[data-action="ai-summary"]').click(); await p.locator('#ai-model').waitFor({ state: 'attached' });
-    assert.deepEqual(await p.locator('#ai-model-connection option').evaluateAll(list => list.map(o => o.textContent)), ['ChatGPT 웹 계정', '로컬 모델']);
-    assert.equal(await p.locator('#ai-model-connection').inputValue(), 'local');
-    assert.equal(await p.locator('#ai-model').inputValue(), 'qwen2.5:14b', 'the last connection and model used are chosen');
+    // The AI tab's 연결·모델 chip (under its question box, as in the memo AI) offers the local model too.
+    await p.locator('[data-tab="요약"]').click(); await p.locator('#ask-model-connection option[value="local"]').waitFor({ state: 'attached' });
+    assert.deepEqual(await p.locator('#ask-model-connection option').evaluateAll(list => list.map(o => o.textContent)), ['ChatGPT 웹 계정', '로컬 모델']);
+    assert.equal(await p.locator('#ask-model-connection').inputValue(), 'local');
+    assert.equal(await p.locator('#ask-model').inputValue(), 'qwen2.5:14b', 'the last connection and model used are chosen');
     if (process.env.APP_LOCAL_SCREENSHOT) await p.screenshot({ path: process.env.APP_LOCAL_SCREENSHOT + '-models.png' });
     // 연결·모델 is a chip, as in the memo AI: its list groups the models by connection.
     const pick = async (id, connection, model) => { await p.locator(`[data-model-chip="${id}"]`).click(); await p.locator(`.note-ai-menu [data-model-pick="${connection}"]${model ? `[data-model="${model}"]` : ''}`).first().click(); };
-    assert.match(await p.locator('[data-model-chip="ai-model"]').innerText(), /qwen2\.5:14b[\s\S]*로컬 모델/);
-    await pick('ai-model', 'gpt-web'); assert.deepEqual(await p.locator('#ai-model option').evaluateAll(list => list.map(o => o.value)), ['fixture-model'], 'another connection shows only its models'); assert.match(await p.locator('#ai-model-notice').textContent(), /ChatGPT\(fixture@example\.test\)로 보냅니다/);
-    assert.match(await p.locator('[data-model-chip="ai-model"]').innerText(), /Fixture GPT[\s\S]*ChatGPT 웹 계정/);
-    await pick('ai-model', 'local', 'qwen2.5:14b'); assert.equal(await p.locator('#ai-model').inputValue(), 'qwen2.5:14b'); assert.match(await p.locator('#ai-model-notice').textContent(), /외부로 전송되지 않습니다/);
-    await p.locator('#dialog [data-action="ai-send"]').click(); await p.locator('.insight-card').filter({ hasText: '로컬 요약 결과' }).waitFor();
+    assert.match(await p.locator('[data-model-chip="ask-model"]').innerText(), /qwen2\.5:14b[\s\S]*로컬 모델/);
+    await pick('ask-model', 'gpt-web'); assert.deepEqual(await p.locator('#ask-model option').evaluateAll(list => list.map(o => o.value)), ['fixture-model'], 'another connection shows only its models'); assert.match(await p.locator('#ask-model-notice').textContent(), /ChatGPT\(fixture@example\.test\)로 보냅니다/);
+    assert.match(await p.locator('[data-model-chip="ask-model"]').innerText(), /Fixture GPT[\s\S]*ChatGPT 웹 계정/);
+    await pick('ask-model', 'local', 'qwen2.5:14b'); assert.equal(await p.locator('#ask-model').inputValue(), 'qwen2.5:14b'); assert.match(await p.locator('#ask-model-notice').textContent(), /외부로 전송되지 않습니다/);
+    // AI 요약 goes with the chip's choice at once.
+    await p.locator('[data-action="ai-summary"]').click(); await p.locator('.insight-card').filter({ hasText: '로컬 요약 결과' }).waitFor();
     assert.equal(await app.evaluate(() => globalThis.gptCalled), undefined);
 
     // Figure explanation offers only models that take images.

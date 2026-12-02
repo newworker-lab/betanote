@@ -1,6 +1,8 @@
 import { packager } from '@electron/packager';
 import { fileURLToPath } from 'node:url';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, mkdir, copyFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import path from 'node:path';
 import { initializeProxy } from '@electron/get';
 if (process.env.HTTPS_PROXY || process.env.HTTP_PROXY) initializeProxy();
 const platform = process.argv[2] || process.platform;
@@ -40,4 +42,15 @@ const outputs = await packager({
     if (extra.length) throw new Error(`Files not needed by the app would be packaged: ${extra.join(', ')}`);
   }],
 });
+// The licence and notices go into the app's resources folder, inside the .app on macOS, so every package carries
+// them (the macOS zip holds the .app alone; the MSIX is this folder) and the app shows them (desktop/notices.cjs).
+// Electron's own licence and Chromium's notices, which the packager leaves beside the app, are copied too.
+const { NOTICES, NOTICE_DIR } = createRequire(import.meta.url)('../desktop/notices.cjs');
+const repo = fileURLToPath(new URL('../', import.meta.url));
+for (const out of outputs) {
+  const resources = platform === 'darwin' ? path.join(out, `${appName.id}.app`, 'Contents', 'Resources') : path.join(out, 'resources');
+  await mkdir(path.join(resources, NOTICE_DIR), { recursive: true });
+  for (const notice of Object.values(NOTICES))
+    await copyFile(notice.electron ? path.join(out, notice.electron) : path.join(repo, ...notice.source), path.join(resources, NOTICE_DIR, notice.packaged));
+}
 console.log(outputs.join('\n'));

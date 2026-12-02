@@ -29,9 +29,9 @@ const samePlace=(a,b)=>{const clean=p=>path.resolve(p.replace(/^\\\\\?\\/,''));c
 async function lockVault(root,{takeOver=false}={}) {
   root=await fs.realpath(root);await adoptVaultFolder(root);const directory=path.join(root,VAULT_DIR);await fs.mkdir(directory,{recursive:true});
   if(!samePlace(await fs.realpath(directory),directory))throw Error(tr('설정 폴더의 심볼릭 링크는 지원하지 않습니다.'));
-  // A vault kept in git: the lease is never committed, whatever the vault's own .gitignore says (that file is the
-  // person's, and an older one names only the old folder). One already there is left as it is.
-  await fs.writeFile(path.join(directory,'.gitignore'),'writer.lock\nwriter.lock.*\n',{flag:'wx'}).catch(()=>{});
+  // A vault kept in git: the lease and the other files of this computer alone are never committed (vault-git.cjs). A
+  // .gitignore already there keeps the person's lines and gets the missing names once.
+  await require('./vault-git.cjs').gitignore(directory);
   const file=path.join(directory,'writer.lock'),owner={pid:process.pid,host:os.hostname(),boot:bootTime(),started:Math.round(Date.now()/1000-process.uptime()),token:crypto.randomUUID()};
   for(let attempt=0;attempt<2;attempt++){
     try{await create(file,JSON.stringify(owner));held.set(owner.token,file);

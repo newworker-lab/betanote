@@ -41,6 +41,17 @@ test('a second device receives papers, PDFs, notes and ink; repeated runs change
   for (const run of [b.sync, a.sync, b.sync, b.sync]) { const r = await run(); assert.equal(r.conflicts, 0); }
   assert.equal(JSON.stringify(b.library.data), before);
 });
+test('a fingerprint or a path from another device that is not one names no file (no "../" outside the folders)', async t => {
+  const { SOURCE_HASH, insideVault } = require('../desktop/sync.cjs');
+  assert.ok(SOURCE_HASH.test('a'.repeat(64))); for (const bad of ['../../x', 'A'.repeat(64), 'a'.repeat(63), '']) assert.equal(SOURCE_HASH.test(bad), false, bad);
+  assert.ok(insideVault('papers/a.pdf')); for (const bad of ['../a.pdf', 'papers/../../a.pdf', '/etc/a.pdf', 'C:/a.pdf', 'a\\..\\b.pdf', './a.pdf', 'a//b.pdf', '', null]) assert.equal(insideVault(bad), false, String(bad));
+  // A record whose fingerprint climbs out of the sync folder: this device's PDF is not copied there, and nothing breaks.
+  const { dir, shared, a, paperId } = await setup(t);
+  const attachment = a.library.paper(paperId).attachments[0]; attachment.sourceHash = '../../../../escaped'; await a.library.save(); // files/ is four folders under dir
+  await a.sync();
+  await assert.rejects(fs.access(path.join(dir, 'escaped.pdf')), 'nothing written outside the sync folder');
+  assert.ok((await fs.readdir(path.join(shared))).length);
+});
 test('changes to different records merge; ink added on both devices is united', async t => {
   const { a, b, paperId, attachmentId } = await setup(t);
   await a.library.saveNotes({ ...a.library.data.notes, [`${paperId}-summary-0`]: 'A의 연구 질문' });
@@ -232,4 +243,88 @@ test('the vault\'s AI requests travel as their own record, conflicts are resolve
   published.records['airules:vault'] = { rev: crypto.randomUUID(), history: [mine.rev, ...mine.history], hash: null, deleted: true, device: b.id };
   await fs.writeFile(file, JSON.stringify(published));
   const kept = a.library.data.aiRules; await a.sync(); assert.equal(a.library.data.aiRules, kept, 'kept against an older app\'s removal');
+});
+test('a paper removed on another device stays removed: its PDF here is not registered again by the next scan', async t => {
+  const { a, b, paperId, attachmentId } = await setup(t);
+  const file = await b.library.resolveFile(paperId, 'attachment-' + attachmentId);
+  await a.library.deleteAttachments(paperId, null, f => fs.rm(f, { force: true })); await a.sync();
+  await b.sync(); assert.equal(b.library.data.papers.length, 0);
+  // B reads its folder again (as on the next open, or a change seen in it): the PDF left behind is not a new paper.
+  await b.library.snapshot(); assert.equal(b.library.data.papers.length, 0, 'not found again by the scan');
+  await b.sync(); await a.sync(); assert.equal(a.library.data.papers.length, 0, 'and not sent back to the first device');
+  assert.ok(await fs.access(file).then(() => true, () => false), 'without a discard the file stays where it was, only left out');
+  // With a discard (the app's: the system trash), the file goes too, and nothing is left to keep out.
+  const { a: c, b: d, paperId: pid, attachmentId: aid } = await setup(t), gone = [];
+  const where = await d.library.resolveFile(pid, 'attachment-' + aid);
+  await c.library.deleteAttachments(pid, null, f => fs.rm(f, { force: true })); await c.sync();
+  await new SyncEngine({ library: d.library, ink: d.library.ink, notebooks: d.library.notebooks, folder: path.join(path.dirname(d.root), 'Dropbox'), deviceId: d.id, deviceName: 'B', discard: async f => { gone.push(f); await fs.rm(f); } }).run();
+  assert.deepEqual(gone, [where]); assert.equal(d.library.data.movedCopies, undefined);
+  // A file that is no longer the PDF the record named (written over since) is not taken away with the paper.
+  const { a: e, b: f, paperId: pid2, attachmentId: aid2 } = await setup(t), taken = [];
+  const other = await f.library.resolveFile(pid2, 'attachment-' + aid2);
+  await e.library.deleteAttachments(pid2, null, x => fs.rm(x, { force: true })); await e.sync();
+  await fs.appendFile(other, '\n% changed here since\n');
+  await new SyncEngine({ library: f.library, ink: f.library.ink, notebooks: f.library.notebooks, folder: path.join(path.dirname(f.root), 'Dropbox'), deviceId: f.id, deviceName: 'B', discard: async x => { taken.push(x); await fs.rm(x); } }).run();
+  assert.deepEqual(taken, []); assert.ok(await fs.access(other).then(() => true, () => false), 'the changed file stays');
+});
+test('an annotation made on another device on a paper removed here brings the paper back, and the sync goes on', async t => {
+  const { a, b, paperId, attachmentId } = await setup(t);
+  // B annotates and syncs first; A, not yet synced, removes the paper.
+  await b.library.transaction(() => { b.library.data.annotations.push({ id: crypto.randomUUID(), paperId, attachmentId, page: 1, quote: 'q', body: 'B의 주석', createdAt: new Date().toISOString() }); }); await b.sync();
+  await a.library.deleteAttachments(paperId, null, f => fs.rm(f, { force: true }));
+  const first = await a.sync(), again = await a.sync();
+  assert.equal(first.keptPapers, 1); assert.equal(again.keptPapers, 0);
+  assert.ok(a.library.data.papers.some(p => p.id === paperId), 'the paper is back'); assert.ok(a.library.data.annotations.some(x => x.body === 'B의 주석'), 'with the annotation');
+  assert.deepEqual(await fs.readFile(await a.library.resolveFile(paperId, 'attachment-' + attachmentId)), pdf, 'and its PDF, fetched again');
+  await b.sync(); assert.ok(b.library.data.papers.some(p => p.id === paperId)); assert.ok(b.library.data.annotations.some(x => x.body === 'B의 주석'));
+});
+test('a fingerprint taken while the PDF was still being written is put right, and the PDF then reaches the other device', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), `${appName.id}-sync-`)); t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const shared = path.join(dir, 'Dropbox'); await fs.mkdir(shared); await fs.writeFile(path.join(dir, 'paper.pdf'), pdf);
+  const a = await device(dir, 'A', shared), [{ paperId, attachmentId }] = await a.library.importFiles([path.join(dir, 'paper.pdf')]);
+  // A's record names the fingerprint of the first half of the file (taken while it was arriving); its file is whole.
+  const wrong = crypto.createHash('sha256').update(pdf.subarray(0, 20)).digest('hex');
+  await a.library.transaction(() => { a.library.attachment(paperId, attachmentId).sourceHash = wrong; });
+  // Shared under the wrong name before (by an app without this check): the file is whole, its name is not its fingerprint.
+  const files = path.join(shared, require('../desktop/legacy.cjs').SYNC_DIR, a.library.data.id, 'files');
+  await fs.mkdir(files, { recursive: true }); await fs.writeFile(path.join(files, wrong + '.pdf'), pdf);
+  await a.sync();
+  const b = await device(dir, 'B', shared, a.library.data.id), first = await b.sync();
+  assert.equal(first.missingFiles.length, 1, 'B finds the shared file is not what its name says'); assert.ok(await fs.access(path.join(files, wrong + '.bad')).then(() => true, () => false));
+  await a.sync(); // A looks again: the record takes the fingerprint of the whole file, shared under it
+  const right = crypto.createHash('sha256').update(pdf).digest('hex');
+  assert.equal(a.library.attachment(paperId, attachmentId).sourceHash, right);
+  await a.sync(); await b.sync();
+  assert.deepEqual(await fs.readFile(await b.library.resolveFile(paperId, 'attachment-' + attachmentId)), pdf, 'the PDF arrives');
+  assert.equal(await fs.access(path.join(files, wrong + '.bad')).then(() => true, () => false), false, 'the mark is taken away');
+});
+test('a PDF shared for the first time is read again: a record whose fingerprint is not the file\'s is put right at once', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), `${appName.id}-sync-`)); t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const shared = path.join(dir, 'Dropbox'); await fs.mkdir(shared); await fs.writeFile(path.join(dir, 'paper.pdf'), pdf);
+  const a = await device(dir, 'A', shared), [{ paperId, attachmentId }] = await a.library.importFiles([path.join(dir, 'paper.pdf')]);
+  await a.library.transaction(() => { a.library.attachment(paperId, attachmentId).sourceHash = 'b'.repeat(64); });
+  await a.sync(); const right = crypto.createHash('sha256').update(pdf).digest('hex');
+  assert.equal(a.library.attachment(paperId, attachmentId).sourceHash, right);
+  await a.sync(); const b = await device(dir, 'B', shared, a.library.data.id); await b.sync();
+  assert.deepEqual(await fs.readFile(await b.library.resolveFile(paperId, 'attachment-' + attachmentId)), pdf);
+});
+test('a large value goes in a file of its own, written once; the device file names it; a device file of the earlier format is read', async t => {
+  const { dir, shared, a, b, paperId } = await setup(t);
+  const long = '긴 메모 '.repeat(20000), sync = path.join(shared, require('../desktop/legacy.cjs').SYNC_DIR, a.library.data.id);
+  await a.library.saveNotes({ ...a.library.data.notes, [`${paperId}-긴`]: long }); await a.sync();
+  const deviceFile = path.join(sync, 'devices', a.id + '.json'), small = (await fs.stat(deviceFile)).size;
+  assert.ok(small < 60000, `the device file holds the name of the value, not the value (${small} bytes)`);
+  const [valueName] = await fs.readdir(path.join(sync, 'values')); const valueAt = (await fs.stat(path.join(sync, 'values', valueName))).mtimeMs;
+  await b.sync(); assert.equal(b.library.data.notes[`${paperId}-긴`], long, 'the other device takes it from its file');
+  // A star changed: the value file is not written again.
+  await a.library.update(paperId, { star: true }); await a.sync();
+  assert.equal((await fs.stat(path.join(sync, 'values', valueName))).mtimeMs, valueAt);
+  // A device on the earlier format (every value in the device file, version 1) is still read.
+  const file = JSON.parse(await fs.readFile(deviceFile, 'utf8'));
+  for (const record of Object.values(file.records)) if (record.valueFile) { record.value = JSON.parse(await fs.readFile(path.join(sync, 'values', record.valueFile + '.json'), 'utf8')).value; delete record.valueFile; }
+  await fs.rm(path.join(sync, 'values'), { recursive: true });
+  const old = crypto.randomUUID(); await atomicJson(path.join(sync, 'devices', old + '.json'), { ...file, version: 1, deviceId: old, deviceName: 'old' });
+  await fs.rm(deviceFile);
+  const c = await device(dir, 'C', shared, a.library.data.id), report = await c.sync();
+  assert.deepEqual(report.skipped, []); assert.equal(c.library.data.notes[`${paperId}-긴`], long);
 });

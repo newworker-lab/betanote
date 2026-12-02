@@ -5,6 +5,7 @@
 // rendered size, so a page is read once.
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const {tr}=require('../core/i18n.js');
 
 const KEY = /^[A-Za-z0-9_-]{1,80}$/;
@@ -73,8 +74,17 @@ class PageOcr {
     if (!this.pending.has(key)) { const run = this.read(key, png).finally(() => { if (this.pending.get(key) === run) this.pending.delete(key); }); this.pending.set(key, run); }
     return this.pending.get(key);
   }
+  // Results kept under the earlier names (the page alone, without its picture's hash) are never read again: they are
+  // taken away once a run, at the first page read.
+  async tidy() {
+    const dir = path.join(this.directory, 'ocr');
+    for (const name of await fs.readdir(dir).catch(() => [])) if (name.endsWith('.json') && !/-[0-9a-f]{20}\.json$/.test(name)) await fs.rm(path.join(dir, name), { force: true }).catch(() => {});
+  }
+  // The kept result is named by the page and by its picture's own hash: a scan saved again with pages removed or
+  // moved keeps its /ID (the key's fingerprint), and page N must not take the old page N's words.
   async read(key, png) {
-    const file = path.join(this.directory, 'ocr', key + '.json');
+    this.tidied ||= this.tidy().catch(() => {});
+    const file = path.join(this.directory, 'ocr', key + '-' + crypto.createHash('sha256').update(png).digest('hex').slice(0, 20) + '.json');
     try { const cached = JSON.parse(await fs.readFile(file, 'utf8')); if (cached?.version === 1) return cached; } catch {}
     const { slot, worker } = await this.acquire();
     let data;

@@ -75,10 +75,23 @@ document.addEventListener('keydown',event=>{
   if(event.key==='F1'||(event.key==='?'&&!typing)){event.preventDefault();showShortcuts();}
 });
 
+// ---- 라이선스 ----
+// The app's licence (AGPL-3.0), the third-party notices, the commercial licence note and Electron's licence, as the
+// package carries them (desktop/notices.cjs). Chromium's notices are a large page and open in the browser.
+const LICENSE_TABS=[['app',()=>tr('{app} 라이선스 (AGPL-3.0)')],['notices',()=>tr('서드파티 고지')],['commercial',()=>tr('상업 라이선스 안내')],['electron',()=>tr('Electron 라이선스')]];
+async function showLicenses(name){
+  const text=await window.appApi.noticeText(name);
+  modal(tr('라이선스'),`<div class="license-view"><div class="row license-tabs" role="tablist">${LICENSE_TABS.map(([id,label])=>`<button type="button" class="btn small${id===name?' primary':''}" role="tab" aria-selected="${id===name}" data-license="${id}">${esc(label())}</button>`).join('')}<button type="button" class="btn small" data-license-open="chromium">${tr('Chromium 고지 열기')}</button></div><pre class="license-text" tabindex="0">${esc(text)}</pre></div>`,btn(tr('닫기'),'close'));
+}
+document.addEventListener('click',event=>{
+  const tab=event.target.closest?.('[data-license]');if(tab){runDesktop(async()=>showLicenses(tab.dataset.license))();return;}
+  if(event.target.closest?.('[data-license-open]'))runDesktop(()=>window.appApi.openChromiumNotices())();
+});
+
 // ---- 설정 → 알림·도움말 ----
 function generalSummary(){return featureOn('notifications')?tr('번역 완료 알림 켬'):tr('번역 완료 알림 끔');}
 function generalSection(){
-  return `<label class="llm-check"><input type="checkbox" id="kn-notify" ${featureOn('notifications')?'checked':''}> ${tr('번역이 끝나면 알림 보내기')}</label><p class="small muted">${tr('창이 뒤에 있을 때만 시스템 알림을 보냅니다. 번역 진행률은 작업 표시줄의 앱 아이콘에도 표시됩니다.')}</p><label class="llm-check"><input type="checkbox" id="kn-update" ${featureOn('updateCheck')?'checked':''}> ${tr('새 버전 확인')}</label><p class="small muted">${tr('앱을 켤 때와 켜 둔 동안 6시간마다 GitHub의 공개 릴리스 정보만 확인합니다. 자료나 사용 기록은 보내지 않으며, 새 버전이 있으면 알리기만 하고 설치하지 않습니다.')}</p><div class="row">${btn(tr('지금 확인'),'update-check-now')}</div><div class="row">${btn(tr('단축키 보기'),'shortcuts')}</div>`;
+  return `<label class="llm-check"><input type="checkbox" id="kn-notify" ${featureOn('notifications')?'checked':''}> ${tr('번역이 끝나면 알림 보내기')}</label><p class="small muted">${tr('창이 뒤에 있을 때만 시스템 알림을 보냅니다. 번역 진행률은 작업 표시줄의 앱 아이콘에도 표시됩니다.')}</p><label class="llm-check"><input type="checkbox" id="kn-update" ${featureOn('updateCheck')?'checked':''}> ${tr('새 버전 확인')}</label><p class="small muted">${tr('앱을 켤 때와 켜 둔 동안 6시간마다 GitHub의 공개 릴리스 정보만 확인합니다. 자료나 사용 기록은 보내지 않으며, 새 버전이 있으면 알리기만 하고 설치하지 않습니다.')}</p><div class="row">${btn(tr('지금 확인'),'update-check-now')}</div><div class="row">${btn(tr('단축키 보기'),'shortcuts')}${btn(tr('라이선스'),'licenses')}</div>`;
 }
 document.addEventListener('change',event=>{
   const feature={'kn-notify':'notifications','kn-update':'updateCheck'}[event.target.id];if(!feature)return;
@@ -89,6 +102,7 @@ Object.assign(actions,{
   'vault-reload':runDesktop(reloadVaultFromDisk),
   'vault-relocate':runDesktop(relocateVault),
   'shortcuts':runDesktop(async()=>{showShortcuts();}),
+  'licenses':runDesktop(async()=>showLicenses('app')),
 });
 
 // ---- 메뉴 막대 ----
@@ -168,7 +182,7 @@ function showUpdate(info,asked=false){
   modal(tr('새 버전이 있습니다'),`<p>${tr('{app} {version}이(가) 나왔습니다. 지금 쓰는 버전은 {current}입니다.',{app:esc(appName.name),version:esc(info.version),current:esc(info.current)})}</p><p class="small muted">${tr('내려받기를 누르면 브라우저에서 릴리스 페이지가 열립니다. 새 판으로 바꿔도 저장소의 자료와 설정은 그대로입니다.')}</p>`,btn(tr('나중에'),'close')+btn(tr('이 버전 건너뛰기'),'update-skip')+btn(tr('내려받기'),'update-open','primary'));
 }
 Object.assign(actions,{'update-open':runDesktop(async()=>{await window.appApi.openUpdate();dialog.close();}),'update-skip':runDesktop(async()=>{await window.appApi.skipUpdate();dialog.close();}),
-  // 지금 확인 (설정 → 일반): asks GitHub now, whatever the time of the last check.
+  // 지금 확인 (설정 → 알림·도움말): asks GitHub now, whatever the time of the last check.
   'update-check-now':runDesktop(async()=>{const r=await window.appApi.checkUpdateNow();
     if(r.store)toast(tr('Microsoft Store에서 받은 앱은 Store가 새 버전으로 바꿉니다.'));
     else if(r.off)toast(tr('새 버전 확인을 쓸 수 없습니다.'));

@@ -117,7 +117,10 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     await p.locator('#annotation-body').fill('여기 확인'); await p.locator('[data-action="save-annotation"]').click(); await p.locator('#toast').filter({ hasText: '1쪽에 주석을 저장했습니다' }).waitFor();
     await p.locator('.original-pages .page[data-page="1"] .annotation-pin').waitFor(); const span = p.locator('.original-pages .page[data-page="1"] .annotation-span').first(); assert.equal(await span.evaluate(n => getComputedStyle(n).opacity), '0', 'only the pin shows'); await p.locator('.original-pages .page[data-page="1"] .annotation-pin').hover(); await p.waitForFunction(() => getComputedStyle(document.querySelector('.annotation-span')).opacity === '1');
     assert.ok((await p.evaluate(() => itemAnnotations.at(-1).rects)).length >= 1);
-    // Opening the note from its pin switches the side panel only: the pages stay where they were.
+    // Opening the note from its pin switches the side panel only: the pages stay where they were. (The place is set by
+    // code, which is not the user's own scrolling: a return to the last place still settling from a step before would
+    // put it back, so it is set once that is over.)
+    await p.waitForFunction(() => readingRestore === null);
     const scrolled = await p.locator('.original-pages').evaluate(c => { c.scrollTop = 30; return c.scrollTop; });
     { const b = await p.locator('.original-pages .page[data-page="1"] .annotation-pin').boundingBox(); await p.mouse.click(b.x + b.width / 2, b.y + b.height / 2); } await p.locator('.annotation[data-annotation-card]').filter({ hasText: '여기 확인' }).waitFor();
     assert.equal(await p.locator('.original-pages').evaluate(c => c.scrollTop), scrolled, 'the pages keep their place'); await p.locator('.original-pages').evaluate(c => { c.scrollTop = 0; });
@@ -138,7 +141,8 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     await p.locator('.ink-text-bar [data-tb="color"]').click(); await p.locator('.ink-text-pop [data-tb-added][data-tb-color="#8a4b3c"][aria-pressed="true"]').waitFor();
     await p.locator('.ink-text-pop [data-tb-color="#9f1239"]').click(); await p.locator('.ink-text-pop').waitFor({ state: 'detached' });
     assert.equal(await p.locator('.ink-text-bar [data-tb="color"] span').evaluate(n => getComputedStyle(n).backgroundColor), 'rgb(159, 18, 57)', 'the bar button shows the colour');
-    await p.locator('.ink-text-bar [data-tb="align"]').click(); await p.locator('.ink-text-bar [data-tb="size"]').selectOption('32');
+    // A size typed in the bar's box: Enter applies it and the text has its focus back.
+    await p.locator('.ink-text-bar [data-tb="align"]').click(); await p.locator('.ink-text-bar [data-tb="size"]').fill('32'); await p.locator('.ink-text-bar [data-tb="size"]').press('Enter');
     assert.ok(await textArea.evaluate(n => n === document.activeElement), 'the text keeps its focus');
     if (process.env.APP_INK_SCREENSHOT) await p.screenshot({ path: process.env.APP_INK_SCREENSHOT + '-textbox.png' });
     await p.mouse.click(...at(.2, .85)); await saved(p); await p.locator('.ink-text-editor').waitFor({ state: 'detached' }); assert.equal(await p.locator('.ink-text-bar').count(), 0);

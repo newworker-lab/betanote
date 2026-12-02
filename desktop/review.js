@@ -83,7 +83,7 @@ async function openCorrection(blockId){
   const found=findBlock(record,blockId);if(!found)return;
   const {block,page}=found,entry=await window.appApi.correctionGet(state.storageKey,state.selected,state.selectedAttachment,blockId);if(key!==targetKey())return;
   const ai=block.corrected?block.aiTranslation:block.translation||'';
-  correctionTarget={key,blockId,ai,sourceHash:record.sourceHash};
+  correctionTarget={key,blockId,ai,sourceHash:record.sourceHash,sourceText:String(block.text||'').slice(0,24000)};
   modal(tr('{page}쪽 번역 교정',{page}),`<h3>${tr('원문')}</h3><blockquote class="correction-source">${esc(block.text)}</blockquote><h3>${block.correctionStale?tr('AI 번역 (교정 후 다시 번역된 새 결과)'):tr('AI 번역')}</h3><p class="correction-ai">${esc(ai||tr('(번역 없음)'))}</p>${block.correctionStale?`<p class="pill amber">${tr('교정할 때의 AI 번역: {text}',{text:esc(entry?.aiText||'')})}</p>`:''}<label for="correction-text">${tr('교정한 번역')}</label><textarea id="correction-text" rows="6" maxlength="24000">${esc(block.corrected?block.translation:ai)}</textarea><p class="small muted">${tr('교정은 AI 번역과 따로 저장됩니다. 다시 번역해도 교정은 유지되고, 새 AI 번역과 비교할 수 있습니다.')}</p>${entry?.history?.length?`<details><summary>${tr('이전 교정 {n}개',{n:entry.history.length})}</summary><ul>${entry.history.slice().reverse().map(h=>`<li><small>${esc(new Date(h.at).toLocaleString(appI18n.uiLocale()))}</small> ${esc(h.text)}</li>`).join('')}</ul></details>`:''}`,btn(tr('취소'),'close')+(block.corrected?btn(block.correctionStale?tr('새 AI 번역 채택'):tr('AI 번역으로 되돌리기'),'correction-revert'):'')+btn(tr('교정 저장'),'correction-save','primary'));
 }
 async function reloadCorrected(){
@@ -92,7 +92,7 @@ async function reloadCorrected(){
 }
 Object.assign(actions,{
   'translation-quality':qualityDialog,
-  'correction-save':runDesktop(async()=>{const t=correctionTarget,text=document.querySelector('#correction-text').value;if(!t||t.key!==targetKey()||!text.trim())return;await window.appApi.correctionSet(state.storageKey,state.selected,state.selectedAttachment,t.blockId,{text,aiText:t.ai,sourceHash:t.sourceHash});dialog.close();await reloadCorrected();toast(tr('번역 교정을 저장했습니다.'));}),
+  'correction-save':runDesktop(async()=>{const t=correctionTarget,text=document.querySelector('#correction-text').value;if(!t||t.key!==targetKey()||!text.trim())return;await window.appApi.correctionSet(state.storageKey,state.selected,state.selectedAttachment,t.blockId,{text,aiText:t.ai,sourceHash:t.sourceHash,sourceText:t.sourceText});dialog.close();await reloadCorrected();toast(tr('번역 교정을 저장했습니다.'));}),
   'correction-revert':runDesktop(async()=>{const t=correctionTarget;if(!t||t.key!==targetKey())return;await window.appApi.correctionRemove(state.storageKey,state.selected,state.selectedAttachment,t.blockId);dialog.close();await reloadCorrected();toast(tr('AI 번역을 표시합니다. 이전 교정은 기록에 남겼습니다.'));})
 });
 document.addEventListener('dblclick',event=>{

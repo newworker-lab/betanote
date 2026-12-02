@@ -87,6 +87,11 @@ const root = path.resolve(__dirname, '..');
     await drag([[.3, .6]]);
     await p.locator('.original-pages .ink-selection .ink-selection-actions').waitFor();
     assert.ok((await strokes()).some(s => s.id === rect.id), 'the rectangle is where it was');
+    // Zoomed in, the selection's box is drawn again at the page's new size (what Delete acts on stays on screen).
+    const boxWidth = () => p.locator('.original-pages .ink-selection').evaluate(n => n.getBoundingClientRect().width);
+    const unzoomed = await boxWidth(); await p.locator('[data-reader-zoom=".1"]').first().click();
+    await p.waitForFunction(w => { const n = document.querySelector('.original-pages .ink-selection'); return n && n.getBoundingClientRect().width > w * 1.05; }, unzoomed);
+    await p.locator('[data-reader-zoom="-.1"]').first().click(); await p.waitForFunction(w => { const n = document.querySelector('.original-pages .ink-selection'); return n && Math.abs(n.getBoundingClientRect().width - w) < 2; }, unzoomed);
     await p.keyboard.press('Escape'); await p.locator('.original-pages .ink-selection').waitFor({ state: 'detached' });
     // A press on text away from the strokes lets go of a selection and picks text as before.
     await drag([[.3, .6]]); await p.locator('.original-pages .ink-selection').waitFor();

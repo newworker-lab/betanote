@@ -99,6 +99,12 @@ function providers() {
     assert.match(await p.locator('[data-api-row="custom-1"]').textContent(), new RegExp(fake.url.replace(/[.:/]/g, m => '\\' + m) + '/compat/v1'));
     await p.locator('#dialog [data-action="close"]').first().click();
     assert.deepEqual(await p.evaluate(async () => { const c = (await window.appApi.llmConnections()).find(x => x.id === 'custom-1'); return [c.label, c.kind, c.usable, (await window.appApi.llmModels('custom-1')).map(m => m.id)]; }), ['Mock Compat', 'api', true, ['mock-chat-1']], 'a usable API connection offering chat models only');
+    // Editing keeps the saved key only for the same host: a new address needs the key typed again, and nothing goes there.
+    const compatCalls = () => fake.requests.filter(r => r.path === '/compat/v1/models').length, before = compatCalls();
+    assert.match(await p.evaluate(() => window.appApi.saveProvider({ id: 'custom-1', name: 'Mock Compat', url: 'https://other-host.invalid/v1' }).then(() => 'saved', e => e.message)), /주소를 바꾸면 API 키를 다시 입력하세요/);
+    assert.equal(compatCalls(), before, 'the refused edit sent nothing');
+    assert.equal(await p.evaluate(u => window.appApi.saveProvider({ id: 'custom-1', name: 'Mock Compat', url: u }).then(s => s.url, e => e.message), fake.url + '/compat/v1'), fake.url + '/compat/v1', 'the same host is checked with the saved key');
+    assert.equal(compatCalls(), before + 1);
     await p.locator('[data-action="settings"]').first().click(); await p.locator('[data-api-action="remove-provider"][data-api="custom-1"]').click(); await p.locator('[data-api-row="custom-1"]').waitFor({ state: 'detached' }); await p.locator('#dialog [data-action="close"]').first().click();
 
     // Removing the key takes the connection away: AI help asks for a connection again.

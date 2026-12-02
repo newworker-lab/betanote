@@ -579,7 +579,7 @@ const readSettings = async profile => JSON.parse(await fs.readFile(path.join(pro
         ChatGPT.prototype.models = async () => [{ id: 'fixture-model', name: 'Fixture GPT' }];
         ChatGPT.prototype.translate = async (_model, blocks) => blocks.map(b => ({ id: b.id, text: 'A research paper connects ideas.' }));
         globalThis.aiCalls = 0; ChatGPT.prototype.respond = async (_model, input, instructions) => { globalThis.aiCalls++;
-          const body = JSON.parse(input[0].content); if (body.paperSample) return JSON.stringify({ keywords: [] });
+          const body = input.reduce((all, m) => { const c = m.content, t = typeof c === 'string' ? c : (c.find(x => x.type === 'input_text') || {}).text; try { Object.assign(all, JSON.parse(t)); } catch { /* not JSON */ } if (Array.isArray(c)) all.sentImages = (all.sentImages || 0) + c.filter(x => x.type === 'input_image').length; return all; }, {}); if (body.paperSample) return JSON.stringify({ keywords: [] });
           if (/Compare the research papers/.test(instructions)) { const [a, b] = body.papers; return JSON.stringify({ rows: [{ aspect: 'Result', cells: [{ paper: 'P1', text: 'Faster reading', basis: 'paper', evidence: [a.blocks[0].id] }, { paper: 'P2', text: 'No difference', basis: 'model', evidence: [b.blocks[0].id, a.blocks[0].id] }] }] }); }
           const blocks = body.blocks || body.context || body.evidence, first = blocks[0].id;
           if (/Summarize/.test(instructions)) return JSON.stringify({ question: [{ text: 'How layout affects reading', basis: 'paper', evidence: [first] }], result: [{ text: 'A model reading', basis: 'model', evidence: [first, 'p99-b9'] }, { text: 'A claim without a source', basis: 'paper', evidence: [] }] });
@@ -594,35 +594,50 @@ const readSettings = async profile => JSON.parse(await fs.readFile(path.join(pro
       const record = (id, createdAt) => `    {\n      "id": "${id}",\n      "createdAt": "${createdAt}",\n      "connection": "gpt-web",\n      "model": "fixture-model",\n      "kind": "ask",\n      "question": "Q ${id}",\n      "sections": { "answer": [{ "text": "An answer", "basis": "paper", "evidence": [] }] },\n      "coverage": {},\n      "rejected": [],\n      "adoptions": []\n    }`;
       const conflicted = (ours, theirs) => `{\n  "version": 1,\n  "results": [\n<<<<<<< HEAD:.${nameFirst.id}/ai/x.json\n${ours}\n=======\n${theirs}\n>>>>>>> 716c02e:.${appName.id}/ai/x.json\n  ]\n}\n`;
       const openSummary = async () => { await p.evaluate(() => { const key = targetKey(); insightState.results.delete(key); insightState.loading?.delete(key); insightState.unreadable?.delete(key); document.querySelector('#toast').textContent = ''; }); await p.locator('.reader-panel [data-tab="메모"]').click(); await p.locator('.reader-panel [data-tab="요약"]').click(); await p.locator('.insight-panel').waitFor(); };
+      const openChat = async () => { await p.locator('.reader-panel [data-tab="AI"]').click(); await p.locator('.insight-chat').waitFor(); };
       await fs.mkdir(path.dirname(aiFile), { recursive: true }); await fs.writeFile(aiFile, conflicted(record('aaaa', '2026-10-29T01:00:00.000Z'), record('bbbb', '2026-11-10T01:00:00.000Z')));
-      await openSummary(); await p.locator('.insight-card').nth(1).waitFor();
-      assert.equal(await p.locator('.insight-card').count(), 2); assert.equal(await p.evaluate(() => document.querySelector('#toast').textContent), '', 'no notice');
+      // (Both are questions: the AI tab shows the latest as its conversation, the other under 지난 대화.)
+      // The right panel's seven tabs, with short English names (Annotations kept).
+      assert.deepEqual(await p.locator('.reader-panel .tabs [data-tab]').allTextContents(), ['Info', 'Files', 'Summary', 'AI', 'Annotations', 'Memo', 'Tags']);
+      // English takes two rows of tabs (the panel is too narrow for one), each from the left.
+      assert.equal(await p.evaluate(() => { const tabs = [...document.querySelectorAll('.reader-panel>.tabs button')], top = tabs[0].getBoundingClientRect().top, second = tabs.filter(b => b.getBoundingClientRect().top > top + 5); return second.length === 0 || Math.abs(second[0].getBoundingClientRect().left - tabs[0].getBoundingClientRect().left) < 2; }), true, 'a second row starts under the first tab');
+      await openSummary(); await openChat(); await p.locator('.chat-turn').waitFor();
+      assert.deepEqual(await p.locator('.chat-q').allTextContents(), ['Q bbbb']); assert.equal(await p.locator('[data-chat-threads]').getAttribute('aria-label'), '2 past conversations');
+      assert.equal(await p.evaluate(() => document.querySelector('#toast').textContent), '', 'no notice');
       await fs.writeFile(aiFile, conflicted(record('aaaa', '2026-10-29T01:00:00.000Z') + ',,', record('bbbb', '2026-11-10T01:00:00.000Z') + ',,'));
       await openSummary(); await p.locator('.insight-results-panel .error').waitFor();
       const unreadable = await shown('.insight-results-panel'); noKorean(unreadable, 'AI records that cannot be read');
       assert.match(unreadable, new RegExp('cannot be read \\(git merge conflict markers are left in it\\): ' + RegExp.escape(appName.vaultDir) + '/ai/[-a-z0-9]+\\.json')); assert.ok(!unreadable.includes(folder), 'no folder of the computer');
-      assert.equal(await p.evaluate(() => document.querySelector('#toast').textContent), '', 'no notice'); assert.equal(await p.locator('#insight-question').isEnabled(), true, 'the question box still works');
+      assert.equal(await p.evaluate(() => document.querySelector('#toast').textContent), '', 'no notice');
       // Nothing is sent while the records cannot be read: the buttons say why, and the main process refuses before the model.
-      assert.equal(await p.locator('.insight-panel .composer-send').isDisabled(), true); assert.equal(await p.locator('[data-action="ai-summary"]').isDisabled(), true);
+      assert.equal(await p.locator('[data-action="ai-summary"]').isDisabled(), true);
+      await openChat(); noKorean(await shown('.insight-chat'), 'AI conversation, records that cannot be read'); await p.locator('.insight-chat .insight-status.error').waitFor();
+      assert.equal(await p.locator('#insight-question').isEnabled(), true, 'the question box still works'); assert.equal(await p.locator('.insight-chat .composer-send').isDisabled(), true);
+      await p.locator('.reader-panel [data-tab="요약"]').click();
       assert.match(await p.locator('[data-action="ai-summary"]').getAttribute('title'), /cannot be read, so no AI request is sent/);
       const calls = await app.evaluate(() => globalThis.aiCalls);
       assert.match(await p.evaluate(async () => { const hash = await window.appApi.originalHash(state.storageKey, state.selected, state.selectedAttachment); return window.appApi.aiRun(state.storageKey, state.selected, state.selectedAttachment, 'ask', 'fixture-model', { connection: 'gpt-web', sourceHash: hash, question: 'q', blocks: [{ id: 'p1-b1', page: 1, text: 'A research paper connects ideas.' }] }).then(() => 'sent', error => error.message); }), /⟦APP_AI_RECORDS_UNREADABLE⟧/);
       assert.equal(await app.evaluate(() => globalThis.aiCalls), calls, 'the model was not asked');
       await fs.rm(aiFile); await openSummary();
       noKorean(await shown('.insight-panel, .insight-results-panel'), 'AI panel, no results');
-      // An AI summary: the dialog, then its card closed and open (sources, a model's reading, one without a source).
-      await p.locator('[data-action="ai-summary"]').click(); await p.locator('#dialog[open] [data-action="ai-send"]').waitFor();
-      noKorean(await dialogShown(), 'summary dialog');
-      await p.locator('#dialog[open] [data-action="ai-send"]').click(); await p.locator('.insight-card').waitFor();
+      // An AI summary, sent with the tab's 연결·모델 chip, then its card closed and open (sources, a model's reading, one
+      // without a source).
+      await p.locator('[data-model-chip="ask-model"]').waitFor(); assert.match(await p.locator('[data-model-chip="ask-model"]').innerText(), /ChatGPT web account/);
+      await p.locator('[data-action="ai-summary"]').click(); await p.locator('.insight-card').waitFor();
       noKorean(await shown('.insight-results-panel'), 'AI records, a summary');
       await p.locator('.insight-card').first().click(); await p.locator('.insight-card.open').waitFor();
       const card = await shown('.insight-results-panel'); noKorean(card, 'AI records, the summary open');
       assert.match(card, /AI summary/); assert.match(card, /Model's interpretation/); assert.match(card, /Insufficient evidence/);
-      // A question about the item.
-      await p.locator('#insight-question').fill('What does it connect?'); await p.locator('[data-insight-ask] button').click(); await p.locator('#dialog[open] [data-action="ai-send"]').waitFor();
-      noKorean(await dialogShown(), 'question dialog');
-      await p.locator('#dialog[open] [data-action="ai-send"]').click(); await p.locator('.insight-card').nth(1).waitFor();
-      noKorean(await shown('.insight-results-panel'), 'AI records, a question');
+      // A question about the item, in the AI tab's conversation.
+      await openChat(); noKorean(await shown('.insight-chat'), 'AI conversation, empty');
+      await p.locator('#insight-question').fill('What does it connect?'); await p.locator('[data-insight-ask] .composer-send').click(); await p.locator('.chat-turn').waitFor();
+      noKorean(await shown('.insight-chat'), 'AI conversation, a question');
+      // The wide question (⤢), the past conversations and the memo menu in English.
+      await p.locator('[data-insight-ask-wide]').click(); await p.locator('#insight-question-wide').waitFor(); noKorean(await dialogShown(), 'wide question'); await p.keyboard.press('Escape');
+      await p.locator('[data-chat-threads]').click(); await p.locator('.chat-threads').waitFor(); noKorean(await shown('.insight-chat'), 'AI conversation, past conversations');
+      await p.locator('.chat-turn [data-chat-memo]').click(); await p.locator('#toast').filter({ hasText: 'Sent to a new memo.' }).waitFor();
+      await p.locator('.chat-turn [data-chat-memo]').click(); await p.locator('.chat-memo-menu').waitFor(); noKorean(await shown('.chat-memo-menu'), 'memo menu'); await p.keyboard.press('Escape');
+      await p.locator('.reader-panel [data-tab="요약"]').click(); await p.locator('.insight-panel').waitFor();
       // What the app writes into a memo is in the language of the result it comes from (here English, then Japanese);
       // a head written in any language, and the Korean ones written before, show as chips named in the screen language.
       await p.evaluate(() => window.appApi.setLanguage({ ai: 'ja' })); await p.waitForFunction(() => aiLanguageNow === 'ja');
@@ -632,7 +647,7 @@ const readSettings = async profile => JSON.parse(await fs.readFile(path.join(pro
       const adopted = () => p.evaluate(() => notes[`${state.selected}-summary-0`] || '');
       assert.match(await adopted(), /^\[AI summary · fixture-model · [A-Z][a-z]{2} \d{1,2}, \d{4}\]\n/, 'an English result keeps an English head after the change');
       const before = (await results()).length;
-      await p.locator('[data-action="ai-summary"]').click(); await p.locator('#dialog[open] [data-action="ai-send"]').click();
+      await p.locator('[data-action="ai-summary"]').click();
       await p.waitForFunction(n => insightState.results.get(targetKey()).length > n, before);
       const japanese = (await results()).find(r => r.kind === 'summary'); assert.equal(japanese.language, 'ja');
       assert.doesNotMatch(await adopted(), /AI 要約/, 'parts with writing are not filled by themselves');
@@ -654,10 +669,10 @@ const readSettings = async profile => JSON.parse(await fs.readFile(path.join(pro
       assert.equal(await p.evaluate(() => window.appApi.readLanguage().translationAsk), true);
       assert.equal(await p.evaluate(() => { const box = document.createElement('div'); box.innerHTML = languageSection(); return box.querySelector('#language-translation option').textContent; }), 'Ask when translating');
       await p.locator('.reader-view-modes [data-mode="dual"]').click(); await p.locator('#dialog[open] #translation-language').waitFor();
-      assert.deepEqual(await p.locator('#translation-language option').evaluateAll(list => list.map(o => [o.value, o.textContent])), [['', 'Choose a language'], ['ko', '한국어']]);
+      // The only language there is (Korean) is chosen already: nothing to pick, and the field says what the result is.
+      assert.deepEqual(await p.locator('#translation-language option').evaluateAll(list => list.map(o => [o.value, o.textContent, o.selected])), [['ko', '한국어', true]]);
       const asking = await dialogShown(); noKorean(asking, 'translation dialog asking for the language'); assert.match(asking, /More languages are coming\./);
       await p.setViewportSize({ width: 800, height: 600 }); await unfitAt(p, 'translation dialog asking for the language'); await p.setViewportSize({ width: 1400, height: 950 });
-      await p.locator('#dialog[open] [data-action="gpt-start"]').click(); assert.equal(await p.evaluate(() => dialog.open && !document.querySelector('#translation-language').validity.valid), true, 'not started without a language');
       await p.locator('#dialog[open] button.secondary[data-action="close"]').click(); await p.waitForFunction(() => !dialog.open);
       assert.equal((await readSettings(profile)).language.translation, null, 'cancelling keeps nothing');
       assert.match(await p.evaluate(() => window.appApi.startTranslation(state.storageKey, state.selected, 'x', [], 'fixture-model', {}).then(() => 'started', error => error.message)), /⟦APP_TRANSLATION_LANGUAGE⟧Choose the translation language first\./);

@@ -3,10 +3,11 @@
    and exporting never ask for a translation or any model. */
 // The highlighter's four (yellow, green, pink, sky) are strong colours that, laid as a highlighter lays them on white paper
 // (multiply, opacity .35), show the pastel colours of the example: seen = 1 − .35 × (1 − value) per channel. The four it
-// had before (INK_HIGHLIGHTER_BEFORE) stay on offer in its + panel, which also has the example's orange and violet.
-const inkPalettes={pen:['#1f2937','#1d4ed8','#dc2626','#047857'],highlighter:['#fffc00','#00f600','#cc00ee','#00f4f6']};
+// had before (INK_HIGHLIGHTER_BEFORE) stay on offer in its + panel, which also has the example's orange and violet, and
+// the purple (#cc00ee, seen #eda6f9) that was its pink until 1.1.9; the pink is now #ff3fbf (seen #ffbce9, lighter).
+const inkPalettes={pen:['#1f2937','#1d4ed8','#dc2626','#047857'],highlighter:['#fffc00','#00f600','#ff3fbf','#00f4f6']};
 const INK_HIGHLIGHTER_BEFORE=['#fde047','#4ade80','#f472b6','#60a5fa'];
-const inkColorNames={'#1f2937':tr('검정'),'#1d4ed8':tr('파랑'),'#dc2626':tr('빨강'),'#047857':tr('초록',null,'color'),'#7c3aed':tr('보라'),'#fffc00':tr('노랑'),'#00f600':tr('연두'),'#cc00ee':tr('분홍'),'#00f4f6':tr('하늘'),'#f1a118':tr('주황'),'#1820e0':tr('연보라'),
+const inkColorNames={'#1f2937':tr('검정'),'#1d4ed8':tr('파랑'),'#dc2626':tr('빨강'),'#047857':tr('초록',null,'color'),'#7c3aed':tr('보라'),'#fffc00':tr('노랑'),'#00f600':tr('연두'),'#ff3fbf':tr('분홍'),'#cc00ee':tr('보라'),'#00f4f6':tr('하늘'),'#f1a118':tr('주황'),'#1820e0':tr('연보라'),
   '#9f1239':tr('와인'),'#ff8a65':tr('산호'),'#fecdd3':tr('연분홍'),'#fed7aa':tr('살구'),'#92400e':tr('갈색'),'#0891b2':tr('청록'),'#134e4a':tr('짙은 청록'),'#808000':tr('올리브'),'#365314':tr('짙은 올리브'),'#ecfccb':tr('연한 연두'),
   '#fde047':tr('진한 노랑'),'#4ade80':tr('진한 연두'),'#f472b6':tr('진한 분홍'),'#60a5fa':tr('진한 하늘')};
 const inkWidths={pen:{min:.5,max:6,step:.25},highlighter:{min:4,max:24,step:1}};
@@ -20,9 +21,12 @@ const inkState={tool:'read',color:{pen:inkPalettes.pen[0],highlighter:inkPalette
 const inkWidthOk=(tool,w)=>Number.isFinite(w)&&w>=inkWidths[tool].min&&w<=inkWidths[tool].max;
 // A highlighter colour chosen in an earlier version (the four before, and the older yellow #facc15) is read as the
 // colour of the same name now; strokes keep the colour they were drawn in.
-const inkHighlighterMoved={'#facc15':'#fffc00','#fde047':'#fffc00','#4ade80':'#00f600','#f472b6':'#cc00ee','#60a5fa':'#00f4f6'};
+const inkHighlighterMoved={'#facc15':'#fffc00','#fde047':'#fffc00','#4ade80':'#00f600','#f472b6':'#ff3fbf','#60a5fa':'#00f4f6'};
 const inkRecentMax=6;
-try{const saved=JSON.parse(localStorage.getItem('app-ink')||'null');if(saved){if(inkHighlighterMoved[saved.color?.highlighter]&&!(Array.isArray(saved.custom?.highlighter)&&saved.custom.highlighter.includes(saved.color.highlighter)))saved.color.highlighter=inkHighlighterMoved[saved.color.highlighter];for(const tool of ['pen','highlighter']){if(Array.isArray(saved.recent?.[tool]))inkState.recent[tool]=[...new Set(saved.recent[tool].filter(inkHex))].slice(0,inkRecentMax);if(Array.isArray(saved.custom?.[tool]))inkState.custom[tool]=[...new Set(saved.custom[tool].filter(inkHex))].slice(-inkCustomMax);if(inkPalettes[tool].includes(saved.color?.[tool])||inkState.custom[tool].includes(saved.color?.[tool]))inkState.color[tool]=saved.color[tool];
+try{const saved=JSON.parse(localStorage.getItem('app-ink')||'null');if(saved){if(inkHighlighterMoved[saved.color?.highlighter]&&!(Array.isArray(saved.custom?.highlighter)&&saved.custom.highlighter.includes(saved.color.highlighter)))saved.color.highlighter=inkHighlighterMoved[saved.color.highlighter];for(const tool of ['pen','highlighter']){if(Array.isArray(saved.recent?.[tool]))inkState.recent[tool]=[...new Set(saved.recent[tool].filter(inkHex))].slice(0,inkRecentMax);if(Array.isArray(saved.custom?.[tool]))inkState.custom[tool]=[...new Set(saved.custom[tool].filter(inkHex))].slice(-inkCustomMax);
+  // The highlighter's pink until 1.1.9 (#cc00ee, now its purple in the + panel), chosen then: kept, as a colour of the row.
+  if(tool==='highlighter'&&saved.color?.highlighter==='#cc00ee'&&!inkState.custom.highlighter.includes('#cc00ee'))inkState.custom.highlighter=[...inkState.custom.highlighter,'#cc00ee'].slice(-inkCustomMax);
+  if(inkPalettes[tool].includes(saved.color?.[tool])||inkState.custom[tool].includes(saved.color?.[tool]))inkState.color[tool]=saved.color[tool];
   const sizes=saved.sizes?.[tool],at=saved.sizeIndex?.[tool],w=Number(saved.width?.[tool]);
   if(Array.isArray(sizes)&&sizes.length===3&&sizes.every(v=>inkWidthOk(tool,v))&&[0,1,2].includes(at)){inkState.sizes[tool]=sizes.map(Number);inkState.sizeIndex[tool]=at;}
   // Settings from before the presets: the saved width becomes the nearest preset.
@@ -30,7 +34,7 @@ try{const saved=JSON.parse(localStorage.getItem('app-ink')||'null');if(saved){if
   inkState.width[tool]=inkState.sizes[tool][inkState.sizeIndex[tool]];}
   inkState.touchWrites=saved.touchWrites===true;inkState.inputSeen=saved.inputSeen===true;if(typeof saved.includeInk==='boolean')inkState.includeInk=saved.includeInk;
   // Text boxes: the colour used last (the next box starts with it) and colours picked by hand (newest first).
-  if(inkHex(saved.textColor))inkState.textColor=saved.textColor;if(Number.isInteger(saved.textSize)&&saved.textSize>=6&&saved.textSize<=72)inkState.textSize=saved.textSize;if(Array.isArray(saved.textCustom))inkState.textCustom=[...new Set(saved.textCustom.filter(inkHex))].slice(0,4);}}catch{/* saved pen settings that cannot be read: the defaults stay */}
+  if(inkHex(saved.textColor))inkState.textColor=saved.textColor;if(Number.isFinite(saved.textSize)&&saved.textSize>=6&&saved.textSize<=72)inkState.textSize=Math.round(saved.textSize*2)/2;if(Array.isArray(saved.textCustom))inkState.textCustom=[...new Set(saved.textCustom.filter(inkHex))].slice(0,4);}}catch{/* saved pen settings that cannot be read: the defaults stay */}
 function persistInkPrefs(){try{localStorage.setItem('app-ink',JSON.stringify({color:inkState.color,custom:inkState.custom,recent:inkState.recent,width:inkState.width,sizes:inkState.sizes,sizeIndex:inkState.sizeIndex,touchWrites:inkState.touchWrites,inputSeen:inkState.inputSeen,includeInk:inkState.includeInk,...(inkState.textColor?{textColor:inkState.textColor}:{}),...(inkState.textSize?{textSize:inkState.textSize}:{}),textCustom:inkState.textCustom||[]}));}catch{}}
 // Touch writing is offered only once a pen or touch screen is known: the
 // system reports touch points, or a pen/touch pointer has reached the app
@@ -59,10 +63,19 @@ function inkDoc(surface){
   let doc=inkState.docs.get(key);
   if(!doc){
     doc={key,libraryId:state.storageKey,paperId:state.selected,attachmentId:state.selectedAttachment,surface,strokes:new Map(),pending:[],saving:null,failed:null,stale:false,containers:new Set()};
-    doc.loaded=window.appApi.inkLoad(doc.libraryId,doc.paperId,doc.attachmentId,surface).then(view=>{doc.stale=view.stale;for(const stroke of view.strokes)doc.strokes.set(stroke.id,stroke);if(view.stale)toast(tr('원문 파일이 바뀌어 이전 필기를 표시하지 않습니다. 필기 기록은 보관합니다.'));}).catch(error=>{doc.loadError=error;toast(tr('필기를 불러오지 못했습니다: {error}',{error:shownError(error)}));});
+    doc.loaded=window.appApi.inkLoad(doc.libraryId,doc.paperId,doc.attachmentId,surface).then(view=>{doc.stale=view.stale;for(const stroke of view.strokes)doc.strokes.set(stroke.id,stroke);if(view.stale)toast(tr('원문 파일이 바뀌어 이전 필기를 표시하지 않습니다. 필기 기록은 보관합니다.'));}).catch(error=>{doc.loadError=error;if(inkState.docs.get(key)===doc)inkState.docs.delete(key);toast(tr('필기를 불러오지 못했습니다: {error}',{error:shownError(error)}));});
     inkState.docs.set(key,doc);
   }
   return doc;
+}
+// After a sync, ink kept for the open panes is read again from the vault (another device's writing shows), except a
+// document still saving or waiting to save, which keeps what it has.
+function inkReloadAll(){
+  for(const [key,doc] of [...inkState.docs]){
+    if(doc.pending.length||doc.saving)continue;inkState.docs.delete(key);
+    if(inkState.selection?.doc===doc){inkState.selection=null;document.querySelectorAll('.ink-selection').forEach(n=>n.remove());}
+    for(const container of [...doc.containers]){const surface=container.inkSurface;container.inkSurface=null;inkAttach(container,surface);}
+  }
 }
 function inkPageViews(container){const viewer=container.pdfViewer;if(!viewer)return [];const views=[];for(let i=0;i<viewer.pagesCount;i++){const view=viewer.getPageView(i);if(view?.div?.dataset.ready==='true'&&view.pdfPage)views.push(view);}return views;}
 function inkAttach(container,surface){
@@ -70,7 +83,7 @@ function inkAttach(container,surface){
   if(container.inkSurface===surface)return;
   container.inkDoc?.containers.delete(container);container.inkSurface=surface;container.inkDoc=surface?inkDoc(surface):null;
   container.querySelectorAll('.app-ink-layer,.app-ink-live').forEach(node=>node.remove());
-  if(!container.inkBound){container.inkBound=true;container.addEventListener('app-pagerendered',event=>{if(container.inkDoc)inkDrawPage(container,event.detail.pageView);});}
+  if(!container.inkBound){container.inkBound=true;container.addEventListener('app-pagerendered',event=>{if(container.inkDoc){inkDrawPage(container,event.detail.pageView);inkSelectionRefit(container,event.detail.pageView);}});}
   const doc=container.inkDoc;if(!doc)return;doc.containers.add(container);inkPanes.add(container);
   doc.loaded.then(()=>{if(container.inkDoc===doc)for(const view of inkPageViews(container))inkDrawPage(container,view);});
 }
@@ -146,6 +159,9 @@ function inkPressure(event){return inkPenLike(event)&&event.pressure>0?Math.min(
 function inkPointerDown(container,view,canvas,event){
   if(inkState.tool==='read'||!container.inkDoc)return;
   const doc=container.inkDoc;
+  // Ink that could not be read is not written over (what was there would be hidden under the new writing): it is read
+  // again when the paper opens again.
+  if(doc.loadError){event.preventDefault();toast(tr('필기를 불러오지 못해 이 쪽에 쓸 수 없습니다. 논문을 다시 열어 보세요.'));return;}
   // A palm touching the screen while the pen writes is ignored; otherwise a
   // finger moves the page unless touch writing is switched on.
   inkEndStale(event);
@@ -221,6 +237,17 @@ function inkErase(s,x,y){
 }
 // Whether a point (page units) is within `radius` of a stroke's line, its width counted: what the eraser touches and
 // what the select tool presses (notebook pages too).
+// The points (indices) the partial eraser takes at (x, y): those within reach, and both ends of a segment that passes
+// within reach between them (a shape's side, a straight line or a straightened highlight has only its corners as
+// points, and is cut where it is touched, not only at a corner).
+function inkPartialHits(p,x,y,reach){
+  const hits=new Set();
+  for(let i=0;i<p.length;i+=4){
+    if(Math.hypot(p[i]-x,p[i+1]-y)<=reach){hits.add(i);continue;}
+    if(i+4<p.length&&Math.hypot(p[i+4]-x,p[i+5]-y)>reach&&inkSegmentDistance([x,y],[p[i],p[i+1]],[p[i+4],p[i+5]])<=reach){hits.add(i);hits.add(i+4);}
+  }
+  return hits;
+}
 function inkStrokeReach(stroke,x,y,radius){
   const reach=radius+(stroke.tool==='highlighter'?stroke.width:inkPressureWidth(stroke.width,1))/2,p=stroke.points;
   if(!inkNear(stroke,x,y,reach))return false;
@@ -482,9 +509,9 @@ function inkRecolorSelection(color){
 // (the highlighter's, inkSwatchRows, are lighter); the last row holds the colours this tool used
 // lately (not those of the text boxes), a right click taking one off. A colour chosen there or with the wheel joins the
 // tool's row and is chosen (one already in the row is only chosen), and the panel closes.
-// The highlighter's rows: the four it had before and a violet; its four and the example's orange; the text's last two
-// rows with the example's violet in place of the dark teal.
-const inkSwatchRows=kind=>kind==='highlighter'?[[...INK_HIGHLIGHTER_BEFORE,'#c4b5fd'],[...inkPalettes.highlighter,'#f1a118'],INK_TEXT_BRIGHT[0],INK_TEXT_BRIGHT[1].map(c=>c==='#134e4a'?'#1820e0':c)]:inkTextColorRows();
+// The highlighter's rows: the four it had before and the example's orange; its four and the purple (its pink until
+// 1.1.9); the text's last two rows with the example's violet in place of the dark teal.
+const inkSwatchRows=kind=>kind==='highlighter'?[[...INK_HIGHLIGHTER_BEFORE,'#f1a118'],[...inkPalettes.highlighter,'#cc00ee'],INK_TEXT_BRIGHT[0],INK_TEXT_BRIGHT[1].map(c=>c==='#134e4a'?'#1820e0':c)]:inkTextColorRows();
 let inkColorPanel=null;
 function closeInkColorPanel(focus=false){
   if(!inkColorPanel)return false;inkColorPanel.remove();inkColorPanel=null;
@@ -742,7 +769,9 @@ globalThis.appInk.pdf={
     const point=(x,y)=>vp.convertToPdfPoint((x-box.x0)*u+nx,(y-box.y0)*u+ny).map(r2),page=t.view.id-1,createdAt=new Date().toISOString(),marks=globalThis.appInkMarks,out=[];
     for(const st of strokes){const points=[...st.points];for(let i=0;i<points.length;i+=4){const [x,y]=point(points[i],points[i+1]);points[i]=x;points[i+1]=y;}
       out.push({id:inkId(),page,tool:st.tool,color:st.color,width:st.width,points,...(st.shape?{shape:st.shape}:{}),createdAt});}
-    for(const it of items){const size=Math.min(72,Math.max(6,Number.isFinite(it.size)?it.size:12)),look=marks.textLook(it),pad=marks.textBoxFrame({width:size,border:look.border}).out,[x,y]=point(it.x+pad,it.y+pad);
+    // A text longer than a PDF page's box takes (2000, desktop/ink.cjs) is left where it came from: it would have the
+    // whole batch refused when saved.
+    for(const it of items){if(String(it.text||'').length>2000)continue;const size=Math.min(72,Math.max(6,Number.isFinite(it.size)?it.size:12)),look=marks.textLook(it),pad=marks.textBoxFrame({width:size,border:look.border}).out,[x,y]=point(it.x+pad,it.y+pad);
       out.push({id:inkId(),page,tool:'text',color:marks.hexColor(it.color)||'#111827',width:size,points:[x,y,0,0],text:it.text,...(it.bold?{bold:true}:{}),...(it.italic?{italic:true}:{}),...(it.underline?{underline:true}:{}),...(it.align&&it.align!=='left'?{align:it.align}:{}),...(look.fill?{fill:look.fill}:{}),...(look.border?{border:{...look.border}}:{}),createdAt});
       // The box is as wide as its text, as one typed on the PDF is. It keeps the notebook box's width only when the text
       // needs it to wrap as it did there (a box wider than its text would stand with empty room at its right).
@@ -1039,6 +1068,17 @@ function inkScaleFactor(box,start,last){
   const w=box.x1-box.x0,h=box.y1-box.y0,d=Math.hypot(w,h)||1,along=((last[0]-start[0])*w+(last[1]-start[1])*h)/d;
   return Math.max(.1,Math.min(10,(d+along)/d));
 }
+// A page drawn again (zoomed, or drawn anew after scrolling away) loses the selection's box with its layers: the box is
+// measured again from the chosen strokes at the page's new size and shown, so what Delete and the palette act on is
+// always on screen. A selection whose strokes are gone is let go.
+function inkSelectionRefit(container,view){
+  if(inkTextLast?.container===container&&inkTextLast.view?.id===view.id&&!view.div.querySelector('.ink-text-selected'))inkTextSelectionDraw();
+  const sel=inkState.selection;if(!sel||sel.container!==container||sel.page!==view.id-1||view.div.querySelector('.ink-selection'))return;
+  const strokes=sel.ids.map(id=>sel.doc.strokes.get(id)).filter(Boolean);if(!strokes.length){inkState.selection=null;return;}
+  const boxes=strokes.map(st=>inkBox(st,view.viewport));
+  sel.box={x0:Math.min(...boxes.map(q=>q.x0))-4,y0:Math.min(...boxes.map(q=>q.y0))-4,x1:Math.max(...boxes.map(q=>q.x1))+4,y1:Math.max(...boxes.map(q=>q.y1))+4};
+  inkSelectionDraw(container);
+}
 function inkSelectionDraw(container){
   // There is one selection: a box left in another pane (a selection made there before) would act on this one.
   document.querySelectorAll('.ink-selection').forEach(n=>n.remove());const sel=inkState.selection;if(!sel||sel.container!==container)return;
@@ -1078,7 +1118,7 @@ inkErase=function(s,x,y){
     if(['text','mark'].includes(stroke.tool)){const b=inkBox(stroke,s.view.viewport),v=s.view.viewport.convertToViewportPoint(x,y);if(v[0]>=b.x0&&v[0]<=b.x1&&v[1]>=b.y0&&v[1]<=b.y1){s.erased.set(stroke.id,stroke);hit=true;}continue;}
     const reach=radius+(stroke.tool==='highlighter'?stroke.width:inkPressureWidth(stroke.width,1))/2;
     if(!inkNear(stroke,x,y,reach))continue;
-    for(let i=0;i<stroke.points.length;i+=4)if(Math.hypot(stroke.points[i]-x,stroke.points[i+1]-y)<=reach){let set=s.cut.get(stroke.id);if(!set){set=new Set();s.cut.set(stroke.id,set);}if(!set.has(i)){set.add(i);hit=true;}}
+    for(const i of inkPartialHits(stroke.points,x,y,reach)){let set=s.cut.get(stroke.id);if(!set){set=new Set();s.cut.set(stroke.id,set);}if(!set.has(i)){set.add(i);hit=true;}}
   }
   if(!hit||s.previewFrame)return;
   // Preview: draw the page as it will look after the cut, once per frame
@@ -1185,7 +1225,11 @@ function inkTextPlace(){
   if(!t.box.isConnected){t.lost();inkTextBarClose();return;}
   const r=t.box.getBoundingClientRect(),h=inkTextBar.offsetHeight,w=inkTextBar.offsetWidth,above=r.top-h-12>=56;
   inkTextBar.style.left=`${Math.max(8,Math.min(r.left+r.width/2-w/2,innerWidth-w-8))}px`;inkTextBar.style.top=`${above?r.top-h-12:r.bottom+12}px`;inkTextBar.dataset.side=above?'above':'below';
-  if(inkTextPop){
+  // The size list hangs right under the size box, as wide as it, with no tail.
+  if(inkTextPop?.dataset.kind==='sizes'){
+    const a=inkTextBar.querySelector('.ink-tb-size-box').getBoundingClientRect(),ph=inkTextPop.offsetHeight,up=a.bottom+4+ph>innerHeight-8&&a.top-4-ph>=8;
+    Object.assign(inkTextPop.style,{left:`${Math.max(8,Math.min(a.left,innerWidth-inkTextPop.offsetWidth-8))}px`,top:`${up?a.top-4-ph:a.bottom+4}px`,minWidth:`${a.width}px`});inkTextPop.dataset.side=up?'above':'below';
+  }else if(inkTextPop){
     const b=inkTextBar.getBoundingClientRect(),anchor=inkTextBar.querySelector(`[data-tb="${inkTextPop.dataset.kind}"]`)?.getBoundingClientRect()||b,pw=inkTextPop.offsetWidth,ph=inkTextPop.offsetHeight,mid=anchor.left+anchor.width/2;
     const left=Math.max(8,Math.min(mid-28,innerWidth-pw-8)),up=above?b.top-ph-12>=8:b.bottom+ph+12>innerHeight;
     Object.assign(inkTextPop.style,{left:`${left}px`,top:`${up?b.top-ph-12:b.bottom+12}px`});inkTextPop.style.setProperty('--tail',`${Math.max(14,Math.min(pw-14,mid-left))}px`);inkTextPop.dataset.side=up?'above':'below';
@@ -1221,7 +1265,8 @@ function inkTextBarHtml(s){
   const toggle=(k,label,title)=>`<button type="button" data-tb="${k}" aria-pressed="${s[k]}" title="${title}" aria-label="${title}">${label}</button>`,next=INK_TEXT_ALIGNS[(INK_TEXT_ALIGNS.indexOf(s.align)+1)%3];
   const open=k=>inkTextPop?.dataset.kind===k,list=inkTextTarget?inkListAt(inkTextTarget.area):null,listIcon=INK_LIST_TYPES.find(([k])=>k===(list?.type||'bullet'))[2];
   return `<button type="button" class="ink-tb-color" data-tb="color" aria-haspopup="true" aria-expanded="${open('color')}" title="${tr('텍스트 색상')}" aria-label="${tr('텍스트 색상 {color}',{color:s.color})}"><span style="--c:${s.color};color:${inkTextOn(s.color)}">${INK_CHEVRON}</span></button>`+
-    `<select class="ink-tb-size" data-tb="size" title="${tr('글자 크기 (pt)')}" aria-label="${tr('글자 크기 (pt)')}">${[...new Set([...INK_TEXT_SIZE_CHOICES,Number(s.size)])].sort((a,b)=>a-b).map(n=>`<option value="${n}" ${n===Number(s.size)?'selected':''}>${n}</option>`).join('')}</select>`+
+    `<span class="ink-tb-size-box"><input class="ink-tb-size" type="text" inputmode="decimal" data-tb="size" value="${inkSizeText(s.size)}" maxlength="6" autocomplete="off" spellcheck="false" title="${tr('글자 크기 (pt)')}" aria-label="${tr('글자 크기 (pt)')}">`+
+    `<button type="button" class="ink-tb-sizes" data-tb="sizes" aria-haspopup="true" aria-expanded="${open('sizes')}" title="${tr('글자 크기 목록')}" aria-label="${tr('글자 크기 목록')}">${INK_CHEVRON}</button></span>`+
     toggle('bold','<b>B</b>',tr('굵게 (Ctrl+B)'))+toggle('italic','<i>I</i>',tr('기울임 (Ctrl+I)'))+toggle('underline','<u>U</u>',tr('밑줄 (Ctrl+U)'))+
     `<button type="button" data-tb="align" data-value="${next}" title="${tr('정렬: {now} (누르면 {next})',{now:({left:tr('왼쪽'),center:tr('가운데'),right:tr('오른쪽')})[s.align],next:({left:tr('왼쪽'),center:tr('가운데'),right:tr('오른쪽')})[next]})}" aria-label="${tr('정렬 바꾸기')}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${INK_ALIGN_PATHS[s.align]}"/></svg></button>`+
     `<button type="button" data-tb="list" aria-haspopup="true" aria-expanded="${open('list')}" aria-pressed="${Boolean(list)}" title="${tr('목록',null,'text list')}" aria-label="${tr('목록',null,'text list')}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${listIcon}"/></svg></button>`+
@@ -1233,8 +1278,16 @@ function inkTextBarOpen(target){
   inkTextTarget=target;inkTextBarShow();
 }
 function inkTextBarClose(){inkTextPop?.remove();inkTextPop=null;inkTextBar?.remove();inkTextBar=null;inkTextTarget=null;}
-// The size menu's choices in points (a size set otherwise is added to the list).
-const INK_TEXT_SIZE_CHOICES=[8,9,10,11,12,14,16,18,20,24,28,32,36,48,60,72];
+// The size list's choices in points. Any size from 6 to 72 can also be typed, in steps of half a point ("10.5",
+// "10,5" and "12pt" read too); the stored boxes take that range on every version (ink.cjs validStroke, notebook.cjs).
+const INK_TEXT_SIZE_CHOICES=[8,9,10,11,12,14,16,18,20,24,28,32,36,48,60,72],INK_TEXT_SIZE_MIN=6,INK_TEXT_SIZE_MAX=72;
+const inkSizeText=n=>String(Math.round(Number(n)*2)/2);
+// A typed size: its number in half points within the range (null when it is no number); out tells it was moved in.
+function inkSizeValue(value){
+  const m=/^(\d{1,3}(?:[.,]\d*)?)\s*(?:pt)?$/i.exec(String(value??'').trim());if(!m)return null;
+  const n=Math.round(Number(m[1].replace(',','.'))*2)/2;if(!Number.isFinite(n))return null;
+  const kept=Math.min(INK_TEXT_SIZE_MAX,Math.max(INK_TEXT_SIZE_MIN,n));return {size:kept,out:kept!==n};
+}
 function inkTextBarShow(){
   const t=inkTextTarget;if(!t)return;
   if(!inkTextBar){inkTextBar=document.createElement('div');inkTextBar.className='ink-text-bar';inkTextBar.setAttribute('role','toolbar');inkTextBar.setAttribute('aria-label',tr('텍스트 서식'));document.body.append(inkTextBar);}
@@ -1249,16 +1302,22 @@ function inkTextPopToggle(kind){
     inkTextPop.innerHTML=inkSwatchPanelHtml({title:tr('텍스트 색상'),rows:inkTextColorRows(),rowTitle:tr('펜 색'),added:inkTextAdded(),chosen:t.style.color,attr:'data-tb-color',customAttr:'data-tb-custom',
       removable:{attr:'data-tb-added',has:c=>(inkState.textCustom||[]).includes(c),title:tr('고른 색 · 오른쪽 클릭으로 지우기')},name:c=>inkColorNames[c]?tr('펜 색 {name}',{name:inkColorNames[c]}):tr('색 {color}',{color:c})});}
   else if(kind==='box'){inkTextPop.setAttribute('aria-label',tr('상자 모양'));inkTextPop.innerHTML=inkTextBoxHtml(t.style);}
+  else if(kind==='sizes'){inkTextPop.setAttribute('aria-label',tr('글자 크기 목록'));const now=Number(t.style.size);
+    // A plain list under the size box, as a drop-down list is (the size is also typed in the box itself).
+    inkTextPop.innerHTML=`<div class="ink-text-sizes" role="listbox">${INK_TEXT_SIZE_CHOICES.map(n=>`<button type="button" role="option" data-tb-size="${n}" aria-pressed="${n===now}" aria-selected="${n===now}">${n}</button>`).join('')}</div>`;}
   else{inkTextPop.setAttribute('aria-label',tr('목록',null,'text list'));const now=inkListAt(t.area)?.type||'none';
     inkTextPop.innerHTML=`<strong>${tr('목록',null,'text list')}</strong><div class="ink-text-lists">${INK_LIST_TYPES.map(([k,label,d])=>`<button type="button" data-tb-list="${k}" aria-pressed="${now===k}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg><span>${label}</span></button>`).join('')}</div><p>${tr('Enter로 다음 항목 · 빈 항목에서 Enter로 끝내기 · Tab 들여쓰기')}</p>`;}
   document.body.append(inkTextPop);inkTextBarShow();
+  if(kind==='sizes')inkTextPop.querySelector('[aria-selected="true"]')?.scrollIntoView({block:'center'});
 }
 function inkTextFormat(kind,value,custom=false){
   const t=inkTextTarget;if(!t)return;const s=t.style;
   if(kind==='bold'||kind==='italic'||kind==='underline')s[kind]=!s[kind];
   else if(kind==='align')s.align=INK_TEXT_ALIGNS.includes(value)?value:'left';
   // A size chosen is kept on this computer, as the text colour is: new boxes (on pages and in notebooks) start in it.
-  else if(kind==='size'){const n=Math.round(Number(value));if(Number.isFinite(n)){s.size=Math.min(72,Math.max(6,n));inkState.textSize=s.size;persistInkPrefs();}}
+  else if(kind==='size'){const v=inkSizeValue(value);
+    if(!v)toast(tr('글자 크기는 6–72 사이의 숫자로 넣으세요.'));
+    else{if(v.out)toast(tr('글자 크기는 6–72pt 사이입니다. {n}pt로 맞췄습니다.',{n:inkSizeText(v.size)}));s.size=v.size;inkState.textSize=s.size;persistInkPrefs();}}
   else if(kind==='color'&&inkHex(value)){s.color=value;inkState.textColor=value;if(custom)inkTextKeepCustom(value);persistInkPrefs();t.onColor?.(value);if(inkTextPop){inkTextPop.remove();inkTextPop=null;}}
   else if(kind==='list'){inkListSet(t.area,value);if(inkTextPop){inkTextPop.remove();inkTextPop=null;}}
   // The box's fill and border. A width or line chosen while the box has no border gives it one in the text's colour.
@@ -1333,22 +1392,33 @@ document.addEventListener('pointerdown',event=>{
   // Only the main button acts on the bar and its panels; a right-click there (to take a colour off) keeps the text's focus.
   if(event.button!==0&&event.target.closest('.ink-text-bar,.ink-text-pop')){event.preventDefault();return;}
   const swatch=event.target.closest('.ink-text-pop [data-tb-color]');if(swatch){event.preventDefault();inkTextFormat('color',swatch.dataset.tbColor);inkTextRefocus();return;}
+  const sizeChoice=event.target.closest('.ink-text-pop [data-tb-size]');if(sizeChoice){event.preventDefault();inkTextFormat('size',sizeChoice.dataset.tbSize);inkTextPopClose();inkTextRefocus();return;}
   const listType=event.target.closest('.ink-text-pop [data-tb-list]');if(listType){event.preventDefault();inkTextFormat('list',listType.dataset.tbList);inkTextRefocus();return;}
   const look=event.target.closest('.ink-text-pop [data-tb-look]');if(look){event.preventDefault();inkTextFormat(look.dataset.tbLook,look.dataset.value);inkTextRefocus();return;}
   if(event.target.closest('.ink-text-pop'))return;
   const b=event.target.closest('.ink-text-bar button[data-tb]');
-  if(b){event.preventDefault();const kind=b.dataset.tb;if(kind==='color'||kind==='list'||kind==='box')inkTextPopToggle(kind);else if(kind==='delete')t.remove();else if(kind==='done')t.done();else{inkTextFormat(kind,b.dataset.value);inkTextRefocus();}return;}
+  if(b){event.preventDefault();const kind=b.dataset.tb;if(kind==='color'||kind==='list'||kind==='box'||kind==='sizes')inkTextPopToggle(kind);else if(kind==='delete')t.remove();else if(kind==='done')t.done();else{inkTextFormat(kind,b.dataset.value);inkTextRefocus();}return;}
   if(event.target.closest('.ink-text-bar')||t.box.contains(event.target))return;
   t.outside(event);
 },true);
+document.addEventListener('focusin',event=>{if(event.target.matches?.('.ink-text-bar [data-tb="size"]'))event.target.select();});
 document.addEventListener('change',event=>{
-  if(event.target.matches?.('.ink-text-bar [data-tb="size"]')){inkTextFormat('size',event.target.value);inkTextRefocus();}
+  // A size typed and left (a press elsewhere): applied as Enter would, unless it is still the box's own.
+  if(event.target.matches?.('.ink-text-bar [data-tb="size"]')){if(inkTextTarget&&event.target.value.trim()!==inkSizeText(inkTextTarget.style.size)){inkTextFormat('size',event.target.value);inkTextRefocus();}}
   if(event.target.matches?.('.ink-text-pop [data-tb-custom]')){inkTextFormat('color',event.target.value,true);inkTextRefocus();}
   if(event.target.matches?.('.ink-text-pop [data-tb-look-custom]')){inkTextFormat(event.target.dataset.tbLookCustom,event.target.value);inkTextRefocus();}
 });
 document.addEventListener('keydown',event=>{
   const t=inkTextTarget;if(!t)return;
-  if(event.target.matches?.('.ink-text-bar [data-tb="size"]')){if(event.key==='Enter'){event.preventDefault();inkTextFormat('size',event.target.value);inkTextRefocus();}else if(event.key==='Escape'){event.preventDefault();event.stopPropagation();inkTextRefocus();}return;}
+  // The size box: Enter applies what was typed, Esc puts back the box's size, ↑ ↓ go to the next size of the list.
+  if(event.target.matches?.('.ink-text-bar [data-tb="size"]')){
+    if(event.key==='Enter'){event.preventDefault();inkTextFormat('size',event.target.value);inkTextRefocus();}
+    // (The box is put back first: left with what was typed, its change would apply that after all.)
+    else if(event.key==='Escape'){event.preventDefault();event.stopPropagation();event.target.value=inkSizeText(t.style.size);inkTextPopClose();inkTextBarShow();inkTextRefocus();}
+    else if(event.key==='ArrowUp'||event.key==='ArrowDown'){event.preventDefault();const now=Number(t.style.size);
+      const next=event.key==='ArrowUp'?INK_TEXT_SIZE_CHOICES.find(n=>n>now)??INK_TEXT_SIZE_MAX:[...INK_TEXT_SIZE_CHOICES].reverse().find(n=>n<now)??INK_TEXT_SIZE_MIN;
+      inkTextFormat('size',next);const box=inkTextBar?.querySelector('[data-tb="size"]');box?.focus();box?.select();}
+    return;}
   if(event.target!==t.area)return;
   if(event.key==='Escape'){event.preventDefault();event.stopPropagation();if(!inkTextPopClose())t.done();return;}
   if(event.key==='Tab'&&!event.ctrlKey&&!event.altKey&&!event.isComposing&&inkListAt(t.area)){event.preventDefault();inkListIndent(t.area,event.shiftKey);return;}
@@ -1953,7 +2023,7 @@ const inkExpose=props=>Object.defineProperties(globalThis.appInk,Object.getOwnPr
 inkExpose({recognizeShape:inkRecognizeShape,straighten:inkStraighten,heldShape:inkHeldShape,shapePoints,constrain:inkConstrain,ruler:inkRuler,get shape(){return inkState.shape;}});
 // Notebook pages use the same laser, partial eraser and selection scaling;
 // a selection made there clears the one on PDF pages.
-inkExpose({livePreview:inkLivePreview,laser:inkLaser,pieces:inkPieces,inside,scaleFactor:inkScaleFactor,strokeReach:inkStrokeReach,get eraser(){return inkState.eraser;},clearSelection(){inkSelectOnly('nb');}});
+inkExpose({livePreview:inkLivePreview,laser:inkLaser,pieces:inkPieces,partialHits:inkPartialHits,reloadAll:inkReloadAll,inside,scaleFactor:inkScaleFactor,strokeReach:inkStrokeReach,get eraser(){return inkState.eraser;},clearSelection(){inkSelectOnly('nb');}});
 
 // ---- Pen response measurement (K-02): input event → the frame that shows it ----
 // event.timeStamp and performance.now() share a clock; the live frame records

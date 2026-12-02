@@ -9,10 +9,27 @@ test('inline math is found inside the line; the text around it stays text', () =
   assert.equal(scan('$x$').length, 1); assert.equal(scan('가격 $5 와 $5').length, 0, 'a price is not math'); assert.equal(scan('\\$x\\$').length, 0, 'escaped dollars');
   assert.equal(scan('$ x$').length, 0); assert.equal(scan('$x $').length, 0);
 });
-test('a $$ block over several lines is one range; code is never scanned', () => {
+test('a $$ block over several lines is one range; a code block is one range, nothing in it scanned', () => {
   const text = '앞\n$$\n\\frac{a}{b}\n$$\n뒤\n```\n$x$ **y**\n```\n`$z$`';
   const marks = scan(text);
-  assert.deepEqual(marks.map(m => m.kind), ['mathBlock', 'code']); assert.equal(marks[0].tex, '\\frac{a}{b}'); assert.equal(text.slice(marks[0].from, marks[0].to), '$$\n\\frac{a}{b}\n$$');
+  assert.deepEqual(marks.map(m => m.kind), ['mathBlock', 'codeBlock', 'code']); assert.equal(marks[0].tex, '\\frac{a}{b}'); assert.equal(text.slice(marks[0].from, marks[0].to), '$$\n\\frac{a}{b}\n$$');
+  assert.equal(text.slice(marks[1].from, marks[1].to), '```\n$x$ **y**\n```'); assert.equal(marks[1].text, '```\n$x$ **y**\n```');
+});
+test('code blocks: ``` text or ~~~, with a language, indented, or never closed (to the end, as in the reading view)', () => {
+  const blocks = text => scan(text).filter(m => m.kind === 'codeBlock').map(m => [text.slice(m.from, m.to), m.lang]);
+  assert.deepEqual(blocks('앞\n``` text\nplain **not bold**\n```\n뒤'), [['``` text\nplain **not bold**\n```', 'text']]);
+  assert.deepEqual(blocks('~~~python\nx = 1\n~~~'), [['~~~python\nx = 1\n~~~', 'python']]);
+  assert.deepEqual(blocks('- 항목\n  ```\n  code\n  ```'), [['  ```\n  code\n  ```', '']]);
+  assert.deepEqual(blocks('앞\n```\n열린 채 $x$'), [['```\n열린 채 $x$', '']]); assert.ok(!scan('앞\n```\n열린 채 $x$').some(m => m.kind === 'math'));
+});
+test('tables: a head with |, its rule line, and the rows with | under it, as the reading view takes them', () => {
+  const tables = text => scan(text).filter(m => m.kind === 'table').map(m => text.slice(m.from, m.to));
+  const table = '| 항목 | 값 |\n| --- | :--: |\n| **A** | $x^2$ |\n| B | 2 |';
+  assert.deepEqual(tables(`앞 문단\n${table}\n\n뒤`), [table]);
+  assert.deepEqual(scan(`앞 문단\n${table}\n\n뒤`).map(m => m.kind), ['table'], 'its cells are drawn with it, not marked one by one');
+  assert.deepEqual(tables('a | b\n--|--\n1 | 2'), ['a | b\n--|--\n1 | 2'], 'without outer bars');
+  assert.deepEqual(tables('| a | b |\n| - | - |'), [], 'one dash is no rule (markdown.js asks two)');
+  assert.deepEqual(tables('a | b 그냥 문장'), []);
 });
 test('pictures, source headers, headings and inline marks', () => {
   const text = '# 제목\n![그림](note-image:0123456789abcdef0123456789abcdef.png)\n[AI 설명 · a.pdf · 7페이지 · m]\n**굵게** *기울임* ~~취소~~ ==형광== `코드`';

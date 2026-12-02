@@ -536,16 +536,20 @@ test('a rename refused by another program leaves the old folder as it was and sa
   try { await Library.open(brief); } finally { fsp.rename = rename; }
   assert.equal(refused, 3, 'refused twice, taken on the third try'); await fs.access(path.join(brief, appName.vaultDir, 'library.json'));
 });
-test('the vault keeps its lease out of git with its own .gitignore, leaving one already there', async t => {
-  const dir = await fixture(t), { lockVault } = require('../desktop/vault-lock.cjs');
+test('the vault keeps its lease and this computer\'s own files out of git with its own .gitignore, keeping the person\'s lines', async t => {
+  const dir = await fixture(t), { lockVault } = require('../desktop/vault-lock.cjs'), { LOCAL } = require('../desktop/vault-git.cjs');
   const root = path.join(dir, 'git-vault'); await fs.mkdir(root);
+  const ignore = folder => fs.readFile(path.join(folder, appName.vaultDir, '.gitignore'), 'utf8');
   let release = await lockVault(root); await release();
-  assert.equal(await fs.readFile(path.join(root, appName.vaultDir, '.gitignore'), 'utf8'), 'writer.lock\nwriter.lock.*\n');
-  await fs.writeFile(path.join(root, appName.vaultDir, '.gitignore'), 'mine\n');
-  release = await lockVault(root); await release(); assert.equal(await fs.readFile(path.join(root, appName.vaultDir, '.gitignore'), 'utf8'), 'mine\n');
+  assert.equal(await ignore(root), LOCAL.join('\n') + '\n');
+  assert.deepEqual(LOCAL, ['writer.lock', 'writer.lock.*', 'backups/', 'sync/', 'translation-*.chunks.json', 'library.corrupt-*.json']);
+  // One the person wrote (or an earlier app's, with the lease alone) keeps its lines and gets the missing names once.
+  await fs.writeFile(path.join(root, appName.vaultDir, '.gitignore'), 'mine\nwriter.lock\nwriter.lock.*');
+  release = await lockVault(root); await release(); release = await lockVault(root); await release();
+  assert.equal(await ignore(root), `mine\nwriter.lock\nwriter.lock.*\n# ${appName.name}: files this computer keeps for itself (not to be committed)\nbackups/\nsync/\ntranslation-*.chunks.json\nlibrary.corrupt-*.json\n`);
   // A vault taken over from an earlier name gets one too.
   const old = path.join(dir, 'old'); await oldVault(old, `.${nameBefore.id}`); release = await lockVault(old); await release();
-  assert.equal(await fs.readFile(path.join(old, appName.vaultDir, '.gitignore'), 'utf8'), 'writer.lock\nwriter.lock.*\n');
+  assert.equal(await ignore(old), LOCAL.join('\n') + '\n');
 });
 test('sync folders and backup paths under the earlier names are known', async t => {
   const dir = await fixture(t), legacy = require('../desktop/legacy.cjs');
@@ -917,4 +921,17 @@ test('a save whose rename a cloud drive or antivirus holds for a moment is tried
   fsp.rename = rename;
   assert.deepEqual(JSON.parse(await fsp.readFile(file, 'utf8')), { a: 1 }, 'the file as it was');
   assert.deepEqual((await fsp.readdir(dir)).filter(n => n.endsWith('.tmp')), [], 'no temporary file left');
+});
+
+test('a PDF still being written is left for the next reading of the folder, and its fingerprint is taken once it is whole', async t => {
+  const dir = await fixture(t), root = path.join(dir, 'vault');
+  const library = await Library.open(root), file = path.join(root, 'arriving.pdf');
+  await fs.writeFile(file, pdf.subarray(0, pdf.length - 6)); // the first part only: no %%EOF yet
+  await library.snapshot(); assert.equal(library.data.papers.length, 0); assert.equal(library.scanDeferred, true);
+  await fs.writeFile(file, pdf); await library.snapshot();
+  assert.equal(library.data.papers.length, 1); assert.equal(library.scanDeferred, false);
+  assert.equal(library.data.papers[0].attachments[0].sourceHash, require('node:crypto').createHash('sha256').update(pdf).digest('hex'));
+  // One that never gets %%EOF is taken once it has not changed for a minute.
+  const odd = path.join(root, 'odd.pdf'); await fs.writeFile(odd, '%PDF-1.4\nno end mark here'); const past = new Date(Date.now() - 120000); await fs.utimes(odd, past, past);
+  await library.snapshot(); assert.equal(library.data.papers.length, 2);
 });

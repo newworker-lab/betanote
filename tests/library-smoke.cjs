@@ -61,7 +61,7 @@ async function samplePdf(file, texts) { const doc = await PDFDocument.create(), 
         if (href.startsWith('https://api.crossref.org/works/')) {
           const doi = decodeURIComponent(href.split('/works/')[1]); if (doi.startsWith('10.48550/')) return json({ status: 'error' }, 404);
           const meta = doi.startsWith('10.5555/meta.');
-          return json({ message: { DOI: doi, type: 'journal-article', title: [meta ? `Metadata record ${doi.slice(-1)}` : 'Crossref title differs'], author: [{ given: 'Jane', family: 'Doe' }], published: { 'date-parts': [[2024, 5]] }, 'container-title': ['Journal of Reading'], volume: '12', issue: '3', page: '45-67', publisher: 'Crossref Publisher' } });
+          return json({ message: { DOI: doi, type: 'journal-article', title: [meta ? `Metadata record ${doi.slice(-1)}` : doi.startsWith('10.5555/auto.') ? 'Fed-batch monitoring study' : 'Crossref title differs'], author: [{ given: 'Jane', family: 'Doe' }], published: { 'date-parts': [[2024, 5]] }, 'container-title': ['Journal of Reading'], volume: '12', issue: '3', page: '45-67', publisher: 'Crossref Publisher' } });
         }
         if (href.startsWith('https://api.crossref.org/works?')) {
           const query = new URL(href).searchParams.get('query.bibliographic') || '';
@@ -348,16 +348,16 @@ async function samplePdf(file, texts) { const doc = await PDFDocument.create(), 
     await open([path.join(temp, 'doi-paper.pdf')]); await p.locator('[data-action="add-files"]').first().click();
     await p.locator('#toast').filter({ hasText: 'DOI로 1개 항목' }).waitFor();
     const filled = await p.evaluate(() => { const paper = papers.find(p => p.doi === '10.5555/auto.1'); return paper && { title: paper.title, authors: paper.authors, year: paper.year, id: paper.id }; });
-    assert.deepEqual({ ...filled, id: undefined }, { title: 'Crossref title differs', authors: 'Jane Doe', year: '2024', id: undefined });
+    assert.deepEqual({ ...filled, id: undefined }, { title: 'Fed-batch monitoring study', authors: 'Jane Doe', year: '2024', id: undefined });
     assert.ok(await p.evaluate(id => { const paper = papers.find(p => p.id === id); return attachmentMenu(paper, paper.attachments.find(a => a.id === paper.primaryAttachmentId)).includes('data-action="rename-files"'); }, filled.id), 'the main PDF’s ⋯ menu offers the automatic name');
     await p.evaluate(id => { state.selected = id; return actions['rename-files'](); }, filled.id); await p.locator('#toast').filter({ hasText: '파일 이름 정리: 1개 변경' }).waitFor();
     const renamed = await p.evaluate(id => papers.find(p => p.id === id).attachments[0], filled.id);
-    assert.equal(renamed.name, 'Doe_2024_Crossref title differs.pdf'); assert.equal(renamed.fileName, renamed.name); await fs.access(path.join(vault, renamed.folder, renamed.fileName));
+    assert.equal(renamed.name, 'Doe_2024_Fed-batch monitoring study.pdf'); assert.equal(renamed.fileName, renamed.name); await fs.access(path.join(vault, renamed.folder, renamed.fileName));
     // 서지정보's 제목으로 파일 이름: the title alone; the file on disk follows, and a second press changes nothing.
     await p.evaluate(id => { state.selected = id; }, filled.id); assert.ok(await p.evaluate(id => bibliography(papers.find(p => p.id === id)).includes('data-action="rename-file-title"'), filled.id), 'the bibliography offers the title as the file name');
     await p.evaluate(() => actions['rename-file-title']()); await p.locator('#toast').filter({ hasText: '파일 이름을 제목으로 바꿨습니다.' }).waitFor();
     const titled = await p.evaluate(id => papers.find(p => p.id === id).attachments[0], filled.id);
-    assert.equal(titled.name, 'Crossref title differs.pdf'); await fs.access(path.join(vault, titled.folder, titled.fileName)); await assert.rejects(fs.access(path.join(vault, renamed.folder, renamed.fileName)));
+    assert.equal(titled.name, 'Fed-batch monitoring study.pdf'); await fs.access(path.join(vault, titled.folder, titled.fileName)); await assert.rejects(fs.access(path.join(vault, renamed.folder, renamed.fileName)));
     await p.evaluate(() => actions['rename-file-title']()); await p.locator('#toast').filter({ hasText: '파일 이름이 이미 제목과 같습니다.' }).waitFor();
     // Without a printed DOI the record still fills: a DOI in the document information, a near-identical
     // title in Crossref, an arXiv number (DataCite), else the PDF's own title and authors; never a guess from the layout.
@@ -380,6 +380,15 @@ async function samplePdf(file, texts) { const doc = await PDFDocument.create(), 
     // Moving in the sidebar: a file dragged onto a folder of the tree moves there on disk; the notice moves it back.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 900)); await p.evaluate(() => { for (const v of sidebarViews) localStorage.removeItem('app-view-weight-' + v.id); setViewOpen('tags', false); refreshVaultSidebar(); });
     await fs.mkdir(path.join(vault, '정리함')); await p.locator('[data-action="refresh-vault"]').first().click(); await p.locator('[data-folder-drop="정리함"]').waitFor();
+    // Files dragged in from outside: over a folder's row the row is marked and the hint stands beside it on one line;
+    // over a file in the tree its folder's row is; over the list the pane is framed with the hint inside. Nothing is left after.
+    const fileDrag = sel => p.evaluate(sel => { const el = document.querySelector(sel), dt = new DataTransfer(); dt.items.add(new File(['x'], 'new.pdf', { type: 'application/pdf' })); el.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true })); const o = document.querySelector('.pdf-drop-overlay'); return { beside: o?.classList.contains('beside'), hint: o?.querySelector('.pdf-drop-hint')?.textContent || '', lines: o ? (h => { const c = getComputedStyle(h); return Math.round((h.getBoundingClientRect().height - parseFloat(c.paddingTop) - parseFloat(c.paddingBottom) - 2) / parseFloat(c.lineHeight)); })(o.querySelector('.pdf-drop-hint')) : 0, marked: [...document.querySelectorAll('.file-drop-target')].map(e => e.dataset.folderDrop) }; }, sel);
+    const overRow = await fileDrag('.vault-row[data-folder-drop="정리함"]'); assert.equal(overRow.beside, true); assert.match(overRow.hint, /정리함/); assert.equal(overRow.lines, 1); assert.deepEqual(overRow.marked, ['정리함']);
+    const overFile = await fileDrag('.vault-file'); assert.equal(overFile.beside, true); assert.deepEqual(overFile.marked, ['']);
+    const overList = await fileDrag('.library'); assert.equal(overList.beside, false); assert.equal(await p.evaluate(() => document.querySelector('.pdf-drop-overlay').classList.contains('compact')), false); assert.ok(overList.hint); assert.deepEqual(overList.marked, []);
+    await p.evaluate(() => document.dispatchEvent(new DragEvent('dragend'))); assert.equal(await p.locator('.pdf-drop-overlay,.file-drop-target').count(), 0);
+    // A chosen file is filled (no bar at its edge); its folder then keeps only its colour and weight, not the same fill.
+    assert.deepEqual(await p.evaluate(() => { const tree = document.querySelector('.vault-tree'), row = tree.querySelector('.vault-row'), file = tree.querySelector('.vault-file'), had = [row.className, file.className]; row.style.transition = file.style.transition = 'none'; tree.querySelectorAll('.vault-file.selected,.vault-file.multi-selected,.vault-row.selected').forEach(e => e.classList.remove('selected', 'multi-selected')); row.classList.add('selected'); const alone = getComputedStyle(row).backgroundColor; file.classList.add('selected'); const out = [alone !== 'rgba(0, 0, 0, 0)', getComputedStyle(row).backgroundColor, getComputedStyle(file).backgroundColor !== 'rgba(0, 0, 0, 0)', getComputedStyle(file).boxShadow]; row.className = had[0]; file.className = had[1]; return out; }), [true, 'rgba(0, 0, 0, 0)', true, 'none']);
     await p.locator('.vault-file').filter({ hasText: 'found-later.pdf' }).dragTo(p.locator('[data-folder-drop="정리함"]'));
     await p.locator('.undo-toast').filter({ hasText: '“found-later.pdf”을 “정리함”로 옮겼습니다' }).waitFor();
     await fs.access(path.join(vault, '정리함', 'found-later.pdf')); await assert.rejects(fs.access(path.join(vault, 'found-later.pdf')));

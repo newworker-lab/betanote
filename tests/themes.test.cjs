@@ -18,6 +18,13 @@ test('only CSS stays: @import and outside url() go, data: images stay', () => {
   const css = sanitizeCss('@import url("https://evil.test/a.css");\n@import "x.css";\n.a{background:url(https://evil.test/t.png)} .b{background:url( "../../secret.png" )} .c{background:url(data:image/png;base64,AAAA)}');
   assert.ok(!/@import\s+(url|")/.test(css)); assert.ok(!/evil\.test|secret/.test(css)); assert.match(css, /url\(data:image\/png;base64,AAAA\)/);
 });
+test('a disguised address is caught too: escaped names, image-set() and src() strings', () => {
+  const css = sanitizeCss(String.raw`@\69mport "x.css"; @im\port url(y.css); .a{background:u\72l(file:///etc/a.png)} .b{background:image-set("file:///Users/me/secret.png" 1x)} .c{background:-webkit-image-set("\66ile:///x" 1x)} .d{background:im\61ge-set("https://evil.test/t" 1x)} .e{background:image\-set("https://evil.test/t" 1x)} .f{background:src("https://evil.test/t")} .g{background:\75rl(https://evil.test/t)}`);
+  assert.ok(!/@import\s+(url|")|evil\.test|file:|secret/i.test(css), css);
+  // Ordinary escapes and data: images are left as written.
+  const kept = String.raw`.sm\:flex{display:flex} .\31 0{color:red} .q{content:"\201C"} .d{background:image-set("data:image/png;base64,AA" 1x)}`;
+  assert.equal(sanitizeCss(kept), kept);
+});
 test('manifests are checked: id = folder, name, API version, modes and a CSS file in the folder', () => {
   const ok = { id: 'blue', name: '파랑', themeApiVersion: 1, modes: ['light'] };
   assert.equal(checkManifest(ok, 'blue'), '');

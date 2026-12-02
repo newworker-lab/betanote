@@ -44,11 +44,49 @@ const exampleSnippet = () => `/* ${tr('예시 스니펫: 설정 → 모양에서
   --kn-font-notes: "Noto Serif KR", Georgia, serif;
 }
 `;
-// Keeps the CSS rules; drops @import and every url() that is not a data: URI.
+// Keeps the CSS rules; drops @import and every url(), image-set() or src() that names
+// anything but a data: URI. Escaped letters are read first (\69mport is @import, u\72l( is
+// url(), "\66ile:" is "file:"); an escape of anything else stays as written, and a function
+// or at-rule whose name still holds an escape is dropped, since real CSS never writes one.
+function readEscapes(css) {
+  for (let round = 0; round < 8; round++) {
+    const next = css.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|[ \t\r\n\f])?|([^0-9a-f\r\n\f]))/gi, (m, hex, ch, at, all) => {
+      const c = hex ? String.fromCodePoint(Math.min(Number.parseInt(hex, 16), 0x10ffff) || 0xfffd) : ch;
+      // A hex letter right after a kept hex escape would join it ("\26" + "a" is "\26a").
+      if (!/^[a-z]$/i.test(c) || (/^[a-f]$/i.test(c) && /\\[0-9a-f]{1,5}$/i.test(all.slice(0, at)))) return m;
+      return c;
+    });
+    if (next === css) return css;
+    css = next;
+  }
+  return css;
+}
+// The end of the function call that opens at `from` (just past its "("), or the CSS end.
+function callEnd(css, from) {
+  let depth = 1, quote = '';
+  for (let i = from; i < css.length; i++) {
+    const c = css[i];
+    if (c === '\\') { i++; continue; }
+    if (quote) { if (c === quote) quote = ''; continue; }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === '(') depth++;
+    else if (c === ')' && !--depth) return i + 1;
+  }
+  return css.length;
+}
+const onlyData = body => [...body.matchAll(/(['"])(.*?)\1/g)].every(([, , v]) => /^data:/i.test(v.trim())) && !/url\(\s*(?!['"]?\s*data:)/i.test(body);
 function sanitizeCss(css) {
-  return String(css)
-    .replace(/@import\b[^;]*;?/gi, '/* @import 제거 */') // i18n:keep — a CSS comment inside the served CSS, never shown
-    .replace(/url\(\s*(['"]?)(.*?)\1\s*\)/gi, (m, q, value) => /^data:/i.test(value.trim()) ? m : 'none');
+  css = readEscapes(String(css));
+  css = css.replace(/@import\b[^;]*;?|@[\w-]*\\[^;{]*;?/gi, '/* @import 제거 */'); // i18n:keep — a CSS comment inside the served CSS, never shown
+  css = css.replace(/url\(\s*(['"]?)(.*?)\1\s*\)/gi, (m, q, value) => /^data:/i.test(value.trim()) ? m : 'none');
+  // image-set("…") and src("…") take a bare string as an address.
+  let out = '', at = 0;
+  for (const m of css.matchAll(/(?:-webkit-)?image-set\(|\bsrc\(|[a-z][\w-]*\\[^\s(){};:,"']*\(/gi)) {
+    if (m.index < at) continue;
+    const end = callEnd(css, m.index + m[0].length), body = css.slice(m.index + m[0].length, end - 1);
+    out += css.slice(at, m.index) + (!m[0].includes('\\') && onlyData(body) ? css.slice(m.index, end) : 'none'); at = end;
+  }
+  return out + css.slice(at);
 }
 function checkManifest(manifest, folder) {
   if (!manifest || typeof manifest !== 'object') return tr('manifest.json을 읽을 수 없습니다.');

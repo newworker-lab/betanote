@@ -111,7 +111,7 @@ paths.collections='M12 3l9 5-9 5-9-5z M3 13l9 5 9-5';
 let savedSearches=[],fullTextResults=null,fullTextTimer,fullTextQuery='';const batchSelection=new Set(),treeSelection=new Set();let batchAnchor=null,treeAnchor=null,pendingMove=null;
 const baseApplySnapshot=applySnapshot;
 applySnapshot=function(snapshot){savedSearches=snapshot.savedSearches||[];const other=state.storageKey!==snapshot.id;if(other){batchSelection.clear();treeSelection.clear();fullTextResults=null;contentSearchParts.clear();}baseApplySnapshot(snapshot);loadContentParts();};
-function collectionChildren(parentId){return itemCollections.filter(c=>(c.parentId||null)===parentId).sort((a,b)=>a.name.localeCompare(b.name,'ko'));}
+function collectionChildren(parentId){return itemCollections.filter(c=>(c.parentId||null)===parentId).sort((a,b)=>a.name.localeCompare(b.name,'ko',{numeric:true}));}
 function collectionDescendants(id){const out=new Set([id]);let added=true;while(added){added=false;for(const c of itemCollections)if(c.parentId&&out.has(c.parentId)&&!out.has(c.id)){out.add(c.id);added=true;}}return out;}
 function collectionPath(id){const names=[],seen=new Set();for(let c=itemCollections.find(x=>x.id===id);c&&!seen.has(c);c=itemCollections.find(x=>x.id===c.parentId)){seen.add(c);names.unshift(c.name);}return names.join(' / ');}
 function collectionTree(parentId=null,depth=0){return collectionChildren(parentId).map(c=>`<button class="nav-btn collection-node ${state.collection===c.id?'active':''}" data-item-collection="${esc(c.id)}" style="--depth:${depth}" title="${esc(collectionPath(c.id))}">${icon('collections')}${esc(c.name)}</button>${collectionTree(c.id,depth+1)}`).join('');}
@@ -182,7 +182,8 @@ document.addEventListener('keydown',event=>{
 // dragged inside the tree moves itself (a notice offers to move it back).
 const PAPER_DRAG='application/x-app-papers',FILE_DRAG='application/x-app-files';
 const paperDrag=event=>Array.from(event.dataTransfer?.types||[]).includes(PAPER_DRAG);
-const dropTarget=event=>event.target.closest?.('[data-item-collection],[data-tag-drop],[data-folder-drop]');
+// A file in the tree stands for its folder (its row is the target).
+const dropTarget=event=>event.target.closest?.('[data-item-collection],[data-tag-drop],[data-folder-drop]')||event.target.closest?.('.vault-file')?.closest('.vault-folder')?.querySelector(':scope>.vault-row[data-folder-drop]');
 function dragLabel(event,text){const label=document.createElement('div');label.className='paper-drag-label';label.textContent=text;document.body.append(label);event.dataTransfer.setDragImage(label,12,12);setTimeout(()=>label.remove(),0);}
 document.addEventListener('dragstart',event=>{
   const file=event.target.closest?.('.vault-file[data-tree-file]'),row=event.target.closest?.('.paper-item[data-paper]');if(!file&&!row)return;
@@ -274,7 +275,10 @@ async function removeSelected(withFiles){
   if(withFiles)await(await pdfEngine()).clearDocuments?.();
   if(snapshot)applyItemSnapshot(snapshot,{screen:'library'});
   const notes=[failed.length?tr('{n}개는 처리하지 못했습니다({error})',{n:failed.length,error:String(failed[0]?.message&&shownError(failed[0])||failed[0]).slice(0,80)}):'',files.length?tr('파일 {n}개는 지우지 못해 저장소 폴더에 남았습니다',{n:files.length}):''].filter(Boolean).join('. ');
-  toast(`${withFiles?tr('{n}개 자료를 삭제했습니다.',{n:done}):tr('{n}개 자료를 휴지통으로 옮겼습니다.',{n:done})}${notes?' '+notes+'.':''}`);
+  const message=`${withFiles?tr('{n}개 자료를 삭제했습니다.',{n:done}):tr('{n}개 자료를 휴지통으로 옮겼습니다.',{n:done})}${notes?' '+notes+'.':''}`;
+  // To the trash: 되돌리기 brings them all back (a deletion with the files cannot be undone, and says so in its dialog).
+  const moved=ids.filter(id=>!batchSelection.has(id));
+  if(!withFiles&&moved.length)undoToast(message,async()=>{if(state.storageKey!==vault)return;let back=null;for(const id of moved)back=await window.appApi.trashPaper(vault,id,true);if(back)applyItemSnapshot(back);});else toast(message);
 }
 function batchBar(){
   const ids=[...batchSelection].filter(id=>papers.some(p=>p.id===id));
@@ -322,7 +326,7 @@ async function runFullText(){
 const SEARCH_POP_LIMIT=8;let searchPop=null,searchPick=-1;
 function searchMatches(text){
   const q=searchText(text.trim());if(!q)return [];
-  const hits=availablePapers().filter(p=>(paperSearchIndex.get(p.id)||'').includes(q));
+  const hits=availablePapers().filter(p=>matchesQuery(p,q));
   const rank=p=>p.title.toLowerCase().includes(q)?0:`${p.authors} ${p.tags.join(' ')}`.toLowerCase().includes(q)?1:2;
   return hits.sort((a,b)=>rank(a)-rank(b)||(b.year||0)-(a.year||0));
 }
@@ -392,6 +396,20 @@ function chooseFound(area,q){const editor=area&&fieldEditorOf(area);if(!editor)r
   editor.view.dispatch({selection:{anchor:at,head:at+q.length},scrollIntoView:true});editor.view.focus();}
 // A place outlined for a moment.
 function flashFound(node){if(!node)return;node.classList.add('search-flash');setTimeout(()=>node.classList.remove('search-flash'),1800);}
+// A page of a pane that may be opening afresh: its pages are laid out after the pane is there, and pdf.js then puts
+// the document at its first page once more (when it first sets the scale). So the page is gone to once its sheet is
+// there, and again while the pane shows another page, until the page is drawn; its view, or null after ms. (Gone to
+// at once, nothing moved: the page stayed undrawn and a text box found by search was never shown.) Only the latest
+// such going goes on: an earlier one, or one whose pane is gone (the paper opened again), stops, or it would pull
+// the reader back to its own page.
+let pageDrawnTurn=0;
+async function goToPageDrawn(container,page,ms=8000){
+  const turn=++pageDrawnTurn,current=()=>turn===pageDrawnTurn&&container.isConnected;
+  await pinWait(()=>!current()||container.querySelector(`[data-page="${page}"]`),ms);if(!current())return null;goToPage(page);
+  let tried=performance.now();
+  const view=await pinWait(()=>{if(!current())return true;const v=container.pdfViewer?.getPageView(page-1);if(v?.div?.dataset.ready)return v;if(container.pdfViewer?.currentPageNumber!==page&&performance.now()-tried>400){tried=performance.now();goToPage(page);}return null;},ms);
+  return view===true?null:view;
+}
 async function openContentHit(paperId,hit){
   const paper=papers.find(p=>p.id===paperId);if(!paper)return;const q=searchText(state.query.trim());
   if(!paper.attachments.some(a=>a.file)){openSearchHit(paperId);return;}
@@ -404,12 +422,12 @@ async function openContentHit(paperId,hit){
     const area=await pinWait(()=>{syncLiveFields();return document.querySelector(hit.kind==='memo'?`.memo-card.open[data-memo="${CSS.escape(hit.key)}"] .note-box textarea`:`.summary-card.open[data-summary="${hit.index}"] textarea`);});
     flashFound(area?.closest('.memo-card'));scrollWithin(area?.closest('.memo-card'),{block:'nearest'});setTimeout(()=>chooseFound(area,q),60);return;
   }
-  if(hit.kind==='annotation'){if(!['original','dual'].includes(state.mode))mode('original');globalThis.appShowAnnotation?.(hit.id);await pinWait(()=>document.querySelector('.original-pages .page'));goToPage(hit.page);return;}
+  if(hit.kind==='annotation'){if(!['original','dual'].includes(state.mode))mode('original');globalThis.appShowAnnotation?.(hit.id);const pane=await pinWait(()=>document.querySelector('.original-pages'));if(pane)await goToPageDrawn(pane,hit.page);return;}
   if(hit.kind==='textbox'){
     mode(hit.surface==='original'?(state.mode==='dual'?'dual':'original'):'translated');
     const container=await pinWait(()=>{const c=document.querySelector(hit.surface==='original'?'.original-pages':'.translated-pane .translated-pages');return c?.inkDoc&&c.inkSurface===hit.surface?c:null;},8000);
     if(!container){goToPage(hit.page);toast(tr('그 텍스트 상자는 지금 보이는 번역에 없습니다.'));return;}
-    goToPage(hit.page);await container.inkDoc.loaded;const view=await pinWait(()=>{const v=container.pdfViewer?.getPageView(hit.page-1);return v?.div?.dataset.ready?v:null;});const stroke=container.inkDoc.strokes.get(hit.id);
+    const view=await goToPageDrawn(container,hit.page);await container.inkDoc.loaded;const stroke=container.inkDoc.strokes.get(hit.id);
     if(view&&stroke)globalThis.appInk?.flashTextBox?.(view,stroke);return;
   }
   if(hit.kind==='notebook'){
@@ -661,7 +679,10 @@ Object.assign(actions,{
 // ---- Personal devices: a shared folder, one state file per device ----
 let syncConflicts=[];
 const baseApplySync=applySnapshot;
-applySnapshot=function(snapshot){syncConflicts=snapshot.syncConflicts||[];baseApplySync(snapshot);if(snapshot.syncReport)syncReportToast(snapshot.syncReport);if(snapshot.movedFigures)toast(tr('그림 설명 {n}개를 메모에서 주석 탭으로 옮겼습니다. (옮기기 전 백업이 있습니다)',{n:snapshot.movedFigures}));};
+applySnapshot=function(snapshot){syncConflicts=snapshot.syncConflicts||[];baseApplySync(snapshot);if(snapshot.syncReport)syncReportToast(snapshot.syncReport);if(snapshot.gitJoined)gitJoinedToast(snapshot.gitJoined);if(snapshot.movedFigures)toast(tr('그림 설명 {n}개를 메모에서 주석 탭으로 옮겼습니다. (옮기기 전 백업이 있습니다)',{n:snapshot.movedFigures}));};
+// library.json held git's conflict marks: the open joined both sides (desktop/storage.cjs readLibraryJson). Said for long
+// enough to be read, with where the file as git left it was kept and what git still needs.
+function gitJoinedToast(g){toast(`${g.conflicts?tr('library.json의 git 병합 충돌을 풀어 양쪽 기록을 합쳤습니다. 양쪽에서 다르게 고친 {n}곳은 저장소 관리의 ‘동기화’ 탭에서 고를 수 있습니다.',{n:g.conflicts}):tr('library.json의 git 병합 충돌을 풀어 양쪽 기록을 합쳤습니다.')} ${tr('git이 남긴 원래 파일은 {copy}에 보관했습니다. git에서는 {file}을 add 후 커밋해 병합을 마치세요.',{copy:g.copy,file:g.file})}`,15000);}
 function syncReportToast(r){if(r.error){toast(tr('동기화하지 못했습니다: {error}',{error:r.error}));return;}const parts=[r.applied&&tr('받은 변경 {n}',{n:r.applied}),r.merged&&tr('병합 {n}',{n:r.merged}),r.conflicts&&tr('충돌 보존 {n}',{n:r.conflicts}),r.missingFiles?.length&&tr('아직 없는 PDF {n}',{n:r.missingFiles.length}),r.keptPapers&&tr('다른 기기에서 지운 자료 {n}편은 이 PC의 주석 때문에 남김',{n:r.keptPapers}),r.restoredAttachments&&tr('다른 기기에서 지운 첨부 {n}개는 이 PC의 주석 때문에 남김',{n:r.restoredAttachments}),r.liftedCollections&&tr('상위가 지워진 컬렉션 {n}개는 맨 위로 옮김',{n:r.liftedCollections})].filter(Boolean);
 // What a removal made elsewhere did not take here is said for longer: it is read, not glanced at.
 toast(parts.length?tr('동기화: {parts}',{parts:parts.join(' · ')}):tr('동기화: 다른 기기의 새 변경이 없습니다.'),r.keptPapers||r.restoredAttachments||r.liftedCollections?9000:undefined);}
@@ -676,7 +697,7 @@ showVaultManager=async function(){
   anchor.previousElementSibling.insertAdjacentHTML('beforebegin',`<section class="sync-section"><h3>${tr('기기 간 동기화')}</h3>${status.folder?`<p class="small">${tr('동기화 폴더: {folder}<br>이 기기: {device} · 마지막 동기화: {at}',{folder:esc(status.folder),device:esc(status.device),at:status.at?esc(new Date(status.at).toLocaleString(appI18n.uiLocale())):tr('없음',null,'last sync')})}</p><div class="row"><button class="primary" data-action="sync-run">${tr('지금 동기화')}</button><button class="secondary" data-action="sync-disconnect">${tr('연결 해제')}</button></div>`:`<p class="small muted">${tr('Dropbox·Google Drive 데스크톱 폴더 같은 공유 폴더를 연결하면 각 기기가 자기 파일만 써서 변경을 주고받습니다. 저장소를 열 때와 “지금 동기화”를 누를 때 동기화합니다. 같은 기록을 두 기기에서 동시에 고치면 두 버전을 모두 보존합니다.')}</p><button class="secondary" data-action="sync-connect">${tr('동기화 폴더 연결')}</button>`}${syncConflicts.length?`<h4>${tr('충돌 {n}개',{n:syncConflicts.length})}</h4>${conflicts}`:''}</section>`);
 };
 actions['vault-manager']=runDesktop(showVaultManager);
-async function afterSync(result){if(!result)return;applyItemSnapshot(result.snapshot,{screen:'library'});syncReportToast(result.report);await showVaultManager();}
+async function afterSync(result){if(!result)return;applyItemSnapshot(result.snapshot,{screen:'library'});globalThis.appInk?.reloadAll?.();syncReportToast(result.report);await showVaultManager();}
 Object.assign(actions,{
   'sync-connect':runDesktop(async()=>{await desktopNotes();await afterSync(await window.appApi.syncConnect(state.storageKey));}),
   'sync-run':runDesktop(async()=>{await desktopNotes();toast(tr('동기화 중입니다.'));await afterSync(await window.appApi.syncRun(state.storageKey));}),
@@ -909,3 +930,26 @@ Object.assign(actions,{
   'confirm-batch-move':runDesktop(async()=>{const files=pendingMove,folder=document.querySelector('#batch-move-folder')?.value;if(!files||folder===undefined)return;pendingMove=null;dialog.close();await moveToFolder(folder,files);paintTreeSelection();})
 });
 
+
+// ---- 목록의 키보드 ----
+// One row of the list takes Tab (the one with focus, else the selected one, else the first), with the controls inside
+// it; the other rows are reached with ↑ ↓ Home End (and PageUp/PageDown a screen's worth). A long list was four Tab
+// stops a row, and its first row the 37th stop of the screen: 자료 목록으로 건너뛰기, the first stop, goes there.
+function rovingRows(){
+  const list=document.querySelector('#paper-list');if(!list)return;
+  const rows=[...list.querySelectorAll('.paper-item[data-paper]')];if(!rows.length)return;
+  const current=rows.find(r=>r.contains(document.activeElement))||rows.find(r=>r.classList.contains('selected'))||rows[0];
+  for(const row of rows)rowStop(row,row===current);
+}
+// Whether a row (and the controls inside it) takes Tab.
+function rowStop(row,on){row.tabIndex=on?0:-1;for(const control of row.querySelectorAll('button,input,a,select'))control.tabIndex=on?0:-1;}
+// Moving to a row changes that row and the one left, not every row of a long list.
+function focusRow(row){if(!row)return;for(const was of row.parentElement.querySelectorAll('.paper-item[tabindex="0"]'))if(was!==row)rowStop(was,false);rowStop(row,true);row.focus();row.scrollIntoView({block:'nearest'});}
+document.addEventListener('keydown',event=>{
+  const row=event.target.closest?.('#paper-list .paper-item[data-paper]');if(!row||event.target!==row||event.altKey||event.ctrlKey||event.metaKey||event.isComposing)return;
+  const rows=[...document.querySelectorAll('#paper-list .paper-item[data-paper]')],at=rows.indexOf(row),page=Math.max(1,Math.floor((document.querySelector('#paper-list')?.clientHeight||400)/Math.max(1,row.offsetHeight))-1);
+  const to={ArrowDown:at+1,ArrowUp:at-1,Home:0,End:rows.length-1,PageDown:at+page,PageUp:at-page}[event.key];
+  if(to===undefined)return;event.preventDefault();focusRow(rows[Math.max(0,Math.min(rows.length-1,to))]);
+});
+document.addEventListener('click',event=>{const skip=event.target.closest?.('[data-skip-list]');if(!skip)return;event.preventDefault();rovingRows();focusRow(document.querySelector('#paper-list .paper-item[tabindex="0"]')||document.querySelector('#paper-list .paper-item[data-paper]'));});
+{let queued=false;new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;const list=document.querySelector('#paper-list');if(list&&list.dataset.roving!==String(list.childElementCount)+':'+(list.firstElementChild?.dataset.paper||'')){list.dataset.roving=String(list.childElementCount)+':'+(list.firstElementChild?.dataset.paper||'');rovingRows();}});}).observe(document.querySelector('#app')||document.body,{childList:true,subtree:true});}

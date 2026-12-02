@@ -1,17 +1,19 @@
 // Pure PDF text and mathematical notation helpers, shared by screen and export.
 (function(root){
-  const SCRIPT_TAG=/(<\/?(?:sub|sup)>)/;
+  // The marks a text carries through its translation: subscripts and superscripts, and words set in bold (<b>), in italics (<i>) or in
+  // a typewriter face (<tt>) inside a paragraph that is not (pdf-layout.js marksOf, translation-core.cjs tagMarks).
+  const SCRIPT_TAG=/(<\/?(?:sub|sup|b|tt|i)>)/;
   function scriptTokens(text){
     const out=[],stack=[];
     for(const piece of String(text??'').split(SCRIPT_TAG)){
-      const tag=/^<(\/?)(sub|sup)>$/.exec(piece);
+      const tag=/^<(\/?)(sub|sup|b|tt|i)>$/.exec(piece);
       if(!tag){if(piece)out.push({text:piece,tags:[...stack]});continue;}
-      if(!tag[1]){if(stack.length<2)stack.push(tag[2]);}
+      if(!tag[1]){if(stack.length<3)stack.push(tag[2]);}
       else if(stack.at(-1)===tag[2])stack.pop();
     }
     return out;
   }
-  function plainScripts(text){return String(text??'').replace(/<\/?(?:sub|sup)>/g,'');}
+  function plainScripts(text){return String(text??'').replace(/<\/?(?:sub|sup|b|tt|i)>/g,'');}
   // The one HTML text/attribute escaper for the renderer and main-process exports.
   const escapeHtml=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   // Math drawn as graphics travels as ⟦g:page:x:y:width:height⟧; HTML gets a
@@ -22,7 +24,7 @@
   }
   // Cut positions never fall inside a tag or a marked script.
   function scriptCut(text,index){
-    for(const m of String(text??'').matchAll(/<(sub|sup)>[\s\S]*?<\/\1>|<\/?(?:sub|sup)>|⟦g:[\d:]+⟧/g))if(index>m.index&&index<m.index+m[0].length)return false;
+    for(const m of String(text??'').matchAll(/<(sub|sup)>[\s\S]*?<\/\1>|<\/?(?:sub|sup|b|tt|i)>|⟦g:[\d:]+⟧/g))if(index>m.index&&index<m.index+m[0].length)return false;
     return true;
   }
   // Narrow patterns that read the same anywhere, including translations that

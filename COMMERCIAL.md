@@ -20,7 +20,8 @@
 
 상업 라이선스, 기관 도입, 협업은 아래로 문의해 주세요.
 
-- 연락처: **(공개 전에 문의용 연락처를 적습니다)**
+- 전자 우편: algol38@gmail.com
+- GitHub: [newworker-lab/betanote 이슈](https://github.com/newworker-lab/betanote/issues) — 공개해도 되는 문의는 이슈로 남겨 주세요. 계약 조건처럼 공개하기 어려운 내용은 전자 우편으로 보내 주세요.
 
 ## 함께 알아 둘 점
 

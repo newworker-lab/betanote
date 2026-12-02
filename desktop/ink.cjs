@@ -17,6 +17,15 @@ const { vaultDirectory } = require('./vault-folder.cjs');
 const TOOLS = ['pen', 'highlighter', 'text', 'mark'];
 const HIGHLIGHT_OPACITY = 0.35;
 const MAX_POINTS = 20000, MAX_STROKES = 100000, MAX_OPS = 200, COMPACT_AFTER = 400;
+// An erased stroke is kept as a mark (undo brings it back; a sync keeps one side's erasing), until ERASED_KEPT_DAYS after
+// it was erased, when the file is next written whole. A file at MAX_STROKES lets its erased strokes go before it refuses
+// new writing.
+const ERASED_KEPT_DAYS = 30;
+function dropErased(state, before = null) {
+  const kept = state.strokes.filter(s => !s.deletedAt || (before !== null && s.deletedAt > before));
+  if (kept.length === state.strokes.length) return false;
+  state.strokes = kept; return true;
+}
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 // A stored translation is identified by its content, so a later re-translation
 // (a new record) never silently takes over ink written on the earlier one.
@@ -144,6 +153,7 @@ class InkStore extends KeyedQueue {
     return state;
   }
   async compact(attachmentId, surface, state) {
+    dropErased(state, new Date(Date.now() - ERASED_KEPT_DAYS * 864e5).toISOString());
     const folder = await this.folder(attachmentId), { recovered, logLines, ...stored } = state;
     await atomicJson(path.join(folder, surface + '.json'), { ...stored, updatedAt: new Date().toISOString() });
     const log = path.join(folder, surface + '.log'), temp = `${log}.${crypto.randomUUID()}.tmp`;
@@ -183,6 +193,7 @@ class InkStore extends KeyedQueue {
       if (surface !== 'original') await this.keepTranslationBase(paperId, attachment.id, surface.slice(2), current);
       // Memory changes only after the log entry is on disk.
       const known = strokeIndex(state.strokes), added = new Set(ops.filter(op => op.type === 'add' && !known.has(op.stroke.id)).map(op => op.stroke.id));
+      if (state.strokes.length + added.size > MAX_STROKES && dropErased(state)) await this.compact(attachment.id, surface, state);
       if (state.strokes.length + added.size > MAX_STROKES) throw inkError(tr('필기가 너무 많습니다.'), 'APP_INK_REJECTED');
       const at = new Date().toISOString(), seq = state.seq + 1, folder = await this.folder(attachment.id);
       const handle = await fs.open(path.join(folder, surface + '.log'), 'a', 0o600);
@@ -448,4 +459,4 @@ function inkedHtml(html, pages, ink) {
   });
   return out;
 }
-module.exports = { InkStore, renderRevision, viewportTransform, pressureWidth, inkedOriginal, inkedHtml, overlaySvg, HIGHLIGHT_OPACITY, cleanMarks };
+module.exports = { ERASED_KEPT_DAYS, InkStore, renderRevision, viewportTransform, pressureWidth, inkedOriginal, inkedHtml, overlaySvg, HIGHLIGHT_OPACITY, cleanMarks };

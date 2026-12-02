@@ -11,15 +11,27 @@ async function preparePrintDocument(sample,emphasis=(text,label)=>{const m=label
   await Promise.all(Array.from(document.images).map(image=>image.decode()));
   await document.fonts.ready;
   const adjustments=[];
-  // Math drawn as graphics in a sentence: cut from this page's own image, in em of its line.
+  // Math drawn as graphics in a sentence: cut from this page's own image, in em of its paragraph's type (as on screen:
+  // pdf-view.js fillGraphics), or of its own box where it stands in no paragraph.
   const graphicCache=new Map(),pageImage=i=>document.querySelector(`.page[data-source-page="${i}"]>img`);
   const fillGraphic=span=>{const spec=span.dataset.graphic,[page,x,y,width,height]=spec.split(':').map(Number);let url=graphicCache.get(spec);
-   if(!pageImage(page))return;if(url===undefined){url=null;const image=pageImage(page),sheet=image?.parentElement;if(image&&image.naturalWidth&&sheet){const k=image.naturalWidth/parseFloat(sheet.style.width),pad=height*.4,top=Math.max(0,y-pad),bottom=Math.min(parseFloat(sheet.style.height),y+height+pad),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(width*k));canvas.height=Math.max(1,Math.round((bottom-top)*k));const context=canvas.getContext('2d',{willReadFrequently:true});context.drawImage(image,x*k,top*k,width*k,(bottom-top)*k,0,0,canvas.width,canvas.height);
-     // As on screen, above and below its box the drawing reaches only as far as ink goes on without a blank band of a
-     // quarter of its height: the next line of a tightly set slide is not cut with it.
-     let from=0,to=canvas.height-1;try{const W=canvas.width,H=canvas.height,data=context.getImageData(0,0,W,H).data,px=(i)=>[data[i],data[i+1],data[i+2]].join(),corners=[0,(W-1)*4,((H-1)*W)*4,((H-1)*W+W-1)*4].map(px),back=(corners.find(c=>corners.filter(d=>d===c).length>1)||corners[0]).split(',').map(Number),row=r=>{for(let c=0;c<W;c++){const i=(r*W+c)*4;if(Math.abs(data[i]-back[0])+Math.abs(data[i+1]-back[1])+Math.abs(data[i+2]-back[2])>60)return true;}return false;},gap=Math.max(2,Math.round(height*k*.25)),b0=Math.max(0,Math.round((y-top)*k)),b1=Math.min(H-1,Math.round((y+height-top)*k));from=b0;to=b1;for(let r=b0-1,blank=0;r>=0;r--){if(row(r)){from=r;blank=0;}else if(++blank>gap)break;}for(let r=b1+1,blank=0;r<H;r++){if(row(r)){to=r;blank=0;}else if(++blank>gap)break;}}catch{/* a canvas that cannot be read is printed untrimmed */}
-     const cut=document.createElement('canvas');cut.width=canvas.width;cut.height=Math.max(1,to-from+1);cut.getContext('2d').drawImage(canvas,0,from,canvas.width,cut.height,0,0,cut.width,cut.height);url={src:cut.toDataURL('image/png'),w:width/height,h:cut.height/k/height};}graphicCache.set(spec,url);}
-   span.replaceChildren();span.style.cssText='display:inline-block;vertical-align:middle;line-height:0';if(url){const img=document.createElement('img');img.src=url.src;img.style.cssText=`display:block;width:${url.w}em;height:${url.h}em`;span.append(img);}};
+   if(!pageImage(page))return;if(url===undefined){url=null;const image=pageImage(page),sheet=image?.parentElement;if(image&&image.naturalWidth&&sheet){const k=image.naturalWidth/parseFloat(sheet.style.width),pad=height*.4,top=Math.max(0,y-pad),bottom=Math.min(parseFloat(sheet.style.height),y+height+pad),side=Math.min(Math.round(height*k),Math.floor(x*k)),canvas=document.createElement('canvas'),inner=Math.max(1,Math.round(width*k));canvas.width=inner+side+Math.round(height*k);canvas.height=Math.max(1,Math.round((bottom-top)*k));const context=canvas.getContext('2d',{willReadFrequently:true});context.drawImage(image,x*k-side,top*k,canvas.width,(bottom-top)*k,0,0,canvas.width,canvas.height);
+     // As on screen (pdf-view.js fillGraphics): above and below its box the drawing goes on with its own strokes, then
+     // over blank bands of a quarter of its height, and stops before ink that also stands beside the box without being
+     // joined to the line's own letters (a line of text passing by): the canvas holds the box's height more on each side.
+     let from=0,to=canvas.height-1;try{const W=canvas.width,H=canvas.height,data=context.getImageData(0,0,W,H).data,px=(i)=>[data[i],data[i+1],data[i+2]].join(),corners=[side*4,(side+inner-1)*4,((H-1)*W+side)*4,((H-1)*W+side+inner-1)*4].map(px),back=(corners.find(c=>corners.filter(d=>d===c).length>1)||corners[0]).split(',').map(Number),ink=(r,c)=>{const i=(r*W+c)*4;return data[i+3]>200&&Math.abs(data[i]-back[0])+Math.abs(data[i+1]-back[1])+Math.abs(data[i+2]-back[2])>60;},row=r=>{for(let c=side;c<side+inner;c++)if(ink(r,c))return true;return false;},gap=Math.max(2,Math.round(height*k*.25)),b0=Math.max(0,Math.round((y-top)*k)),b1=Math.min(H-1,Math.round((y+height-top)*k)),own=[],sides=[];
+      for(let c=side;c<side+inner;c++)own.push(c);for(let c=0;c<side-2;c++)sides.push(c);for(let c=side+inner+2;c<W;c++)sides.push(c);
+      const joined=(columns,r,before)=>{const out=new Set();let run=[],hit=false;const end=()=>{if(hit)for(const c of run)out.add(c);run=[];hit=false;};
+       columns.forEach((c,i)=>{if(i&&c!==columns[i-1]+1)end();if(!ink(r,c)){end();return;}run.push(c);if(before.has(c)||before.has(c-1)||before.has(c+1))hit=true;});end();return out;};
+      const passing=line=>!line.size||line.size>sides.length*.7;
+      const grow=(edge,step,end)=>{let mine=new Set(own.filter(c=>ink(edge,c))),line=new Set(sides.filter(c=>ink(edge,c))),r=edge+step,at=edge;
+       for(;r!==end&&mine.size;r+=step){mine=joined(own,r,mine);if(!mine.size)break;line=joined(sides,r,line);if((mine.has(side)||mine.has(side+inner-1))&&passing(line)&&sides.some(c=>ink(r,c)))return at;at=r;}
+       let kept=at;
+       for(let blank=0;r!==end;r+=step){const beside=sides.some(c=>ink(r,c)),inked=row(r);line=joined(sides,r,line);if(beside&&passing(line)&&inked)return kept;if(inked){at=r;blank=0;}else{kept=at;if(++blank>gap)break;}}
+       return at;};
+      from=grow(b0,-1,-1);to=grow(b1,1,H);}catch{/* a canvas that cannot be read is printed untrimmed */}
+     const cut=document.createElement('canvas');cut.width=inner;cut.height=Math.max(1,to-from+1);cut.getContext('2d').drawImage(canvas,side,from,inner,cut.height,0,0,cut.width,cut.height);url={src:cut.toDataURL('image/png'),w:width/height,h:cut.height/k/height,pw:width,ph:cut.height/k};}graphicCache.set(spec,url);}
+   span.replaceChildren();span.style.cssText='display:inline-block;vertical-align:middle;line-height:0';if(url){const base=parseFloat(span.closest('.block')?.style.getPropertyValue('--type-size')),img=document.createElement('img');img.src=url.src;img.style.cssText=base>0?`display:block;width:${url.pw/base}em;height:${url.ph/base}em`:`display:block;width:${url.w}em;height:${url.h}em`;span.append(img);}};
   for(const span of document.querySelectorAll('.graphic-math'))fillGraphic(span);
   const probe=document.createElement('div');probe.className='block print-measure';probe.style.cssText='position:fixed;left:-100000px;top:0;height:auto;visibility:hidden;overflow:visible';document.body.append(probe);
   try{
@@ -59,7 +71,7 @@ async function preparePrintDocument(sample,emphasis=(text,label)=>{const m=label
       // field label is wider than plain text. Continued tails are plain.
       // Marked subscripts and superscripts (<sub>/<sup> in the text) render as
       // real scripts; unbalanced tags are dropped or closed, other text stays text.
-      const rich=(node,text)=>{const stack=[node];for(const piece of String(text??'').split(/(<\/?(?:sub|sup)>|⟦g:[\d:]+⟧)/)){const graphic=/^⟦g:([\d:]+)⟧$/.exec(piece);if(graphic){const span=document.createElement('span');span.className='graphic-math';span.dataset.graphic=graphic[1];stack.at(-1).append(span);fillGraphic(span);continue;}const tag=/^<(\/?)(sub|sup)>$/.exec(piece);if(!tag){if(piece)stack.at(-1).append(piece);continue;}if(!tag[1]){if(stack.length<3){const el=document.createElement(tag[2]);stack.at(-1).append(el);stack.push(el);}}else if(stack.length>1&&stack.at(-1).localName===tag[2])stack.pop();}};
+      const rich=(node,text)=>{const stack=[node];for(const piece of String(text??'').split(/(<\/?(?:sub|sup|b|tt|i)>|⟦g:[\d:]+⟧)/)){const graphic=/^⟦g:([\d:]+)⟧$/.exec(piece);if(graphic){const span=document.createElement('span');span.className='graphic-math';span.dataset.graphic=graphic[1];stack.at(-1).append(span);fillGraphic(span);continue;}const tag=/^<(\/?)(sub|sup|b|tt|i)>$/.exec(piece);if(!tag){if(piece)stack.at(-1).append(piece);continue;}if(!tag[1]){if(stack.length<3){const el=document.createElement(tag[2]);stack.at(-1).append(el);stack.push(el);}}else if(stack.length>1&&stack.at(-1).localName===tag[2])stack.pop();}};
       // Places a block leaves open for another block (data-holes, from pdf-layout holeFloats): a gap of
       // clear text, then a box at one edge, top to bottom; the text is set around them, as on screen.
       const openings=node=>{let list;try{list=JSON.parse(node.dataset.holes||'[]');}catch{list=[];}for(const hole of [...list].reverse()){const gap=document.createElement('span'),box=document.createElement('span');gap.style.cssText=`float:left;clear:both;width:0;height:${Number(hole.gap)||0}px`;box.style.cssText=`float:${hole.side==='right'?'right':'left'};clear:left;width:${Number(hole.width)||0}px;height:${Number(hole.height)||0}px`;node.prepend(gap,box);}};
@@ -89,7 +101,7 @@ async function preparePrintDocument(sample,emphasis=(text,label)=>{const m=label
         if(total<=space+.1)return {head:text,tail:'',height:total};
         if(space<leading*2-.1)return {head:'',tail:text,height:0};
         // Never cut inside a marked subscript or superscript.
-        const spans=[...text.matchAll(/<(sub|sup)>[\s\S]*?<\/\1>|<\/?(?:sub|sup)>/g)].map(m=>[m.index,m.index+m[0].length]),cuttable=i=>!spans.some(([a,b])=>i>a&&i<b);
+        const spans=[...text.matchAll(/<(sub|sup)>[\s\S]*?<\/\1>|<\/?(?:sub|sup|b|tt|i)>/g)].map(m=>[m.index,m.index+m[0].length]),cuttable=i=>!spans.some(([a,b])=>i>a&&i<b);
         const points=[0];for(const part of new Intl.Segmenter('ko',{granularity:'grapheme'}).segment(text))if(cuttable(part.index+part.segment.length))points.push(part.index+part.segment.length);
         const prefix=limit=>{let low=0,high=points.length-1;while(low<high){const mid=Math.ceil((low+high)/2);if(measure(box,text.slice(0,points[mid]))<=limit+.1)low=mid;else high=mid-1;}return points[low];};
         let end=prefix(space);

@@ -111,7 +111,18 @@ const root = path.resolve(__dirname, '..');
     // A size chosen in the bar is kept on this computer: the next new box starts in it (on PDF pages and in notebooks,
     // also after a restart); opening a box does not change it.
     await p.locator('[data-ink-tool="text"]').click(); await p.mouse.click(...at(.15, .6)); await editor.locator('textarea').waitFor();
-    await p.locator('.ink-text-bar [data-tb="size"]').selectOption('14'); await p.keyboard.type('작은 상자'); await p.locator('.ink-text-bar [data-tb="done"]').click(); await saved(p);
+    // Typed in the box: a size that is no number is refused and the box's size stays; one out of the range is moved
+    // into it (6–72); ↑ ↓ go along the list; half points are kept. Then 14 from the list (▾), the list marking it.
+    const sizeBox = p.locator('.ink-text-bar [data-tb="size"]');
+    await sizeBox.fill('크게'); await sizeBox.press('Enter'); await p.locator('#toast').filter({ hasText: '6–72 사이의 숫자' }).waitFor(); assert.equal(await sizeBox.inputValue(), '24');
+    await sizeBox.fill('100'); await sizeBox.press('Enter'); await p.locator('#toast').filter({ hasText: '72pt로 맞췄습니다' }).waitFor(); assert.equal(await sizeBox.inputValue(), '72');
+    await sizeBox.click(); await sizeBox.press('ArrowDown'); assert.equal(await sizeBox.inputValue(), '60', '↓: the next smaller size of the list');
+    await sizeBox.fill('10,5'); await sizeBox.press('Enter'); assert.equal(await sizeBox.inputValue(), '10.5', 'half points, a comma read as the point');
+    await sizeBox.click(); await sizeBox.press('ArrowUp'); assert.equal(await sizeBox.inputValue(), '11', '↑: the next larger size of the list');
+    await sizeBox.fill('13'); await sizeBox.press('Escape'); assert.equal(await sizeBox.inputValue(), '11', 'Esc puts back the box\'s size');
+    await p.locator('.ink-text-bar [data-tb="sizes"]').click(); assert.equal(await p.locator('.ink-text-pop [data-tb-size][aria-pressed="true"]').getAttribute('data-tb-size'), '11', 'the list marks the size');
+    await p.locator('.ink-text-pop [data-tb-size="14"]').click(); assert.equal(await sizeBox.inputValue(), '14');
+    await p.keyboard.type('작은 상자'); await p.locator('.ink-text-bar [data-tb="done"]').click(); await saved(p);
     await p.mouse.dblclick(...at(.31, .405)); await editor.locator('textarea').waitFor(); assert.equal(await p.locator('.ink-text-bar [data-tb="size"]').inputValue(), '24', 'a box keeps its own size');
     await p.keyboard.press('Escape'); await editor.waitFor({ state: 'detached' });
     await p.locator('[data-ink-tool="text"]').click(); await p.mouse.click(...at(.6, .6)); await editor.locator('textarea').waitFor();

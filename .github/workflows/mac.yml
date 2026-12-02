@@ -68,18 +68,6 @@ jobs:
           set -euo pipefail
           id=$(node -p "require('./core/app-name.json').id")
           for a in arm64 x64; do codesign --force --deep --sign - "release/$id-darwin-$a/$id.app"; codesign --verify --deep --strict "release/$id-darwin-$a/$id.app"; done
-      - name: Zip the apps
-        run: |
-          set -euo pipefail
-          id=$(node -p "require('./core/app-name.json').id"); v=$(node -p "require('./package.json').version")
-          mkdir out
-          for a in arm64 x64; do ditto -c -k --sequesterRsrc --keepParent "release/$id-darwin-$a/$id.app" "out/$id-$v-macos-$a.zip"; done
-          ls -la out
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos
-          path: out/*.zip
-          if-no-files-found: error
       # What the app looks like on this Mac: the main screens as PNGs, kept as the run's artifact (tests/tour-shots.cjs).
       - name: Take screenshots of the app
         continue-on-error: true
@@ -101,3 +89,26 @@ jobs:
             start=$SECONDS
             if limit 300 node tests/$t.cjs > "$RUNNER_TEMP/$t.log" 2>&1; then echo "PASS $t ($((SECONDS-start))s)"; else echo "FAIL $t ($((SECONDS-start))s)"; tail -30 "$RUNNER_TEMP/$t.log"; fi
           done
+      # Screenshots and tests drive the app through --inspect; then it is sealed (scripts/fuses.mjs), signed again (its
+      # binary changed) and zipped.
+      - name: Seal and sign again
+        run: |
+          set -euo pipefail
+          id=$(node -p "require('./core/app-name.json').id")
+          for a in arm64 x64; do
+            node scripts/fuses.mjs "darwin-$a"
+            codesign --force --deep --sign - "release/$id-darwin-$a/$id.app"
+            codesign --verify --deep --strict "release/$id-darwin-$a/$id.app"
+          done
+      - name: Zip the apps
+        run: |
+          set -euo pipefail
+          id=$(node -p "require('./core/app-name.json').id"); v=$(node -p "require('./package.json').version")
+          mkdir out
+          for a in arm64 x64; do ditto -c -k --sequesterRsrc --keepParent "release/$id-darwin-$a/$id.app" "out/$id-$v-macos-$a.zip"; done
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: out/*.zip
+          if-no-files-found: error

@@ -103,7 +103,8 @@ const root = path.resolve(__dirname, '..');
     // 6. The dialog in English at 800px: nothing runs past its edge.
     p = await launch('en'); await p.setViewportSize({ width: 800, height: 700 });
     // The PDF read last opens again (the library shows for a moment before it): back to the library from it.
-    await p.waitForFunction(() => state.screen === 'reader', null, { timeout: 15000 }).catch(() => {});
+    // (Until the screen's script has run there is no state: a predicate that threw there ended the wait at once.)
+    await p.waitForFunction(() => typeof state !== 'undefined' && state.screen === 'reader', null, { timeout: 15000 }).catch(() => {});
     if (await p.evaluate(() => state.screen === 'reader')) await p.locator('[data-action="back"]').first().click();
     await p.locator('.paper-item').first().waitFor();
     await p.locator(`[data-batch-paper="${first.id}"]`).check();

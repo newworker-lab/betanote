@@ -156,7 +156,20 @@ body.ink-over-text .translated-pages .page{cursor:text}
 .ink-box-lines>button i{display:block;width:30px;height:0}
 .ink-box-widths>button:hover,.ink-box-lines>button:hover{background:var(--hover,#f2f4f6)}
 .ink-box-widths>button[aria-pressed="true"],.ink-box-lines>button[aria-pressed="true"]{background:var(--pale,#e8f3ff);color:var(--accent,#1b64da);box-shadow:none}
-.ink-text-bar select.ink-tb-size{width:56px;text-align:left;cursor:pointer}
+/* The size box looks as the size select did (one field, 56px, the number at its left and a small arrow at its right):
+   the number is typed in where it is clicked, the arrow opens the list. */
+.ink-tb-size-box{display:inline-flex;align-items:center;width:56px;height:30px;margin:0 4px;border-radius:8px;background:var(--hover,#f2f4f6);box-sizing:border-box}
+.ink-tb-size-box:focus-within{box-shadow:inset 0 0 0 2px var(--accent,#1b64da)}
+.ink-tb-size-box .ink-tb-size{flex:1;width:auto;min-width:0;height:30px;margin:0;padding:0 0 0 8px;background:transparent;text-align:left;outline:none}
+.ink-text-bar .ink-tb-size-box .ink-tb-sizes{min-width:0;width:22px;height:30px;padding:0 0 0 6px;border-radius:0 8px 8px 0;background:transparent}
+.ink-text-bar .ink-tb-size-box .ink-tb-sizes:hover,.ink-text-bar .ink-tb-size-box .ink-tb-sizes[aria-expanded="true"]{background:transparent;color:var(--accent,#1b64da)}
+.ink-text-bar .ink-tb-sizes svg{width:17px;height:17px;stroke-width:3.2}
+.ink-text-pop[data-kind="sizes"]{padding:4px;border-radius:10px;box-sizing:border-box}
+.ink-text-pop[data-kind="sizes"]::after{display:none}
+.ink-text-sizes{display:flex;flex-direction:column;max-height:min(280px,60vh);overflow-y:auto;overscroll-behavior:contain}
+.ink-text-sizes>button{flex:none;height:28px;padding:0 12px;border:0;border-radius:6px;background:none;color:var(--ink,#191f28);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.ink-text-sizes>button:hover{background:var(--hover,#f2f4f6)}
+.ink-text-sizes>button[aria-pressed="true"]{background:var(--pale,#e8f3ff);color:var(--accent,#1b64da);font-weight:600}
 /* A text box under the pointer (reading and text tools): the move cursor, as on notebook boxes. */
 body.ink-text-hover .translated-pages .page,body.ink-text-hover .translated-pages .page *{cursor:move!important}
 /* With the select tool, over a pen stroke or shape it can move (desktop/ink.js inkGrabHit). */

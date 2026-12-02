@@ -4,15 +4,25 @@
 // changed on one side fast-forwards the other; changed on both sides, it
 // merges where that is safe (ink strokes, paper fields, tags) and otherwise
 // keeps both versions as a conflict copy that syncs to every device.
+const { diskPath } = require('./local-names.cjs'); // a recorded name Windows cannot make, as it is written there
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {tr}=require('../core/i18n.js');
 const crypto = require('node:crypto');
+// A PDF's fingerprint (SHA-256, hex) and a vault-relative path from a record: checked before either names a file.
+const SOURCE_HASH = /^[a-f0-9]{64}$/;
+const insideVault = value => { try { return vaultRelative(value) === value && value.length <= 4096 && value.split('/').every(Boolean); } catch { return false; } }; // as written by this app: storage.cjs vaultRelative, no \\ and no empty part
 const { constants } = require('node:fs');
-const { atomicJson, readJson, readAiRecords, keepConflictCopy, unreadableFile } = require('./storage.cjs');
+const { atomicJson, readJson, readAiRecords, keepConflictCopy, unreadableFile, exists, vaultRelative } = require('./storage.cjs');
 const { VAULT_DIR, SYNC_DIR, adoptSyncFolder, syncDirIn, isSyncDirName, isVaultFolder } = require('./legacy.cjs');
 
 const VERSION = 1, HISTORY = 200;
+// The device file's format. 2 keeps a large value (a translation, a long ink or notebook record: VALUE_FILE_FROM
+// characters and more) in a file of its own under values/, named by its fingerprint and written once, and the device
+// file names it; 1 (before) held every value in itself, so one star changed rewrote a whole library's translations.
+// Both are read. An app that reads only 1 passes a device on 2 by, told as skipped (nothing is taken or lost); every
+// device is to be on this version. A value file no device names is taken away VALUE_KEPT_DAYS after it was written.
+const FILE_VERSION = 2, FILE_VERSIONS = [1, 2], VALUE_FILE_FROM = 65536, VALUE_KEPT_DAYS = 7;
 // The record kinds this app knows, named in its device file. A kind added later than the sync format (LATER_KINDS) is
 // unknown to an older app, which drops it from its own records and so publishes it as deleted; such a removal from a
 // device that does not name the kind is not taken.
@@ -22,8 +32,9 @@ const plainPaper = paper => JSON.parse(JSON.stringify(paper));
 
 // The vault's records as one flat map. Device-local data (search index,
 // window state, sign-in) is never part of it.
-async function collect(library, stores) {
-  const records = {}, data = library.data;
+// The records library.json holds (the first part of collect).
+function libraryRecords(data) {
+  const records = {};
   for (const paper of data.papers) records['paper:' + paper.id] = plainPaper(paper);
   for (const [key, text] of Object.entries(data.notes)) records['note:' + key] = text;
   for (const a of data.annotations) records['annotation:' + a.id] = a;
@@ -34,6 +45,10 @@ async function collect(library, stores) {
   if (data.translationRules) records['rules:vault'] = data.translationRules;
   if (data.aiRules) records['airules:vault'] = data.aiRules;
   for (const [tag, color] of Object.entries(data.tagColors || {})) records['tagcolor:' + tag] = color;
+  return records;
+}
+async function collect(library, stores) {
+  const records = libraryRecords(library.data);
   const vault = path.join(library.root, VAULT_DIR);
   for (const attachment of await fs.readdir(path.join(vault, 'ink')).catch(() => [])) {
     for (const name of await fs.readdir(path.join(vault, 'ink', attachment)).catch(() => [])) {
@@ -82,6 +97,33 @@ function mergePaper(a, b) {
   return { value: out, fields };
 }
 
+// library.json that git could not merge (a vault kept in a git repository): its two sides, each a whole library.json,
+// joined record by record as a sync joins two devices. A record on one side only is kept (an item added on either side
+// stays; one removed on a side comes back rather than being lost); a paper changed on both is merged (mergePaper) and
+// any other record changed on both keeps this side's (ours, HEAD) value. Each field or record the two sides changed
+// differently is kept as a sync conflict (device: the other side's name in the marks, 'git' without one), so both
+// versions can be chosen between in the vault manager. Sides of two different vaults are not joined (null).
+function joinLibrarySides(ours, theirs, other) {
+  const plain = side => side && typeof side === 'object' && typeof side.id === 'string' && Array.isArray(side.papers) && side.notes && typeof side.notes === 'object' && !Array.isArray(side.notes);
+  if (!plain(ours) || !plain(theirs) || ours.id !== theirs.id) return null;
+  for (const side of [ours, theirs]) { side.annotations ||= []; side.collections ||= []; }
+  const a = libraryRecords(ours), b = libraryRecords(theirs), joined = {}, conflicts = [];
+  for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    const mine = a[key], their = b[key], type = key.slice(0, key.indexOf(':'));
+    if (mine === undefined) { joined[key] = their; continue; }
+    if (their === undefined || sha(mine) === sha(their)) { joined[key] = mine; continue; }
+    if (type === 'paper') { const m = mergePaper(mine, their); joined[key] = m.value; for (const f of m.fields) conflicts.push({ key, field: f.field, local: f.local, remote: f.remote }); continue; }
+    joined[key] = mine;
+    if (!['conflict', 'tagcolor'].includes(type)) conflicts.push({ key, local: mine, remote: their });
+  }
+  const of = type => Object.entries(joined).filter(([key]) => key.startsWith(type + ':')), list = type => of(type).map(([, value]) => value);
+  const data = { ...theirs, ...ours, papers: list('paper'), notes: Object.fromEntries(of('note').map(([key, text]) => [key.slice(5), text])), annotations: list('annotation'), collections: list('collection') };
+  const at = new Date().toISOString(), device = other ? `git (${other})` : 'git';
+  const optional = { savedSearches: list('search'), syncConflicts: [...list('conflict'), ...conflicts.map(c => ({ id: crypto.randomUUID(), at, device, ...c }))], glossary: joined['glossary:vault'], translationRules: joined['rules:vault'], aiRules: joined['airules:vault'], tagColors: of('tagcolor').length ? Object.fromEntries(of('tagcolor').map(([key, color]) => [key.slice(9), color])) : undefined };
+  for (const [name, value] of Object.entries(optional)) { if (value === undefined || (Array.isArray(value) && !value.length && ours[name] === undefined && theirs[name] === undefined)) delete data[name]; else data[name] = value; }
+  return { data, conflicts: conflicts.length };
+}
+
 // Writes one synced record that is kept in its own file under .<id> (ink,
 // translation bases and caches, corrections, AI results, notebooks).
 async function writeFileRecord(vault, ink, type, id, value) {
@@ -92,8 +134,11 @@ async function writeFileRecord(vault, ink, type, id, value) {
   else if (type === 'notebook' && /^[-a-f0-9]{36}$/.test(id)) { await fs.mkdir(path.join(vault, 'notebooks'), { recursive: true }); if (value) await atomicJson(path.join(vault, 'notebooks', id + '.json'), value); else await fs.rm(path.join(vault, 'notebooks', id + '.json'), { force: true }); }
 }
 class SyncEngine {
-  constructor({ library, ink, notebooks, folder, deviceId, deviceName, onProblem }) {
+  constructor({ library, ink, notebooks, folder, deviceId, deviceName, onProblem, discard = null }) {
     this.onProblem = onProblem; // (kind, error): a failure the sync goes on past, for the diagnostic record
+    // discard(file): takes away a PDF whose paper or attachment another device removed (main.cjs: the system trash).
+    // Without it the file stays on disk, listed in movedCopies so the next scan does not register it again.
+    this.discard = discard;
     if (!/^[-a-f0-9]{36}$/.test(deviceId)) throw Error(tr('기기 식별자를 확인하세요.'));
     Object.assign(this, { library, ink, notebooks, deviceId, deviceName: String(deviceName || '').slice(0, 100) });
     this.shared = path.join(folder, SYNC_DIR, library.data.id);
@@ -105,7 +150,7 @@ class SyncEngine {
     for (const name of await fs.readdir(path.join(this.shared, 'devices')).catch(() => [])) {
       if (!/^[-a-f0-9]{36}\.json$/.test(name) || name === this.deviceId + '.json') continue;
       const file = await readJson(path.join(this.shared, 'devices', name), null).catch(() => null);
-      if (file?.version === VERSION && file.vaultId === this.library.data.id && file.records && typeof file.records === 'object') out.push(file); else skipped.push(name);
+      if (FILE_VERSIONS.includes(file?.version) && file.vaultId === this.library.data.id && file.records && typeof file.records === 'object') out.push(file); else skipped.push(name);
     }
     return { peers: out, skipped };
   }
@@ -122,14 +167,19 @@ class SyncEngine {
     for (const [key, entry] of Object.entries(state.records)) if (!(key in local) && !entry.deleted) state.records[key] = { rev: stamp(), history: [entry.rev, ...entry.history].slice(0, HISTORY), hash: null, deleted: true, device: this.deviceId };
     // 2. Merge every peer's published records.
     const { peers, skipped } = await this.peers(), changes = new Map(), report = { applied: 0, merged: 0, conflicts: 0, keptPapers: 0, restoredAttachments: 0, liftedCollections: 0, peers: peers.map(p => p.deviceName || p.deviceId), skipped, missingFiles: [] };
-    const values = { ...local }, before = { ...local }, conflicts = [];
+    const values = { ...local }, before = { ...local }, conflicts = [], elsewhere = new Map();
     for (const peer of peers) for (const [key, remote] of Object.entries(peer.records)) {
       if (!remote || typeof remote.rev !== 'string' || !Array.isArray(remote.history)) continue;
+      // Each paper as another device still has it, for an annotation made there on a paper removed here.
+      if (key.startsWith('paper:') && !remote.deleted && remote.value && typeof remote.value === 'object') elsewhere.set(key, remote.value);
       // A device on an app from before a kind (its file names no such kind) drops that kind's records as deleted: not taken.
       const recordKind = key.slice(0, key.indexOf(':'));
       if (remote.deleted && LATER_KINDS.includes(recordKind) && !(Array.isArray(peer.kinds) && peer.kinds.includes(recordKind))) continue;
       const mine = state.records[key], kind = relation(mine, remote);
       if (kind === 'same' || kind === 'local') continue;
+      // A value kept in a file of its own is read only now that it is taken; one not there yet (a cloud drive bringing
+      // it) waits for the next sync, the record as it was.
+      if (!remote.deleted && remote.value === undefined && remote.valueFile !== undefined) { const value = await this.valueFile(remote.valueFile); if (value === undefined) continue; remote.value = value; }
       if (kind === 'remote') {
         if (!mine && remote.deleted) { state.records[key] = { rev: remote.rev, history: remote.history, hash: null, deleted: true, device: remote.device }; continue; }
         state.records[key] = { rev: remote.rev, history: remote.history, hash: remote.hash, deleted: remote.deleted || undefined, device: remote.device };
@@ -160,20 +210,54 @@ class SyncEngine {
     // this one put a collection under: the annotations and the collection are kept, so the removal is not taken (the
     // paper and its annotated attachments stay, as a new revision the other devices take back) and the orphaned
     // collection moves to the top. Nothing is lost and the sync goes on.
-    this.keepWhatIsAnnotated(changes, values, before, state, stamp, report);
+    this.keepWhatIsAnnotated(changes, values, before, state, stamp, report, elsewhere);
     await this.apply(changes, values, report);
     await this.fetchMissingPdfs(changes, report);
     // 3. Publish this device's state and the PDFs it has.
     await this.publishFiles();
     for (const [key, entry] of Object.entries(state.records)) if (!entry.deleted && key in values) entry.hash = sha(values[key]);
-    const records = {};
-    for (const [key, entry] of Object.entries(state.records)) records[key] = { rev: entry.rev, history: entry.history, hash: entry.hash, device: entry.device, ...(entry.deleted ? { deleted: true } : { value: values[key] }) };
+    const records = {}, named = new Set(), valueDir = path.join(this.shared, 'values');
+    for (const [key, entry] of Object.entries(state.records)) {
+      const base = { rev: entry.rev, history: entry.history, hash: entry.hash, device: entry.device };
+      if (entry.deleted) { records[key] = { ...base, deleted: true }; continue; }
+      const text = JSON.stringify(values[key]);
+      if (text !== undefined && text.length >= VALUE_FILE_FROM && SOURCE_HASH.test(entry.hash ?? '')) {
+        await this.writeValueFile(valueDir, entry.hash, values[key]); records[key] = { ...base, valueFile: entry.hash }; named.add(entry.hash);
+      } else records[key] = { ...base, value: values[key] };
+    }
     await fs.mkdir(path.join(this.shared, 'devices'), { recursive: true });
-    await atomicJson(path.join(this.shared, 'devices', this.deviceId + '.json'), { version: VERSION, kinds: KINDS, vaultId: this.library.data.id, vaultName: path.basename(this.library.root), deviceId: this.deviceId, deviceName: this.deviceName, publishedAt: new Date().toISOString(), records });
+    await atomicJson(path.join(this.shared, 'devices', this.deviceId + '.json'), { version: FILE_VERSION, kinds: KINDS, vaultId: this.library.data.id, vaultName: path.basename(this.library.root), deviceId: this.deviceId, deviceName: this.deviceName, publishedAt: new Date().toISOString(), records });
     await atomicJson(this.stateFile, state);
+    await this.tidyValueFiles(valueDir, named, peers, skipped).catch(error => this.onProblem?.('sync-tidy', error));
     return report;
   }
-  keepWhatIsAnnotated(changes, values, before, state, stamp, report) {
+  // A large value, written once by its fingerprint (another device may have written the same one).
+  async writeValueFile(dir, hash, value) {
+    const file = path.join(dir, hash + '.json');
+    if (await exists(file)) return;
+    await fs.mkdir(dir, { recursive: true });
+    const temp = `${file}.${crypto.randomUUID()}.tmp`;
+    try { await fs.writeFile(temp, JSON.stringify({ value })); await fs.rename(temp, file); } finally { await fs.rm(temp, { force: true }).catch(() => {}); }
+  }
+  // A value file's value, when it is there and is what its name (its fingerprint) says; otherwise undefined.
+  async valueFile(hash) {
+    if (!SOURCE_HASH.test(String(hash))) return undefined;
+    const data = await readJson(path.join(this.shared, 'values', hash + '.json'), null).catch(() => null);
+    return data && Object.hasOwn(data, 'value') && sha(data.value) === hash ? data.value : undefined;
+  }
+  // Value files no device names any more go some days after they were written; with a device file that could not be
+  // read, nothing goes (it may name one).
+  async tidyValueFiles(dir, named, peers, skipped) {
+    if (skipped.length) return;
+    const used = new Set(named);
+    for (const peer of peers) for (const record of Object.values(peer.records)) if (record?.valueFile) used.add(String(record.valueFile));
+    const before = Date.now() - VALUE_KEPT_DAYS * 864e5;
+    for (const name of await fs.readdir(dir).catch(() => [])) {
+      const match = /^([a-f0-9]{64})\.json$/.exec(name); if (!match || used.has(match[1])) continue;
+      const file = path.join(dir, name); if ((await fs.stat(file)).mtimeMs < before) await fs.rm(file, { force: true });
+    }
+  }
+  keepWhatIsAnnotated(changes, values, before, state, stamp, report, elsewhere = new Map()) {
     const renew = (key, value) => { const entry = state.records[key]; values[key] = value; changes.set(key, value); state.records[key] = { rev: stamp(), history: entry ? [entry.rev, ...entry.history].slice(0, HISTORY) : [], hash: sha(value), device: this.deviceId }; };
     const annotated = new Map();
     for (const [key, value] of Object.entries(values)) if (key.startsWith('annotation:') && value && value.paperId !== undefined) { const id = String(value.paperId); if (!annotated.has(id)) annotated.set(id, new Set()); annotated.get(id).add(value.attachmentId); }
@@ -196,6 +280,20 @@ class SyncEngine {
       const missing = (old.attachments || []).filter(a => need.has(a.id) && !(value.attachments || []).some(b => b.id === a.id));
       if (missing.length) { renew(key, { ...value, attachments: [...(value.attachments || []), ...missing] }); report.restoredAttachments += missing.length; }
     }
+    // The other way round: a paper (or attachment) removed here while another device annotated it. The paper comes back
+    // as that device has it (with the attachment), so the annotation has its owner; an annotation whose paper no device
+    // still has goes too. Either way the vault stays whole and the sync does not stop at "백업의 컬렉션·주석 연결".
+    for (const [key, value] of Object.entries(values)) {
+      if (!key.startsWith('annotation:') || !value || value.paperId === undefined) continue;
+      const paperKey = 'paper:' + value.paperId, paper = values[paperKey], there = elsewhere.get(paperKey);
+      if (paper && (paper.attachments || []).some(a => a.id === value.attachmentId)) continue;
+      const attachment = (there?.attachments || []).find(a => a.id === value.attachmentId);
+      if (!paper && there) { renew(paperKey, there); report.keptPapers++; if (attachment) continue; }
+      else if (paper && attachment) { renew(paperKey, { ...paper, attachments: [...(paper.attachments || []), attachment] }); report.restoredAttachments++; continue; }
+      if ((values[paperKey]?.attachments || []).some(a => a.id === value.attachmentId)) continue;
+      delete values[key]; changes.set(key, null);
+      const entry = state.records[key]; state.records[key] = { rev: stamp(), history: entry ? [entry.rev, ...entry.history].slice(0, HISTORY) : [], hash: null, deleted: true, device: this.deviceId };
+    }
     const collections = new Set(Object.entries(values).filter(([key, value]) => key.startsWith('collection:') && value).map(([key]) => key.slice(11)));
     for (const [key, value] of Object.entries(values)) if (key.startsWith('collection:') && value?.parentId && !collections.has(String(value.parentId))) { const { parentId, ...top } = value; renew(key, top); report.liftedCollections++; }
   }
@@ -204,6 +302,9 @@ class SyncEngine {
     const vault = path.join(this.library.root, VAULT_DIR), lib = this.library;
     // Library records in one transaction.
     const libraryKeys = [...changes.keys()].filter(k => /^(paper|note|annotation|collection|search|conflict|glossary|rules|airules|tagcolor):/.test(k));
+    // The PDFs of papers and attachments another device removed: kept out of the next scan (movedCopies) and taken
+    // away like a removal here, else the scan would register the file as a new paper and send it back to every device.
+    const left = [];
     if (libraryKeys.length) await lib.transaction(async () => {
       const data = lib.data;
       for (const key of libraryKeys) {
@@ -215,12 +316,23 @@ class SyncEngine {
         if (type === 'tagcolor') { if (value === null) { if (data.tagColors) delete data.tagColors[id]; } else if (id !== '__proto__') (data.tagColors ||= {})[id] = value; continue; }
         const list = { paper: data.papers, annotation: data.annotations, collection: data.collections, search: data.savedSearches ||= [], conflict: data.syncConflicts ||= [] }[type];
         const at = list.findIndex(x => String(x.id) === id);
+        if (type === 'paper' && at >= 0) { const kept = new Set(value === null ? [] : (value.attachments || []).map(a => a.id)); for (const a of list[at].attachments || []) if (!kept.has(a.id) && a.role !== 'translated' && a.path && a.sourceHash) left.push({ path: a.path, hash: a.sourceHash }); }
         if (value === null) { if (at >= 0) list.splice(at, 1); continue; }
         const item = type === 'paper' ? lib.preparePaper(JSON.parse(JSON.stringify(value))) : value;
         if (at >= 0) list[at] = item; else list.push(item);
       }
+      // A file another remaining attachment names stays.
+      const named = new Set(data.papers.flatMap(p => (p.attachments || []).map(a => a.path)));
+      for (const file of left.splice(0)) if (!named.has(file.path)) { left.push(file); (data.movedCopies ||= []).push(file); }
       lib.validateData(data);
     });
+    if (left.length && this.discard) {
+      const gone = new Set();
+      for (const file of left) { try { const full = diskPath(lib.root, lib.relative(file.path)); // Only the PDF the record named goes: a file put there since, or changed, holds something else and stays (the
+        // next reading of the folder lists it as a paper of its own).
+        if (await exists(full) && await lib.hashFile(full).catch(() => null) === file.hash) await this.discard(full); gone.add(file.path + '\n' + file.hash); } catch (error) { this.onProblem?.('sync-discard', error); } }
+      if (gone.size) await lib.transaction(() => { lib.data.movedCopies = (lib.data.movedCopies || []).filter(m => !gone.has(m.path + '\n' + m.hash)); if (!lib.data.movedCopies.length) delete lib.data.movedCopies; });
+    }
     for (const [key, value] of changes) {
       const type = key.slice(0, key.indexOf(':')), id = key.slice(key.indexOf(':') + 1);
       await writeFileRecord(vault, this.ink, type, id, value);
@@ -234,25 +346,45 @@ class SyncEngine {
     const lib = this.library, arrived = new Set([...changes].filter(([key, value]) => key.startsWith('paper:') && value).map(([key]) => key.slice(6)));
     for (const paper of lib.data.papers) for (const attachment of paper.attachments || []) {
       try { await lib.resolvePath(attachment.path, attachment.role === 'translated'); continue; } catch { /* missing here: fetched below */ }
-      if (!attachment.sourceHash) continue;
-      const source = path.join(this.shared, 'files', attachment.sourceHash + '.pdf'), target = path.join(lib.root, ...attachment.path.split('/'));
+      // The fingerprint and the path come from records another PC wrote: only a fingerprint and a path inside the vault
+      // make file names (a "../" in either would reach outside the sync folder or the vault).
+      if (!SOURCE_HASH.test(attachment.sourceHash ?? '') || !insideVault(attachment.path)) continue;
+      const source = path.join(this.shared, 'files', attachment.sourceHash + '.pdf'), target = diskPath(lib.root, attachment.path);
       try { await fs.access(source); } catch { if (arrived.has(String(paper.id))) report.missingFiles.push(attachment.name); continue; }
-      try { await fs.mkdir(path.dirname(target), { recursive: true }); await fs.copyFile(source, target, constants.COPYFILE_EXCL); if (sha(await fs.readFile(target)) !== attachment.sourceHash) { await fs.rm(target); throw Error('hash'); } }
-      catch { report.missingFiles.push(attachment.name); }
+      try { await fs.mkdir(path.dirname(target), { recursive: true }); await fs.copyFile(source, target, constants.COPYFILE_EXCL); if (sha(await fs.readFile(target)) !== attachment.sourceHash) { await fs.rm(target); throw Object.assign(Error('hash'), { mismatch: true }); } }
+      catch (error) {
+        report.missingFiles.push(attachment.name);
+        // The shared file is not what its name says (its device took the fingerprint while the PDF was still being
+        // written): a mark beside it asks that device to look again (publishFiles).
+        if (error?.mismatch) await fs.writeFile(source.replace(/\.pdf$/, '.bad'), '').catch(() => {});
+      }
     }
   }
   // PDFs and notebook images are shared once by content hash.
+  // A PDF is shared under its fingerprint once it is read again here: one not shared yet, or one another device found
+  // was not what its name says (a .bad mark). A fingerprint taken while the PDF was still being written (downloading, a
+  // cloud drive bringing it) is put right in the record, which the other devices take at their next sync.
   async publishFiles() {
     const files = path.join(this.shared, 'files'); await fs.mkdir(files, { recursive: true });
+    const fixes = [];
     for (const paper of this.library.data.papers) for (const attachment of paper.attachments) {
-      if (!attachment.sourceHash) continue;
-      const target = path.join(files, attachment.sourceHash + '.pdf');
-      try { await fs.access(target); continue; } catch { /* not shared yet: copied below */ }
+      if (!SOURCE_HASH.test(attachment.sourceHash ?? '')) continue; // a fingerprint only (it names the shared file)
+      const named = path.join(files, attachment.sourceHash + '.pdf'), bad = path.join(files, attachment.sourceHash + '.bad'), flagged = await exists(bad);
+      if (!flagged && await exists(named)) continue;
       let source; try { source = await this.library.resolvePath(attachment.path, attachment.role === 'translated'); } catch { continue; } // missing on this device too: nothing to share
+      let actual; try { actual = await this.library.hashFile(source); } catch { continue; }
+      if (actual !== attachment.sourceHash) fixes.push([attachment, actual]);
+      const target = path.join(files, actual + '.pdf');
       // A PDF that could not be shared is tried again at the next sync; why it failed goes to the diagnostic record.
-      const temp = target + '.' + crypto.randomUUID() + '.tmp';
-      try { await fs.copyFile(source, temp); await fs.rename(temp, target); } catch (error) { await fs.rm(temp, { force: true }).catch(() => {}); this.onProblem?.('sync-publish', error); }
+      if (!await exists(target) || (flagged && actual === attachment.sourceHash)) {
+        const temp = target + '.' + crypto.randomUUID() + '.tmp';
+        try { await fs.copyFile(source, temp); await fs.rename(temp, target); } catch (error) { await fs.rm(temp, { force: true }).catch(() => {}); this.onProblem?.('sync-publish', error); continue; }
+      }
+      // The file shared under the wrong fingerprint is not what its name says for any device: it goes with its mark.
+      if (flagged && actual !== attachment.sourceHash) await fs.rm(named, { force: true }).catch(() => {});
+      if (flagged) await fs.rm(bad, { force: true }).catch(() => {});
     }
+    if (fixes.length) await this.library.transaction(() => { for (const [attachment, actual] of fixes) attachment.sourceHash = actual; });
     const assets = path.join(this.library.root, VAULT_DIR, 'notebooks', 'assets'), shared = path.join(this.shared, 'assets'); await fs.mkdir(shared, { recursive: true });
     for (const name of await fs.readdir(assets).catch(() => [])) if (/^[a-f0-9]{64}\.png$/.test(name)) await fs.copyFile(path.join(assets, name), path.join(shared, name), constants.COPYFILE_EXCL).catch(() => {});
   }
@@ -333,4 +465,4 @@ async function sharedVaults(folder) {
   }
   return out;
 }
-module.exports = { SyncEngine, resolveConflict, sharedVaults, syncBase, vaultFolders, relation, mergeInk, mergePaper, writeFileRecord };
+module.exports = { SOURCE_HASH, insideVault, SyncEngine, resolveConflict, sharedVaults, syncBase, vaultFolders, relation, mergeInk, mergePaper, writeFileRecord, joinLibrarySides };

@@ -124,6 +124,9 @@ span.memo-source{cursor:default}
 .md-live .cm-math{padding:0 1px;border-radius:4px;cursor:text}
 .md-live .cm-math:hover{background:var(--hover)}
 .md-live .cm-math-block{display:block;text-align:center;padding:4px 0;overflow-x:auto}
+/* A table and a code block drawn in place (as in the reading view); with the cursor in them, their lines as source. */
+.md-live .cm-md-block{margin:.2em 0;overflow-x:auto;cursor:text}.md-live .cm-md-block>table,.md-live .cm-md-block>pre{margin:.3em 0}
+.md-live .cm-table-source-line,.md-live .cm-code-source-line{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em;background:var(--hover)}
 .md-live .cm-math-source,.md-live .cm-math-source-line{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em;color:var(--accent);background:color-mix(in srgb,var(--accent) 7%,transparent)}
 .md-live .cm-image{display:block;text-align:center;margin:4px 0}
 .md-live .cm-image img{max-width:100%;max-height:380px;border-radius:6px;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.12)}
@@ -200,7 +203,61 @@ body.large .note-box .field-live .cm-editor{font-size:15px}
 /* The translation's requests: the memo AI's question box. */
 .translation-rules{margin:10px 0 0}.translation-rules-head{font-size:13px;margin-bottom:4px}
 .translation-rules .note-ai-composer{margin:4px 0}.translation-rules .rules-image{width:56px;height:56px}
-.insight-ask.note-ai-composer{display:flex;align-items:center;gap:4px;padding:2px 4px 2px 10px}.insight-ask.note-ai-composer input{flex:1;min-width:0;border:0;outline:0;background:transparent;box-shadow:none;padding:6px 0}
+/* The AI tab's question is the memo AI's composer (the box, then ⤢ and send under it); it grows with what is written
+   (growQuestion; Enter sends, Shift+Enter breaks the line) up to about ten lines. The 연결·모델 chip is under it, on the
+   right, as in the memo AI; the question and AI 요약 both go with it. */
+.insight-ask.note-ai-composer{display:block;margin:6px 0}.insight-ask.note-ai-composer textarea{max-height:15em;overflow-y:auto;line-height:1.45}
+.insight-under .model-chip-row{margin:0 0 2px}.reader-panel .insight-under .note-ai-chip{max-width:100%}
+/* The 요약 tab: AI 요약 · ⓘ, and the chip at the end of the row (on a line of its own when the row is full). */
+.insight-panel .insight-actions{flex-wrap:wrap}.insight-panel .insight-actions .insight-under{margin-left:auto;min-width:0;max-width:100%}.insight-panel .insight-actions .model-chip-row{margin:0}
+/* The AI tab: the conversation, the newest at the bottom above the box, which stays at the panel's foot. */
+.insight-chat{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.chat-head{display:flex;align-items:flex-start;gap:6px}.chat-title{flex:1;min-width:0;font-size:13px;line-height:1.4;overflow-wrap:anywhere;padding-top:5px}
+.chat-tools{display:flex;align-items:center;gap:0;flex:none}.chat-tools .row-more:disabled{opacity:.35;cursor:default}.chat-tools .insight-info{margin-left:2px}
+.chat-threads{display:flex;flex-direction:column;gap:1px;max-height:260px;overflow:auto;padding:4px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.chat-thread-item{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;padding:6px 8px;border:0;border-radius:6px;background:transparent;color:var(--ink);font-size:12px;text-align:left;cursor:pointer}
+.chat-thread-item span{overflow-wrap:anywhere}.chat-thread-item:hover,.chat-thread-item.active{background:var(--hover)}.chat-thread-item.active{font-weight:600}
+.chat-thread{display:flex;flex-direction:column;gap:14px}
+.chat-turn{display:flex;flex-direction:column;gap:6px}
+.chat-q{align-self:flex-end;max-width:88%;padding:7px 10px;border-radius:12px 12px 4px 12px;background:var(--pale);color:var(--ink);font-size:13px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-a{font-size:13px;line-height:1.55;min-width:0;overflow-wrap:anywhere}.chat-a ul{margin:2px 0;padding-left:18px}.chat-a li{margin:3px 0}.chat-a>.pill{display:block;margin:0 0 4px;white-space:normal;line-height:1.45;padding:4px 8px}
+.chat-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;margin-top:4px}.chat-meta>.small{flex:1;min-width:0}
+.chat-actions{display:flex;align-items:center;gap:2px;margin-left:auto}
+.chat-memo{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font-size:11px;cursor:pointer}.chat-memo:hover{background:var(--hover)}
+.chat-memo .icon svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.chat-turn.pending .chat-a{color:var(--muted)}
+/* Math in an answer (LaTeX drawn by KaTeX) stays whole; a wide displayed equation scrolls inside the answer. */
+.claim-text .katex{overflow-wrap:normal;white-space:nowrap}.claim-text .katex-display{margin:4px 0;overflow-x:auto;overflow-y:hidden}
+.chat-empty{margin:4px 0;color:var(--muted);font-size:12px;line-height:1.6}
+.chat-compose .insight-ask.note-ai-composer{margin:0 0 4px}
+/* The question box stays at the panel's foot. Held at bottom:0 it stopped the panel's padding short of the edge, and the
+   answers showed through that strip under the box and its model chip: it goes down over the padding (its own padding
+   fills it, the negative margin keeps the conversation's length), and the answers fade out above it. */
+.chat-compose{position:sticky;bottom:calc(-1 * var(--panel-pad,22px));z-index:2;margin-bottom:calc(-1 * var(--panel-pad,22px));padding:2px 0 var(--panel-pad,22px);background:var(--surface)}
+.chat-compose::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:16px;background:linear-gradient(to bottom,transparent,var(--surface));pointer-events:none}
+.claim-source{font-size:12px;color:var(--muted)}
+.insight-q{white-space:pre-wrap}
+/* ⤢ 넓게 쓰기: the same composer and chip in a dialog that can be resized like the wide editor. */
+.insight-question-dialog{width:min(900px,94vw);height:min(760px,90vh);max-width:98vw;max-height:96vh;resize:both;overflow:hidden}
+.insight-question-dialog .dialog-inner{height:100%;display:flex;flex-direction:column;box-sizing:border-box}
+.insight-question-wide{flex:1;min-height:0;display:flex;flex-direction:column;gap:4px}
+.insight-question-wide .note-ai-composer{flex:1;min-height:0;display:flex;flex-direction:column;margin:0}
+#insight-question-wide{flex:1;min-height:0;font-size:14px;line-height:1.7;padding:8px 6px}
+.insight-question-wide .model-chip-row{margin:0}.insight-question-wide>p{margin:0}
+/* The large view of the conversation (⤢): the turns fill the dialog and scroll, in the reading size of a memo's wide
+   editor; the box under them grows with its lines up to a third of the dialog. A turn opened by its own ⤢ is marked
+   for a moment; that button is not shown in the view itself. */
+.insight-chat-wide .chat-wide-thread{flex:1;min-height:0;overflow:auto;padding:4px 10px 12px 2px}
+.insight-chat-wide .chat-q,.insight-chat-wide .chat-a{font-size:15px;line-height:1.7}.insight-chat-wide .chat-q{max-width:80%}
+.insight-chat-wide .chat-a .small{font-size:12px}
+.insight-chat-wide .note-ai-composer{flex:none;display:block;margin:6px 0 0}
+.insight-chat-wide #insight-question-wide{flex:none;min-height:2.6em;max-height:30vh;overflow-y:auto}
+.insight-chat-wide [data-chat-wide]{display:none}
+/* The conversation in a window of its own (새 창에서 보기): the same view filling the window; a word for the window over its box. */
+.chat-window .chat-window-view{flex:1;min-height:0}
+.dialog-head-tool{display:grid;place-items:center;width:30px;height:30px;margin:0 4px 0 auto;padding:0;border:0;border-radius:5px;background:none;color:var(--muted);cursor:pointer}.dialog-head-tool:hover{background:var(--hover);color:var(--ink)}.dialog-head-tool .icon,.dialog-head-tool svg{width:18px;height:18px}.chat-window-note{margin:4px 0 0;color:var(--accent)}
+.chat-turn-shown{border-radius:10px;animation:chat-turn-shown 1.6s ease-out}
+@keyframes chat-turn-shown{from{background:var(--pale)}to{background:transparent}}
 .translation-rules+.model-chip-row{margin-top:2px}
 
 /* 그림 설명: the memo AI's question box and model chip, the AI tab's answer card. */

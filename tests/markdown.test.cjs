@@ -56,3 +56,10 @@ test('bold, italic, highlight and strike nest, and *** is bold italic', () => {
   assert.equal(inline('**굵게**는 *기울임*으로 ==형광==을 __밑줄__과 _기울임_은'), '<strong>굵게</strong>는 <em>기울임</em>으로 <mark>형광</mark>을 <strong>밑줄</strong>과 <em>기울임</em>은');
   assert.equal(inline('snake_case_name 2 * 3 * 4'), 'snake_case_name 2 * 3 * 4');
 });
+test('a numbered list keeps its numbers across blank lines and its first number; \\* is a star; | inside code stays in its cell', () => {
+  assert.equal(renderMarkdown('1. a\n\n2. b\n\n3. c'), '<ol><li>a</li><li>b</li><li>c</li></ol>');
+  assert.equal(renderMarkdown('3. c\n4. d'), '<ol start="3"><li>c</li><li>d</li></ol>');
+  assert.equal(renderMarkdown('- a\n\n1. b'), '<ul><li>a</li></ul><ol><li>b</li></ol>', 'a list of another kind after a blank line is a new list');
+  assert.equal(renderMarkdown(String.raw`a \*not italic\* b`), '<p>a *not italic* b</p>');
+  assert.match(renderMarkdown('| a | b |\n|---|---|\n| `x|y` | z \\| w |'), /<td><code>x\|y<\/code><\/td><td>z \| w<\/td>/);
+});

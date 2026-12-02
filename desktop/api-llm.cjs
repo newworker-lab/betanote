@@ -39,8 +39,12 @@ class ApiKeyStore {
   }
 }
 
-// Read as a limit by the translation retry (status 429), as its wording always was.
-const truncated = client => Object.assign(Error(tr('{name} 응답이 출력 길이 한도에서 잘렸습니다. 완료된 번역으로 저장하지 않았습니다.',{name:client.label})), { status: 429 });
+// A reply cut at the output limit, or refused by the provider's safety policy for what it was sent: the translation
+// asks again for smaller parts (translation.cjs translateUnits), and leaves a paragraph that still fails untranslated.
+// Neither is a rate limit: asking again for the same is not tried (it was read as status 429 before, retried whole
+// three times and the job's requests cut to one).
+const truncated = client => Object.assign(Error(tr('{name} 응답이 출력 길이 한도에서 잘렸습니다. 완료된 번역으로 저장하지 않았습니다.',{name:client.label})), { code: 'APP_REPLY_CUT' });
+const refused = error => Object.assign(error, { code: 'APP_REPLY_REFUSED' });
 const finished = output => { if (!output.trim()) throw Error(tr('모델이 설명이나 번역 텍스트를 반환하지 않았습니다. 다른 모델을 선택하세요.')); return output; };
 // Turns a provider's error into one the translation queue understands:
 // status 429 and 5xx are retried (retryAfterMs up to a minute); an error no
@@ -135,6 +139,8 @@ class OpenAIAPI extends ApiClient {
   }
 }
 OpenAIAPI.prototype.baseURL = 'https://api.openai.com/v1';
+// Page images a question takes at once (insight.cjs imageBudgetOf): a request is at most 50 MB.
+OpenAIAPI.prototype.imageBudget = { bytes: 40_000_000, count: 100 };
 
 // Models that can hand a declined request to another model on the server
 // (billed at that model's rates) instead of stopping with a refusal: every model with refusal
@@ -174,9 +180,18 @@ class ClaudeAPI extends ApiClient {
     const data = String(image).replace(/^data:image\/png;base64,/, '');
     return this.respond(model, [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }, { type: 'text', text: JSON.stringify(context) }] }], figureInstructions(language), signal);
   }
-  async respond(model, messages, instructions, signal, onDelta) {
+  // options.cachePrefix: the first message's opening that repeats from one request to the next (a paper asked about
+  // again): it is marked for Claude's prompt cache, so a later request reads it (and the instructions before it) at
+  // a fraction of the price. A part too short to cache is sent the same way and simply not cached.
+  async respond(model, messages, instructions, signal, onDelta, options = {}) {
     const key = this.key(); if (!key) throw notConnected(this);
-    const api = this.sdk(key), params = { model, max_tokens: Math.min(32000, this.limits.get(model) || 16000), system: instructions, messages: messages.map(m => ({ role: m.role, content: m.content })) };
+    // options.cacheFirst: the whole first message repeats (a paper's text and page images, the question in a later one).
+    const cut = options?.cachePrefix, mark = block => ({ ...block, cache_control: { type: 'ephemeral' } });
+    const cached = (m, i) => i !== 0 ? m.content
+      : options?.cacheFirst && messages.length > 1 ? (typeof m.content === 'string' ? [mark({ type: 'text', text: m.content })] : Array.isArray(m.content) && m.content.length ? [...m.content.slice(0, -1), mark(m.content.at(-1))] : m.content)
+      : typeof m.content === 'string' && Number.isInteger(cut) && cut > 0 && cut < m.content.length
+        ? [{ type: 'text', text: m.content.slice(0, cut), cache_control: { type: 'ephemeral' } }, { type: 'text', text: m.content.slice(cut) }] : m.content;
+    const api = this.sdk(key), params = { model, max_tokens: Math.min(32000, this.limits.get(model) || 16000), system: instructions, messages: messages.map((m, i) => ({ role: m.role, content: cached(m, i) })) };
     let streamed = '', message;
     try {
       const stream = CLAUDE_FALLBACK.has(model) ? api.beta.messages.stream({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal }) : api.messages.stream(params, { signal });
@@ -184,13 +199,15 @@ class ClaudeAPI extends ApiClient {
       message = await stream.finalMessage();
     } catch (error) { throw this.failed(error, signal); }
     if (message.stop_reason === 'max_tokens') throw truncated(this);
-    if (message.stop_reason === 'refusal') throw Error(tr('{name}가 이 요청을 처리하지 않았습니다(안전 정책). 다른 모델을 선택하거나 범위를 바꿔 보세요.', { name: this.label }));
+    if (message.stop_reason === 'refusal') throw refused(Error(tr('{name}가 이 요청을 처리하지 않았습니다(안전 정책). 다른 모델을 선택하거나 범위를 바꿔 보세요.', { name: this.label })));
     // After a server-side fallback only the text of the model that finished counts.
     const blocks = message.content, last = blocks.map(b => b.type).lastIndexOf('fallback');
     return finished(blocks.slice(last + 1).filter(b => b.type === 'text').map(b => b.text).join(''));
   }
 }
 ClaudeAPI.prototype.baseURL = 'https://api.anthropic.com';
+// A request is at most 32 MB with at most 100 images (each at most 2000 px a side when more than 20 go: questionPageImage).
+ClaudeAPI.prototype.imageBudget = { bytes: 24_000_000, count: 100 };
 
 const GEMINI_OTHER = /embedding|tts|image|live|audio|robotics|computer-use/i;
 class GeminiAPI extends ApiClient {
@@ -210,7 +227,8 @@ class GeminiAPI extends ApiClient {
     return this.generate(model, [{ role: 'user', parts: [{ text: JSON.stringify(context) }, { inlineData: { mimeType: 'image/png', data: String(image).replace(/^data:image\/png;base64,/, '') } }] }], figureInstructions(language), signal);
   }
   respond(model, messages, instructions, signal, onDelta, options = {}) {
-    return this.generate(model, messages.map(m => ({ role: 'user', parts: m.parts || [{ text: m.content }] })), instructions, signal, onDelta, options);
+    // Every message here is the reader's: they go as one turn (Gemini asks turns to alternate), parts in order.
+    return this.generate(model, [{ role: 'user', parts: messages.flatMap(m => m.parts || [{ text: m.content }]) }], instructions, signal, onDelta, options);
   }
   async generate(model, contents, instructions, signal, onDelta, options = {}) {
     const key = this.key(); if (!key) throw notConnected(this);
@@ -228,12 +246,14 @@ class GeminiAPI extends ApiClient {
       if (candidate?.finishReason) reason = candidate.finishReason;
     }, RESPONSE_LIMIT);
     if (reason === 'MAX_TOKENS') throw truncated(this);
-    if (reason && reason !== 'STOP') throw Error(tr('Gemini가 응답을 중단했습니다 ({reason}). 안전 정책이나 인용 검사에 걸렸을 수 있습니다.', { reason }));
+    if (reason && reason !== 'STOP') throw refused(Error(tr('Gemini가 응답을 중단했습니다 ({reason}). 안전 정책이나 인용 검사에 걸렸을 수 있습니다.', { reason })));
     if (!reason) throw Error(tr('번역 응답이 중단됐습니다. 완료된 번역으로 저장하지 않았습니다.'));
     return finished(output);
   }
 }
 GeminiAPI.prototype.baseURL = 'https://generativelanguage.googleapis.com/v1beta';
+// Images inline in a request: at most 20 MB for the whole request.
+GeminiAPI.prototype.imageBudget = { bytes: 14_000_000, count: 100 };
 
 
 // Other providers that speak the OpenAI Chat Completions API. The user adds
@@ -264,7 +284,9 @@ const COMPATIBLE_OTHER = /embed|tts|whisper|transcri|speech|audio|image|dall-e|m
 class CompatibleAPI extends ApiClient {
   constructor({ fetch, keys, provider }) { super({ fetch, keys }); this.configure(provider); }
   configure(provider) { Object.assign(this, { id: provider.id, provider, label: provider.name, baseURL: provider.url, keyPage: COMPATIBLE_PRESETS[provider.preset]?.keys || null }); this.modelCache = null; }
-  status() { return { ...super.status(), custom: true, url: this.baseURL, preset: this.provider.preset, keyPage: Boolean(this.keyPage) }; }
+  // A service's context is not known here (some take 32,000 tokens): its requests keep the earlier 120,000 characters.
+  get inputBudget() { return 120000; }
+  status() { return { ...super.status(), custom: true, url: this.baseURL, preset: this.provider.preset, keyPage: Boolean(this.keyPage), inputBudget: this.inputBudget }; }
   headers(key) { return { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }; }
   async listModels(key) {
     let data;
@@ -290,7 +312,7 @@ class CompatibleAPI extends ApiClient {
       if (choice?.finish_reason) { reason = choice.finish_reason; done = true; }
     }, RESPONSE_LIMIT);
     if (reason === 'length') throw truncated(this);
-    if (reason === 'content_filter') throw Object.assign(Error(tr('{name}가 내용 정책으로 응답을 막았습니다. 다른 모델을 고르세요.', { name: this.label })), { fatal: true });
+    if (reason === 'content_filter') throw refused(Error(tr('{name}가 내용 정책으로 응답을 막았습니다. 다른 모델을 고르세요.', { name: this.label })));
     if (!done) throw Error(tr('번역 응답이 중단됐습니다. 완료된 번역으로 저장하지 않았습니다.'));
     return finished(answer(output));
   }

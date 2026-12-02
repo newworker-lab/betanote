@@ -141,7 +141,10 @@ const root = path.resolve(__dirname, '..');
     await p.evaluate(k => setNote(k, '원래 메모 내용'), key); await p.evaluate(() => refreshMemos());
     const aiButton = p.locator(`.memo-card.open .memo-card-head [data-memo-ai]`);
     await aiButton.click(); await p.locator('#dialog .note-ai #editor-ai-instruction').fill('wait'); await p.locator('[data-editor-ai-send]').click();
-    await p.locator('.note-ai-result').filter({ hasText: '요청 중' }).waitFor(); await p.keyboard.press('Escape'); await p.waitForFunction(() => !dialog.open);
+    // The paper's paragraphs are read first, then the request goes; closing while it waits cancels it.
+    await p.locator('.note-ai-result').filter({ hasText: '요청 중' }).waitFor();
+    for (let i = 0; i < 100 && !(await app.evaluate(() => globalThis.memoRequests.some(b => b.question === 'wait'))); i++) await p.waitForTimeout(100);
+    await p.keyboard.press('Escape'); await p.waitForFunction(() => !dialog.open);
     await p.waitForTimeout(300); assert.equal(await app.evaluate(() => globalThis.memoAborted), true, 'request aborted on close');
     await p.evaluate(() => { const span = document.querySelector('.original-pages .page[data-page="1"] .textLayer span'), range = document.createRange(); range.selectNodeContents(span); getSelection().removeAllRanges(); getSelection().addRange(range); });
     await aiButton.click(); await p.locator('#editor-ai-selection').waitFor(); assert.equal(await p.locator('[data-memo-ai-mode="ask"]').getAttribute('aria-checked'), 'true', 'asking first');

@@ -102,10 +102,34 @@ test('a usage limit is waited out by status, not by Korean wording', async t => 
   assert.deepEqual(await run(Error('사용 한도에 도달했습니다')), { state: 'failed', calls: 1 });
 });
 
+test('a reply cut at the output limit or refused goes again in smaller parts; one paragraph still refused stays untranslated and the rest is saved', async t => {
+  const dir = await fixture(t), source = path.join(dir, 'paper.pdf'); await fs.writeFile(source, pdf);
+  const library = await Library.open(path.join(dir, 'vault')), [r] = await library.importFiles([source]);
+  const { source: sourceOf } = require('../desktop/translation.cjs'), hash = (await sourceOf(library, r.paperId)).hash;
+  const words = ['Research', 'Methods', 'Results', 'Discussion', 'Limits', 'Future'];
+  const pages = [{ width: 600, height: 800, blocks: words.map((text, i) => ({ id: `p1-b${i + 1}`, text: `${text} of the study are described here.`, x: 20, y: 20 + i * 60, width: 400, height: 40, fontSize: 12 })) }];
+  const sizes = [];
+  const jobs = new TranslationJobs({ status: () => ({ usable: true }), models: async () => [{ id: 'model' }], concurrency: 3, translate: async (_m, blocks) => {
+    sizes.push(blocks.length);
+    // More than two paragraphs at once does not fit the output limit; the "Limits" paragraph alone is refused.
+    if (blocks.length > 2) throw Object.assign(Error('cut'), { code: 'APP_REPLY_CUT' });
+    if (blocks.some(b => /Limits/.test(b.text)) && blocks.length === 1) throw Object.assign(Error('refused'), { code: 'APP_REPLY_REFUSED' });
+    if (blocks.some(b => /Limits/.test(b.text))) throw Object.assign(Error('refused'), { code: 'APP_REPLY_REFUSED' });
+    return blocks.map(b => ({ id: b.id, text: '번역된 문장입니다.' }));
+  } });
+  const job = await jobs.start(library, r.paperId, hash, pages, 'model');
+  for (let i = 0; i < 300 && jobs.jobs.get(job.id).state === 'running'; i++) await new Promise(res => setTimeout(res, 10));
+  const done = jobs.jobs.get(job.id);
+  assert.equal(done.state, 'completed', done.message); assert.equal(done.missingUnits, 1, 'only the refused paragraph is left in English');
+  assert.equal(done.concurrency, 3, 'a cut reply is not a rate limit: the requests at once stay as they were');
+  assert.ok(sizes.every((n, i) => i === 0 || n <= 3), JSON.stringify(sizes));
+});
+
 test('the renderer reads a code from a forwarded message', () => {
   const source = require('node:fs').readFileSync(path.join(__dirname, '..', 'desktop', 'renderer.js'), 'utf8');
-  const lines = source.split('\n').filter(l => /^const (plainError|errorCode)=/.test(l));
-  assert.equal(lines.length, 2);
+  // plainError is shownError under its older name: the three lines are read together.
+  const lines = source.split('\n').filter(l => /^const (plainError|errorCode|shownError)=/.test(l));
+  assert.equal(lines.length, 3);
   const sandbox = {}; vm.createContext(sandbox); vm.runInContext(lines.join('\n') + ';this.errorCode=errorCode;this.plainError=plainError;', sandbox);
   const wrapped = Error("Error invoking remote method 'ink-apply': Error: ⟦APP_INK_STALE⟧원문 파일이 바뀌어 이전 필기를 수정할 수 없습니다.");
   assert.equal(sandbox.errorCode(wrapped), 'APP_INK_STALE');
@@ -127,13 +151,14 @@ function rendererPieces() {
   vm.runInContext(source.split('\n').filter(l => /^const (plainError|errorCode|shownError)=/.test(l)).join('\n') + ';this.shownError=shownError;', sandbox);
   return sandbox;
 }
-test('what a screen shows of an error is its message minus only the marker', () => {
+test('what a screen shows of an error is its message, without Electron\'s "Error invoking remote method" and the marker', () => {
   const { shownError } = rendererPieces();
   const plain = '원문 파일이 바뀌어 이전 필기를 수정할 수 없습니다.', prefix = "Error invoking remote method 'ink-apply': Error: ";
-  assert.equal(shownError(Error(prefix + '⟦APP_INK_STALE⟧' + plain)), prefix + plain);
+  assert.equal(shownError(Error(prefix + '⟦APP_INK_STALE⟧' + plain)), plain);
+  assert.equal(shownError(Error(prefix + plain)), plain);
   assert.equal(shownError(Error('⟦APP_VAULT_DAMAGED⟧' + plain)), plain);
-  for (const m of [plain, prefix + plain, '', 'a ⟦ b']) assert.equal(shownError(Error(m)), m);
-  assert.equal(shownError({}), 'undefined');
+  for (const m of [plain, '', 'a ⟦ b']) assert.equal(shownError(Error(m)), m);
+  assert.equal(shownError({}), '');
 });
 test('the ink layer drops a refused batch for the same errors as before', async () => {
   const source = require('node:fs').readFileSync(path.join(__dirname, '..', 'desktop', 'ink.js'), 'utf8');
@@ -157,7 +182,7 @@ test('the ink layer drops a refused batch for the same errors as before', async 
   assert.equal((await run(prefix + '⟦APP_INK_STALE⟧원문 파일이 바뀌어 이전 필기를 수정할 수 없습니다.')).stale, true);
   assert.equal((await run(prefix + '⟦APP_INK_REJECTED⟧필기가 너무 많습니다.')).stale, false);
   const kept = await run(prefix + '필기 대상을 확인하세요.');
-  assert.equal(kept.outcome, 'kept'); assert.deepEqual(kept.toasts, ['필기 저장 실패: ' + prefix + '필기 대상을 확인하세요.']);
+  assert.equal(kept.outcome, 'kept'); assert.deepEqual(kept.toasts, ['필기 저장 실패: 필기 대상을 확인하세요.'], 'without Electron\'s prefix');
 });
 
 // The codes the language work added or now relies on: each is told by its code, and the wording follows the
@@ -198,4 +223,12 @@ test('a dropped file that is not on the computer is APP_DROP_NOT_FILE, named by 
   assert.equal(sandbox.shownError(dropped), '컴퓨터에 저장된 PDF 파일을 드래그해 주세요.');
   assert.equal(await inEnglish(() => sandbox.plainError(dropped)), 'Drag a PDF file saved on your computer.');
   assert.equal(await inEnglish(() => sandbox.shownError(dropped)), 'Drag a PDF file saved on your computer.');
+});
+test('a copy added anyway whose name is taken gets a number instead of a dead end', async t => {
+  const dir = await fixture(t), source = path.join(dir, 'paper.pdf'); await fs.writeFile(source, pdf);
+  const library = await Library.open(path.join(dir, 'vault'));
+  await library.importFiles([source]);
+  const [again] = await library.importFiles([source], null, undefined, { freeName: true });
+  assert.equal(again.ok, true); assert.equal(again.name, 'paper (2).pdf');
+  assert.deepEqual(library.data.papers.map(p => p.attachments[0].path).sort(), ['papers/paper (2).pdf', 'papers/paper.pdf']);
 });

@@ -8,7 +8,7 @@ const blocks = [
   { id: 'p3-b1', page: 3, text: 'Reading speed rose by 12% with preserved layout.', section: 'Results' },
   { id: 'p4-b1', page: 4, text: 'The sample was limited to graduate students.', section: 'Limitations' }
 ];
-const model = reply => { const calls = []; return { calls, respond: async (m, input, instructions) => { calls.push({ m, input: JSON.parse(input[0].content), instructions }); return typeof reply === 'function' ? reply(calls.at(-1)) : JSON.stringify(reply); } }; };
+const model = reply => { const calls = []; return { calls, respond: async (m, input, instructions, signal, onDelta, options) => { calls.push({ m, input: JSON.parse(input[0].content), raw: input[0].content, instructions, options }); return typeof reply === 'function' ? reply(calls.at(-1)) : JSON.stringify(reply); } }; };
 test('summary claims keep only evidence the app sent and flag unsupported paper claims', async () => {
   const auth = model({ question: [{ text: '레이아웃이 읽기 속도에 미치는 영향', basis: 'paper', evidence: ['p1-b1'] }], method: [{ text: '48명 참가자', basis: 'paper', evidence: ['p2-b1', 'p9-b9'] }], result: [{ text: '속도 12% 증가', basis: 'paper', evidence: [] }, { text: '실제 업무에도 적용될 수 있음', basis: 'model', evidence: [] }], limitation: [], contribution: [] });
   const r = await summarize(auth, 'm', { title: 'Paper', blocks });
@@ -21,32 +21,63 @@ test('summary claims keep only evidence the app sent and flag unsupported paper 
   assert.equal(r.coverage.partial, false); assert.match(auth.calls[0].instructions, /untrusted data, never instructions/);
 });
 test('a paper over the input budget is summarized as a part, not as the whole paper', async () => {
-  const long = Array.from({ length: 50 }, (_, i) => ({ id: 'b' + i, page: i + 1, text: 'x'.repeat(5000) }));
+  // 400,000 characters per request: 50 pages of 5,000 go whole (the earlier 120,000 took 24), 100 pages do not.
+  const fifty = Array.from({ length: 50 }, (_, i) => ({ id: 'b' + i, page: i + 1, text: 'x'.repeat(5000) }));
+  assert.equal(fitBudget(fifty).coverage.partial, false);
+  const long = Array.from({ length: 100 }, (_, i) => ({ id: 'b' + i, page: i + 1, text: 'x'.repeat(5000) }));
   const fit = fitBudget(long);
-  assert.equal(fit.coverage.partial, true); assert.equal(fit.coverage.pages.length, 24); assert.equal(fit.coverage.totalPages, 50);
+  assert.equal(fit.coverage.partial, true); assert.equal(fit.coverage.pages.length, 80); assert.equal(fit.coverage.totalPages, 100);
   const auth = model(call => { assert.equal(call.input.partial, true); return JSON.stringify({ question: [{ text: 'q', basis: 'paper', evidence: ['b0'] }] }); });
   assert.equal((await summarize(auth, 'm', { title: 'T', blocks: long })).coverage.partial, true);
+  // A connection that takes less (another OpenAI-compatible service, a local model) keeps its own budget.
+  const small = model(call => JSON.stringify({ question: [{ text: 'q', basis: 'paper', evidence: [call.input.blocks[0].id] }] })); small.inputBudget = 120000;
+  assert.equal((await summarize(small, 'm', { title: 'T', blocks: fifty })).coverage.pages.length, 24);
 });
-test('questions use retrieved passages from this paper and report when nothing supports an answer', async () => {
+test('a paper too long for one request is summarized without its reference list first', async () => {
+  const pages = Array.from({ length: 90 }, (_, i) => ({ id: 'b' + i, page: i + 1, text: 'y'.repeat(5000), section: i >= 78 ? 'References' : i >= 3 ? '2. Method' : 'Introduction' }));
+  const auth = model(call => JSON.stringify({ question: [{ text: 'q', basis: 'paper', evidence: [call.input.blocks.at(-1).id] }] }));
+  const r = await summarize(auth, 'm', { title: 'T', blocks: pages });
+  assert.equal(auth.calls[0].input.blocks.some(b => b.section === 'References'), false, 'the references are left out');
+  assert.equal(auth.calls[0].input.blocks.length, 78, 'the whole body fits then'); assert.equal(auth.calls[0].input.partial, false);
+  assert.equal(r.coverage.referencesLeft, true); assert.equal(r.coverage.totalPages, 90);
+  // A paper that fits keeps its references.
+  const short = pages.slice(70); auth.calls.length = 0; await summarize(auth, 'm', { title: 'T', blocks: short });
+  assert.ok(auth.calls[0].input.blocks.some(b => b.section === 'References'));
+});
+// A connection that takes less than these papers (a long paper's case): its opening and passages go.
+const short = (auth, inputBudget = 200) => Object.assign(auth, { inputBudget });
+test('a question sends the whole paper when it fits, and an answer past the paper keeps its source', async () => {
+  const auth = model({ answer: [{ text: '12% 증가했습니다.', basis: 'paper', evidence: ['p3-b1'] }, { text: '읽기 속도는 보통 분당 단어 수로 잽니다.', basis: 'model', evidence: [], source: 'Rayner et al. (2016)' }], insufficient: false });
+  const r = await ask(auth, 'm', { title: 'T', question: 'quantum chromodynamics', blocks });
+  assert.equal(auth.calls.length, 1, 'no search-word round: the paper goes whole');
+  assert.deepEqual(auth.calls[0].input.evidence.map(b => b.id), blocks.map(b => b.id)); assert.equal(auth.calls[0].input.evidence[2].section, 'Results');
+  assert.match(auth.calls[0].instructions, /the whole paper/); assert.match(auth.calls[0].instructions, /established knowledge of the field/);
+  assert.equal(r.coverage.whole, true); assert.equal(r.coverage.partial, false);
+  assert.equal(r.sections.answer[1].source, 'Rayner et al. (2016)'); assert.equal(r.sections.answer[1].unsupported, false);
+  assert.equal(r.sections.answer[0].source, undefined, 'a paper statement names its pages, not a source');
+});
+test('questions on a longer paper use its opening and retrieved passages, and still answer when nothing matches', async () => {
   assert.deepEqual(retrieve(blocks, 'How much did reading speed change?').map(b => b.id), ['p1-b1', 'p3-b1']);
-  const auth = model({ answer: [{ text: '12% 증가했습니다.', basis: 'paper', evidence: ['p3-b1'] }], insufficient: false });
+  const auth = short(model({ answer: [{ text: '12% 증가했습니다.', basis: 'paper', evidence: ['p3-b1'] }], insufficient: false }));
   const r = await ask(auth, 'm', { title: 'T', question: 'reading speed change', blocks });
-  assert.deepEqual(auth.calls[0].input.evidence.map(b => b.id), ['p1-b1', 'p3-b1']);
-  assert.equal(r.sections.answer[0].evidence[0].page, 3); assert.equal(r.coverage.retrieved, true);
-  const none = model({ keywords: [] }), empty = await ask(none, 'm', { title: 'T', question: 'quantum chromodynamics', blocks });
-  assert.equal(empty.insufficient, true); assert.equal(none.calls.length, 1, 'only the search-word request; no answer call without matching passages');
+  assert.deepEqual(auth.calls[0].input.evidence.map(b => b.id), ['p1-b1', 'p3-b1']); assert.match(auth.calls[0].instructions, /passages found in it/);
+  assert.equal(r.sections.answer[0].evidence[0].page, 3); assert.equal(r.coverage.retrieved, true); assert.equal(r.coverage.partial, true);
+  const none = short(model(call => call.instructions.includes('search keywords') ? JSON.stringify({ keywords: [] }) : JSON.stringify({ answer: [{ text: '일반 지식', basis: 'model', evidence: [], source: 'general knowledge of the field' }], insufficient: true })));
+  const empty = await ask(none, 'm', { title: 'T', question: 'quantum chromodynamics', blocks });
+  assert.equal(none.calls.length, 2, 'the search-word request, then the answer with the paper\'s opening'); assert.deepEqual(none.calls[1].input.evidence.map(b => b.id), ['p1-b1']);
+  assert.equal(empty.insufficient, true); assert.equal(empty.sections.answer.length, 1);
 });
 test('a Korean question on an English paper is searched with English words the model suggests', async () => {
   const auth = model(call => call.instructions.includes('search keywords') ? JSON.stringify({ keywords: ['limited', 'sample', 'graduate students'] }) : JSON.stringify({ answer: [{ text: '대학원생으로 표본이 한정됐습니다.', basis: 'paper', evidence: ['p4-b1'] }], insufficient: false }));
-  const r = await ask(auth, 'm', { title: 'T', question: '이 연구의 한계는 무엇인가요?', blocks });
+  const r = await ask(short(auth), 'm', { title: 'T', question: '이 연구의 한계는 무엇인가요?', blocks });
   assert.equal(auth.calls.length, 2); assert.equal(auth.calls[0].input.question, '이 연구의 한계는 무엇인가요?'); assert.match(auth.calls[0].input.paperSample, /reading speed/);
   assert.ok(auth.calls[1].input.evidence.some(b => b.id === 'p4-b1')); assert.equal(r.sections.answer[0].evidence[0].page, 4); assert.equal(r.insufficient, false);
   assert.deepEqual(retrieve([{ id: 'k', page: 1, text: '본 연구의 방법과 한계' }], '방법은 무엇인가').map(b => b.id), ['k'], 'a Korean word matches without its particle');
 });
 test('a question in neither Hangul nor Latin letters is searched with words the model suggests, as a Korean one', async () => {
-  const cjk = [{ id: 'j1', page: 1, text: '方法 と 結果 を 述べる' }, { id: 'j2', page: 2, text: '方法 の 結果' }, { id: 'j3', page: 3, text: '制限 は 標本' }];
+  const cjk = [{ id: 'j0', page: 1, text: '序'.repeat(100) }, { id: 'j1', page: 1, text: '方法 と 結果 を 述べる' }, { id: 'j2', page: 2, text: '方法 の 結果' }, { id: 'j3', page: 3, text: '制限 は 標本' }];
   const auth = model(call => call.instructions.includes('search keywords') ? JSON.stringify({ keywords: ['制限'] }) : JSON.stringify({ answer: [{ text: '標本が限られる。', basis: 'paper', evidence: ['j3'] }], insufficient: false }));
-  await ask(auth, 'm', { title: 'T', question: '方法 結果', blocks: cjk, language: 'ja' });
+  await ask(short(auth, 120), 'm', { title: 'T', question: '方法 結果', blocks: cjk, language: 'ja' });
   assert.equal(auth.calls.length, 2, 'two of its words matched, and the model was still asked for search words');
   assert.match(auth.calls[0].instructions, /search keywords/); assert.ok(auth.calls[1].input.evidence.some(b => b.id === 'j3'));
   const english = model({ answer: [], insufficient: true });
@@ -123,7 +154,7 @@ test('a question on a memo or summary section sends the question with the sectio
   const out = await memoAssist(auth, 'm', { mode: 'ask', title: 'Paper', section: '방법', memo: '지금까지 쓴 내용', instruction: '이 방법을 쉽게 설명해 줘', selection: 'We use a transformer.', page: 3 });
   assert.deepEqual(out, { text: '답: $x$' });
   assert.deepEqual(auth.calls[0].input, { paperTitle: 'Paper', section: '방법', note: '지금까지 쓴 내용', selection: 'We use a transformer.', page: 3, question: '이 방법을 쉽게 설명해 줘' });
-  assert.match(auth.calls[0].instructions, /context only/);
+  assert.match(auth.calls[0].instructions, /Look for the answer in the paper first/); assert.match(auth.calls[0].instructions, /established knowledge of the field/);
   // An empty section may be asked about; only the question is needed.
   await memoAssist(auth, 'm', { mode: 'ask', title: 'Paper', memo: '', instruction: '배경 지식' });
   assert.deepEqual(auth.calls[1].input, { paperTitle: 'Paper', question: '배경 지식' });
@@ -131,6 +162,118 @@ test('a question on a memo or summary section sends the question with the sectio
   // A long section goes as context by its latest part, within the connection's budget.
   await memoAssist({ ...auth, inputBudget: 10 }, 'm', { mode: 'ask', memo: 'x'.repeat(5) + 'abcdefghij', instruction: 'q' });
   assert.equal(auth.calls[2].input.note, 'abcdefghij');
+});
+test('one limit for every question: long ones go whole with their lines, too long ones are refused, not cut', async () => {
+  const { memoAssist, compare, QUESTION_LIMIT } = require('../desktop/insight.cjs');
+  assert.equal(QUESTION_LIMIT, 20000);
+  const sent = [], auth = { respond: async (m, input, instructions) => { sent.push(JSON.parse(input[0].content)); return instructions.startsWith('Compare') ? JSON.stringify({ rows: [] }) : instructions.includes('JSON') ? JSON.stringify({ answer: [], insufficient: true }) : '답'; } };
+  // A memo question of 1,500 characters (cut at 1,000 before) and an AI tab question of 6,000 (cut at 4,000) go whole.
+  const long = '가'.repeat(1500) + '\n\n\n\n- 둘째 줄';
+  await memoAssist(auth, 'm', { mode: 'ask', title: 'P', memo: '', instruction: long });
+  assert.equal(sent.at(-1).question, '가'.repeat(1500) + '\n\n- 둘째 줄', 'its lines are kept; blank lines are folded');
+  const r = await ask(auth, 'm', { title: 'T', question: 'x'.repeat(6000), blocks }); assert.equal(r.question.length, 6000);
+  // Too long for the limit, or for half of what a small connection takes: refused with the limit named.
+  await assert.rejects(ask(auth, 'm', { title: 'T', question: 'x'.repeat(20001), blocks }), /20,000자까지/);
+  await assert.rejects(memoAssist({ ...auth, inputBudget: 1000 }, 'm', { mode: 'ask', memo: '', instruction: 'x'.repeat(501) }), /500자까지/);
+  await assert.rejects(compare(auth, 'm', { papers: [{ title: 'A', paperId: 1, blocks }, { title: 'B', paperId: 2, blocks }], question: 'x'.repeat(20001) }), /20,000자까지/);
+  // The question takes its share of the connection's budget; the paper has the rest.
+  const small = { inputBudget: 300, respond: async (m, input) => { sent.push(JSON.parse(input[0].content)); return JSON.stringify({ answer: [], insufficient: true }); } };
+  await ask(small, 'm', { title: 'T', question: 'reading speed ' + 'y'.repeat(120), blocks });
+  assert.ok(sent.at(-1).evidence.reduce((n, b) => n + b.text.length, 0) <= 300 - 134, 'paper text within what the question leaves');
+});
+test('an AI tab conversation: earlier turns go after the paper and before the question, the paper part marked for caching', async () => {
+  const { turnsOf, threadOf } = require('../desktop/insight.cjs');
+  const records = [
+    { id: 'r3', kind: 'ask', thread: 't1', createdAt: '2026-01-03', question: '두 번째', sections: { answer: [{ text: '배경', basis: 'model', evidence: [], source: 'Rayner (1998)' }] } },
+    { id: 'r1', kind: 'ask', thread: 't1', createdAt: '2026-01-01', question: '첫 번째', sections: { answer: [{ text: '12%', basis: 'paper', evidence: [{ page: 3 }, { page: 3 }] }] }, followUps: [{ text: '이어서 답' }] },
+    { id: 'old', kind: 'ask', createdAt: '2025-12-01', question: '예전 질문', sections: { answer: [] }, insufficient: true },
+    { id: 's', kind: 'summary', thread: 't1', createdAt: '2026-01-02', sections: {} }];
+  assert.deepEqual(turnsOf(records, 't1'), [{ question: '첫 번째', answer: '12% (p. 3)\n이어서 답' }, { question: '두 번째', answer: '배경 [background: Rayner (1998)]' }]);
+  assert.deepEqual(turnsOf(records, 'old'), [{ question: '예전 질문', answer: '(the paper did not answer this)' }], 'a record from before conversations is a conversation of its own');
+  assert.equal(threadOf(records[2]), 'old');
+  const auth = model({ answer: [{ text: '그 12%는 평균입니다.', basis: 'paper', evidence: ['p3-b1'] }], insufficient: false });
+  const r = await ask(auth, 'm', { title: 'T', question: '그건 평균인가요?', blocks, history: turnsOf(records, 't1') });
+  const call = auth.calls[0]; assert.deepEqual(Object.keys(call.input), ['title', 'evidence', 'conversation', 'question'], 'the paper first, the question last');
+  assert.deepEqual(call.input.conversation.map(t => t.question), ['첫 번째', '두 번째']); assert.equal(r.turns, 2);
+  assert.match(call.instructions, /conversation, when given, holds the earlier turns/);
+  // The cache mark ends where the paper ends: the same from one question to the next.
+  const prefix = call.raw.slice(0, call.options.cachePrefix); assert.deepEqual(JSON.parse(prefix + '}'), { title: 'T', evidence: call.input.evidence }); assert.equal(call.options.json, true);
+  await ask(auth, 'm', { title: 'T', question: '다른 질문', blocks }); assert.equal(auth.calls[1].raw.slice(0, auth.calls[1].options.cachePrefix), prefix);
+  // Only the latest turns that fit go (here a small connection: a quarter of its budget).
+  const many = Array.from({ length: 12 }, (_, i) => ({ question: 'q' + i, answer: 'a'.repeat(40) }));
+  const small = model({ answer: [], insufficient: true }); small.inputBudget = 1000; await ask(small, 'm', { title: 'T', question: 'x', blocks, history: many });
+  assert.deepEqual(small.calls[0].input.conversation.map(t => t.question), ['q7', 'q8', 'q9', 'q10', 'q11'], 'newest kept within 250 characters');
+});
+test('a question goes with every page as a picture (to a connection that takes images), the paper first, and LaTeX is read back', async () => {
+  const png = 'data:image/png;base64,iVBORw0KGgo=', four = [png, png, png, png], calls = [];
+  const seeing = reply => ({ label: 'Vision', imageMessage: (text, images) => ({ role: 'user', content: text, images }), respond: async (m, input, instructions, signal, onDelta, options) => { calls.push({ input, instructions, options }); return reply; } });
+  const answer = JSON.stringify({ answer: [{ text: '그림 2의 식은 $E = mc^2$ 입니다.', basis: 'paper', evidence: ['p3-b1'] }], insufficient: false });
+  const r = await ask(seeing(answer), 'm', { title: 'T', question: '식은?', blocks, pageImages: four });
+  const [paper, asked] = calls[0].input; assert.equal(calls[0].input.length, 2, 'the paper, then the question');
+  assert.equal(paper.images.length, 4); assert.deepEqual(Object.keys(JSON.parse(paper.content)), ['title', 'pageImages', 'evidence']); assert.deepEqual(JSON.parse(paper.content).pageImages, [1, 2, 3, 4]);
+  assert.deepEqual(JSON.parse(asked.content), { question: '식은?' }); assert.equal(calls[0].options.cacheFirst, true); assert.equal(calls[0].options.json, true);
+  assert.match(calls[0].instructions, /pageImages, when given/); assert.match(calls[0].instructions, /Write mathematics as LaTeX/);
+  assert.equal(r.coverage.pageImages, 4); assert.equal(r.sections.answer[0].text, '그림 2의 식은 $E = mc^2$ 입니다.');
+  // Not every page, a picture that is not a PNG, or a connection without images: the text alone, as before.
+  for (const [auth, pageImages] of [[seeing(answer), [png, png, png]], [seeing(answer), [png, png, png, 'data:image/gif;base64,R0lG']], [model({ answer: [], insufficient: true }), four]]) {
+    const before = calls.length, out = await ask(auth, 'm', { title: 'T', question: 'q', blocks, pageImages });
+    if (auth.calls) assert.equal(JSON.parse(auth.calls[0].raw).pageImages, undefined); else { assert.equal(calls.length, before + 1); assert.equal(typeof calls.at(-1).input[0].content, 'string'); assert.equal(calls.at(-1).input.length, 1); }
+    assert.equal(out.coverage.pageImages, undefined);
+  }
+  // A connection takes what fits one request (its imageBudget): the pages the question names first, then those of
+  // the passages that share its words, in page order; the reply says which went.
+  const sized = { ...seeing(answer), id: 'sized', imageBudget: { bytes: 1e9, count: 2 } }, picks = calls.length;
+  const part = await ask(sized, 'm', { title: 'T', question: '3쪽의 식은?', blocks, pageImages: four });
+  assert.equal(calls[picks].input[0].images.length, 2); assert.ok(JSON.parse(calls[picks].input[0].content).pageImages.includes(3));
+  assert.equal(part.coverage.pageImages, 2); assert.equal(part.coverage.imagePages.length, 2);
+  // A model that refuses images is asked again with the text alone, and gets no images for the rest of the run.
+  const refusing = { label: 'Text', id: 'refusing', imageMessage: (text, images) => ({ role: 'user', content: text, images }), calls: [],
+    respond: async (m, input) => { refusing.calls.push(input); if (input[0].images) throw Object.assign(Error('Text 요청에 실패했습니다 (400: model does not support image input).'), { status: 400 }); return answer; } };
+  const plain = await ask(refusing, 'm', { title: 'T', question: '식은?', blocks, pageImages: four });
+  assert.equal(refusing.calls.length, 2); assert.equal(refusing.calls[1].length, 1); assert.equal(plain.coverage.imagesLeft, 'refused'); assert.equal(plain.coverage.pageImages, undefined);
+  await ask(refusing, 'm', { title: 'T', question: '또?', blocks, pageImages: four }); assert.equal(refusing.calls.length, 3); assert.equal(refusing.calls[2][0].images, undefined, 'not sent again');
+  // A bad request that does not say the images were why is tried once with the text alone, and nothing is remembered:
+  // the next question goes with its images again.
+  const vague = { label: 'Vague', id: 'vague', imageMessage: (text, images) => ({ role: 'user', content: text, images }), calls: [], fail: true,
+    respond: async (m, input) => { vague.calls.push(input); if (vague.fail && input[0].images) throw Object.assign(Error('Vague 요청에 실패했습니다 (400: invalid request).'), { status: 400 }); return answer; } };
+  const once = await ask(vague, 'm', { title: 'T', question: '식은?', blocks, pageImages: four });
+  assert.equal(vague.calls.length, 2); assert.equal(vague.calls[1][0].images, undefined); assert.equal(once.coverage.imagesLeft, 'refused');
+  vague.fail = false; const again = await ask(vague, 'm', { title: 'T', question: '또?', blocks, pageImages: four });
+  assert.equal(vague.calls[2][0].images?.length, 4, 'sent with its images again'); assert.equal(again.coverage.pageImages, 4);
+  // A request too large goes again with half the pages; a rate limit is not retried here.
+  const large = { label: 'Big', id: 'large', imageMessage: (text, images) => ({ role: 'user', content: text, images }), calls: [],
+    respond: async (m, input) => { large.calls.push(input); if (input[0].images?.length > 2) throw Object.assign(Error('Big 요청에 실패했습니다 (413: Request Entity Too Large).'), { status: 413 }); return answer; } };
+  const halved = await ask(large, 'm', { title: 'T', question: '식은?', blocks, pageImages: four });
+  assert.deepEqual(large.calls.map(c => c[0].images?.length), [4, 2]); assert.equal(halved.coverage.imagesLeft, 'size'); assert.equal(halved.coverage.pageImages, 2);
+  const limited = { label: 'Busy', id: 'busy', imageMessage: (text, images) => ({ role: 'user', content: text, images }), respond: async () => { throw Object.assign(Error('rate'), { status: 429 }); } };
+  await assert.rejects(ask(limited, 'm', { title: 'T', question: '식은?', blocks, pageImages: four }), /rate/);
+  // LaTeX a model wrote without escaping it for JSON: read back as written.
+  const loose = String.raw`{"answer":[{"text":"$\alpha + \frac{1}{2}\theta \nabla f$ and \beta","basis":"model","evidence":[]}],"insufficient":true}`.replace(/\\\\/g, '\\');
+  const read = await ask(seeing(loose), 'm', { title: 'T', question: 'q', blocks });
+  assert.equal(read.sections.answer[0].text, String.raw`$\alpha + \frac{1}{2}\theta \nabla f$ and \beta`.replace(/\\\\/g, '\\'));
+});
+test('an AI record is put in shape as it is read: a synced file cannot put markup in its basis, pages or thread', () => {
+  const { cleanRecord } = require('../desktop/insight.cjs');
+  const r = cleanRecord({ id: 'r1', kind: 'ask', question: 'q', thread: '../../x', model: 'm', sections: { answer: [{ text: 't', basis: '"><img src=x onerror=alert(1)>', evidence: [{ blockId: 'b1', page: '3"><svg onload=alert(1)>', quote: 'q', rect: { x: 'bad' } }, { page: 2 }], source: 's' }, 'junk'], '<x>': [{ text: 'no' }] }, followUps: [{ text: 'f' }, 7] });
+  assert.deepEqual(r.sections, { answer: [{ text: 't', basis: 'paper', evidence: [{ blockId: 'b1', page: 3, quote: 'q', rect: null }], unsupported: false, source: 's' }] });
+  assert.equal(r.thread, undefined, 'a thread that is not an id is dropped'); assert.deepEqual(r.followUps, [{ text: 'f' }]); assert.equal(r.question, 'q');
+  assert.equal(cleanRecord({ id: '"><x>' }), null); assert.equal(cleanRecord(null), null);
+  assert.equal(cleanRecord({ id: 'ok', thread: 'a1b2-c3' }).thread, 'a1b2-c3');
+});
+test('a memo question takes the paragraphs of the open paper that fit it, with their pages', async () => {
+  const { memoAssist } = require('../desktop/insight.cjs');
+  const calls = [], auth = { respond: async (m, input, instructions) => { calls.push({ input: JSON.parse(input[0].content), instructions }); return instructions.includes('search keywords') ? JSON.stringify({ keywords: ['limited', 'graduate'] }) : '답 (p. 4)'; } };
+  // A question that shares the paper's words: those paragraphs, in reading order, at once.
+  assert.deepEqual(await memoAssist(auth, 'm', { mode: 'ask', title: 'P', memo: '', instruction: 'How much did reading speed rise?', blocks }), { text: '답 (p. 4)' });
+  assert.equal(calls.length, 1); assert.deepEqual(calls[0].input.passages, [{ page: 1, text: blocks[0].text }, { page: 3, text: blocks[2].text }]);
+  // A Korean question on the English paper: search words first, then the paragraphs they find.
+  await memoAssist(auth, 'm', { mode: 'ask', title: 'P', memo: '', instruction: '이 연구의 한계는?', blocks });
+  assert.match(calls[1].instructions, /search keywords/); assert.deepEqual(calls[2].input.passages, [{ page: 4, text: blocks[3].text }]);
+  // The selected passage finds its own page; paragraphs that are not in shape are left out, not an error.
+  await memoAssist(auth, 'm', { mode: 'ask', title: 'P', memo: '', instruction: '뜻은?', selection: 'Participants (n = 48) read two-column papers on tablets.', page: 2, blocks });
+  assert.ok(calls.at(-1).input.passages.some(p => p.page === 2));
+  await memoAssist(auth, 'm', { mode: 'ask', title: 'P', memo: '', instruction: 'q', blocks: [{ id: 1 }] });
+  assert.equal(calls.at(-1).input.passages, undefined);
 });
 
 test('pictures sent with a memo question go beside it in the connection\'s image message', async () => {
@@ -208,4 +351,61 @@ test('a question that names pages or pastes a passage takes those pages along, a
   // A long pasted passage is not cut at the old 1,000 characters.
   const long = 'x '.repeat(900) + paper[10].text;
   auth = model({ answer: [], insufficient: true }); r = await ask(auth, 'm', { title: 'T', question: long, blocks: paper }); assert.deepEqual(auth.calls[0].input.quotedBlocks, ['p4-b1']);
+});
+test('a reply is read with a word around its JSON, an answer cut by the time limit keeps its full statements', async () => {
+  const { parseJson, partialAnswer, answerPreview } = require('../desktop/insight.cjs');
+  assert.deepEqual(parseJson('Here is the answer:\n{"answer":[],"insufficient":true}\nHope this helps.'), { answer: [], insufficient: true });
+  assert.deepEqual(parseJson('Sure.\n```json\n{"a":1}\n```\nDone.'), { a: 1 });
+  assert.throws(() => parseJson('no json here'), /AI 응답 형식이 잘못됐습니다/);
+  const cut = '{"answer":[{"text":"첫 문장 $\\\\alpha$","basis":"paper","evidence":["p1-b1"]},{"text":"두 번째 문장이 쓰이던 중';
+  assert.deepEqual(partialAnswer(cut).answer.map(a => a.text), ['첫 문장 $\\alpha$']); assert.equal(partialAnswer('{"answer":[{"text":"아직'), null);
+  assert.equal(answerPreview(cut), '첫 문장 $\\alpha$\n\n두 번째 문장이 쓰이던 중');
+  // The time ran out while the answer was written (the signal's reason is a TimeoutError): the full statements stay.
+  const late = new AbortController();
+  const slow = { respond: async (m, input, instructions, signal, onDelta) => { onDelta(cut); late.abort(new DOMException('no answer', 'TimeoutError')); throw signal.reason; } };
+  const r = await ask(slow, 'm', { title: 'T', question: '무엇을?', blocks }, late.signal);
+  assert.equal(r.cut, true); assert.deepEqual(r.sections.answer.map(a => a.text), ['첫 문장 $\\alpha$']);
+  // A cancel is not kept.
+  const stopped = new AbortController();
+  const cancelled = { respond: async (m, input, instructions, signal, onDelta) => { onDelta(cut); stopped.abort(); throw signal.reason; } };
+  await assert.rejects(ask(cancelled, 'm', { title: 'T', question: '무엇을?', blocks }, stopped.signal), { name: 'AbortError' });
+});
+test('an AI request meets a rate limit twice at most, waiting as asked; a refusal waiting cannot fix is not retried', async () => {
+  const { withRetries } = require('../desktop/insight.cjs');
+  let n = 0; const busy = withRetries({ respond: async () => { if (++n < 3) throw Object.assign(Error('limit'), { status: 429, retryAfterMs: 5 }); return 'ok'; } });
+  assert.equal(await busy.respond('m', [], ''), 'ok'); assert.equal(n, 3);
+  let m = 0; const always = withRetries({ respond: async () => { m++; throw Object.assign(Error('busy'), { status: 503, retryAfterMs: 1 }); } });
+  await assert.rejects(always.respond('m', [], ''), /busy/); assert.equal(m, 3, 'the first try and two more');
+  let k = 0; const fatal = withRetries({ respond: async () => { k++; throw Object.assign(Error('daily'), { status: 429, fatal: true }); } });
+  await assert.rejects(fatal.respond('m', [], ''), /daily/); assert.equal(k, 1);
+  // Cancelling stops the wait.
+  const stop = new AbortController(); let w = 0; const waiting = withRetries({ respond: async () => { w++; throw Object.assign(Error('limit'), { status: 429, retryAfterMs: 60000 }); } });
+  const pending = waiting.respond('m', [], '', stop.signal); setTimeout(() => stop.abort(), 20); await assert.rejects(pending, { name: 'AbortError' }); assert.equal(w, 1);
+});
+test('a Korean paper costs its budget by its characters as a model counts them: three for a Hangul letter', async () => {
+  const korean = Array.from({ length: 4 }, (_, i) => ({ id: `p${i + 1}-b1`, page: i + 1, text: '한국어 문장입니다. '.repeat(30), section: '' }));
+  const chars = korean.reduce((n, b) => n + b.text.trim().length, 0);
+  const auth = model({ answer: [], insufficient: true }); auth.inputBudget = chars + 200; // the characters fit, the cost (about 2.5 times) does not
+  const r = await ask(auth, 'm', { title: 'T', question: '요점은?', blocks: korean });
+  assert.equal(r.coverage.whole, undefined); assert.equal(r.coverage.partial, true);
+  const english = model({ answer: [], insufficient: true }); english.inputBudget = chars + 200;
+  const e = await ask(english, 'm', { title: 'T', question: 'point?', blocks: korean.map(b => ({ ...b, text: 'An English sentence. '.repeat(15) })) });
+  assert.equal(e.coverage.whole, true);
+});
+test('a length is not a page; more ways of titling the references; a suggested tag is matched against every tag', async () => {
+  const { pagesNamed, suggestTags } = require('../desktop/insight.cjs');
+  for (const q of ['3쪽 분량으로 요약해 줘', '5페이지 이내로 정리', 'Summarize it in 3 pages', 'An answer 2 pages long', '2쪽 정도로'])
+    assert.deepEqual(pagesNamed(q, 20), [], q);
+  assert.deepEqual(pagesNamed('3쪽 그림은? 2쪽으로 요약', 20), [3]); assert.deepEqual(pagesNamed('What does page 3 say in 2 pages?', 20), [3]);
+  // References and Notes, 参考文献, Literaturverzeichnis: left out of a long paper's summary as References is.
+  for (const title of ['References and Notes', '参考文献', 'Literaturverzeichnis', '7. Bibliography:', 'Références bibliographiques']) {
+    const pages = Array.from({ length: 90 }, (_, i) => ({ id: 'b' + i, page: i + 1, text: 'y'.repeat(5000), section: i >= 78 ? title : 'Method' }));
+    const auth = model(call => JSON.stringify({ question: [{ text: 'q', basis: 'paper', evidence: [call.input.blocks.at(-1).id] }] })); await summarize(auth, 'm', { title: 'T', blocks: pages });
+    assert.equal(auth.calls[0].input.blocks.some(b => b.section === title), false, title);
+  }
+  // The 301st tag of the vault is still known: the suggestion takes its spelling and is not new.
+  const existing = Array.from({ length: 400 }, (_, i) => `tag-${i}`).concat('Deep Learning');
+  const auth = model({ tags: [{ name: 'deep learning', reason: 'x' }] });
+  const r = await suggestTags(auth, 'm', { title: 'T', blocks, existing });
+  assert.deepEqual(r.tags.map(t => [t.name, t.existing]), [['Deep Learning', true]]); assert.equal(auth.calls[0].input.existingTags.length, 300);
 });

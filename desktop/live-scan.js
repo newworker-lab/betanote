@@ -1,6 +1,6 @@
-/* Live view scanner: where the math, pictures, source headers, list items and inline marks of a
-   memo are, as text offsets. The live editor renders each one in place unless the
-   cursor is inside it (then its source shows). Code is skipped.
+/* Live view scanner: where the math, pictures, source headers, list items, tables, code blocks and inline
+   marks of a memo are, as text offsets. The live editor renders each one in place unless the
+   cursor is inside it (then its source shows). Nothing inside a code block is scanned.
    Runs in the renderer bundle and in Node for tests. */
 (function (root, factory) {
   // The memo heads the app writes, in every language (core/memo-labels.cjs, loaded before this in the page).
@@ -11,16 +11,28 @@
   if (typeof module === 'object' && module.exports) module.exports = api; else root.appLiveScan = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (labels, { marks }) {
   const IMAGE = /^!\[([^\]\n]{0,200})\]\(note-image:([0-9a-f]{32}\.png)\)$/;
+  // A table's rule line under its head, as the reading view takes it (markdown.js): | --- | :--: | with two or more dashes.
+  const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
   // A head the app wrote, in whichever language wrote it; its label is the Korean kind name the editor compares with.
   const source = t => { const head = labels().readMemoHead(t); return head && !/[\]\n]/.test(head.detail) ? { label: head.kind === 'explain' ? 'AI 설명' : '그림 설명', detail: head.detail, page: head.page || null } : null; }; // i18n:keep — internal kind values
   function scan(text) {
     const out = [], lines = text.split('\n'), starts = [];
     let at = 0; for (const line of lines) { starts.push(at); at += line.length + 1; }
-    let fence = null;
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i], t = line.trim(), start = starts[i];
-      if (fence) { if (t.startsWith(fence)) fence = null; continue; }
-      if (/^(```|~~~)/.test(t)) { fence = t.slice(0, 3); continue; }
+      // A code block, ``` or ~~~ to the same again (one never closed runs to the end, as in the reading view): one
+      // range drawn as the reading view draws it; nothing in it is scanned.
+      const fence = t.match(/^(```|~~~)(.*)$/);
+      if (fence) {
+        let j = i + 1; while (j < lines.length && !lines[j].trim().startsWith(fence[1])) j++;
+        const last = Math.min(j, lines.length - 1);
+        out.push({ kind: 'codeBlock', from: start, to: starts[last] + lines[last].length, text: lines.slice(i, last + 1).join('\n'), lang: fence[2].trim() }); i = last; continue;
+      }
+      // A table: a line with | over a rule line, and the lines with | under them (markdown.js), one range drawn as a table.
+      if (t.includes('|') && i + 1 < lines.length && TABLE_RULE.test(lines[i + 1])) {
+        let j = i + 2; while (j < lines.length && lines[j].includes('|') && lines[j].trim()) j++;
+        out.push({ kind: 'table', from: start, to: starts[j - 1] + lines[j - 1].length, text: lines.slice(i, j).join('\n') }); i = j - 1; continue;
+      }
       // $$ … $$ over several lines: one block from the opening line to the closing one.
       if (t.startsWith('$$') && !(t.length > 4 && t.endsWith('$$'))) {
         let j = i + 1; while (j < lines.length && !lines[j].trim().endsWith('$$')) j++;

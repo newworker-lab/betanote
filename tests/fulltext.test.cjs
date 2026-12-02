@@ -39,3 +39,15 @@ test('a parsed index is kept in memory, refreshed by store, and the oldest is dr
   index.memoryChars = 6e7; await index.store(b, ['x']); // over the limit: the least recently used entry goes
   assert.equal(index.memory.has(a), false); assert.equal(index.memory.has(b), true);
 });
+
+test('a word the PDF broke at a line end or into pieces is found', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), `${appName.id}-fulltext-broken-`)); t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const search = new FullText(dir), hash = 'a'.repeat(64);
+  await search.store(hash, ['We use self-atten tion in our represen-\ntations of the Trans- formers model.']);
+  const library = { data: { papers: [{ id: 1, attachments: [{ id: 'x', name: 'p.pdf', path: 'p.pdf', sourceHash: hash }] }] }, resolveFile: async () => 'p.pdf' };
+  for (const q of ['self-attention', 'representations', 'transformers', 'self attention'])
+    assert.equal((await search.search(library, q)).results.length, 1, q);
+  const hit = (await search.search(library, 'representations')).results[0].hits[0];
+  assert.match(hit.snippet, /represen-/, 'the snippet is the page\'s own text');
+  assert.equal((await search.search(library, 'quantum')).results.length, 0);
+});
