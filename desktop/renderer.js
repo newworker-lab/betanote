@@ -297,7 +297,7 @@ function selectVaultFolder(folder){state.collection=null;state.folder=folder;sta
 let creatingFolder=false;
 // ---- Folder menu: ⋯ on the row, a right-click, or F2 to rename ----
 const revealItems=attrs=>`<button type="button" role="menuitem" data-reveal="open" ${attrs}>${tr('폴더에서 보기')}</button><button type="button" role="menuitem" data-reveal="copy" ${attrs}>${tr('경로 복사')}</button>`;
-const folderMenu=folder=>(folder?`<button type="button" role="menuitem" data-folder-rename="${esc(folder)}">${tr('이름 바꾸기')}</button><button type="button" role="menuitem" data-folder-new="${esc(folder)}">${tr('새 하위 폴더')}</button>`:'')+revealItems(`data-reveal-folder="${esc(folder)}"`)+(folder?`<button type="button" role="menuitem" class="danger" data-folder-delete="${esc(folder)}">${tr('폴더 삭제…')}</button>`:'');
+const folderMenu=folder=>(folder?`<button type="button" role="menuitem" data-folder-rename="${esc(folder)}">${tr('이름 바꾸기')}</button><button type="button" role="menuitem" data-folder-new="${esc(folder)}">${tr('새 하위 폴더')}</button>`:'')+revealItems(`data-reveal-folder="${esc(folder)}"`)+(folder?`<button type="button" role="menuitem" data-folder-transfer="${esc(folder)}">${tr('다른 저장소로 옮기기…')}</button>`:'')+(folder?`<button type="button" role="menuitem" class="danger" data-folder-delete="${esc(folder)}">${tr('폴더 삭제…')}</button>`:'');
 // Deleting a folder: what it holds is counted from what the vault shows (PDFs under it, the items
 // that would go whole, folders inside), so the reader sees what will be lost before agreeing.
 let folderToDelete=null;
@@ -333,10 +333,11 @@ document.addEventListener('click',event=>{
   const more=event.target.closest('[data-folder-menu]');if(more){event.stopPropagation();if(popMenu?.anchor===more){closePopMenu();return;}openPopMenu(more,folderMenu(more.dataset.folderMenu),tr('폴더 메뉴'));return;}
   const rename=event.target.closest('[data-folder-rename]');if(rename){renameFolderDialog(rename.dataset.folderRename);return;}
   const remove=event.target.closest('[data-folder-delete]');if(remove){deleteFolderDialog(remove.dataset.folderDelete);return;}
+  const send=event.target.closest('[data-folder-transfer]');if(send){closePopMenu();transferFolder(send.dataset.folderTransfer);return;}
   const child=event.target.closest('[data-folder-new]');if(child){state.folder=child.dataset.folderNew;actions['new-folder']();}
 },true);
 // A PDF in the tree: right-click or F2 renames the file on disk (it stays in its folder).
-const fileMenu=file=>`<button type="button" role="menuitem" data-file-rename="${esc(file.dataset.treeFile)}" data-attachment="${esc(file.dataset.attachmentId)}">${tr('이름 바꾸기')}</button><button type="button" role="menuitem" data-move-attachment="${esc(file.dataset.attachmentId)}" data-paper-id="${esc(file.dataset.treeFile)}">${tr('이동·이름 바꾸기…')}</button>`+revealItems(`data-reveal-paper="${esc(file.dataset.treeFile)}" data-reveal-attachment="${esc(file.dataset.attachmentId)}"`)+fileDeleteItem(file);
+const fileMenu=file=>`<button type="button" role="menuitem" data-file-rename="${esc(file.dataset.treeFile)}" data-attachment="${esc(file.dataset.attachmentId)}">${tr('이름 바꾸기')}</button><button type="button" role="menuitem" data-move-attachment="${esc(file.dataset.attachmentId)}" data-paper-id="${esc(file.dataset.treeFile)}">${tr('이동·이름 바꾸기…')}</button><button type="button" role="menuitem" data-file-transfer="${esc(file.dataset.treeFile)}">${tr('다른 저장소로 옮기기…')}</button>`+revealItems(`data-reveal-paper="${esc(file.dataset.treeFile)}" data-reveal-attachment="${esc(file.dataset.attachmentId)}"`)+fileDeleteItem(file);
 // 삭제… in a file's menu: the paper's only file deletes the paper (its records go with it); another file only itself.
 // Both ask first and send the PDF to the computer's trash.
 function fileDeleteItem(file){const paper=papers.find(p=>p.id===Number(file.dataset.treeFile)),only=(paper?.attachments||[]).filter(a=>!a.trashedAt).length<=1;return `<button type="button" role="menuitem" class="danger" ${only?`data-delete-paper="${esc(file.dataset.treeFile)}"`:`data-delete-attachment="${esc(file.dataset.attachmentId)}" data-paper-id="${esc(file.dataset.treeFile)}"`}>${tr('파일 삭제…')}</button>`;}
@@ -358,7 +359,7 @@ Object.assign(actions,{'confirm-file-rename':runDesktop(async()=>{
   const snapshot=await window.appApi.moveAttachment(id,target.paperId,target.attachmentId,target.folder,file);if(state.storageKey!==id)return;
   dialog.close();applyItemSnapshot(snapshot);toast(tr("파일 이름을 '{name}'(으)로 바꿨습니다.",{name:file}));
 })});
-document.addEventListener('click',event=>{const rename=event.target.closest('[data-file-rename]');if(rename)renameFileDialog(Number(rename.dataset.fileRename),rename.dataset.attachment);},true);
+document.addEventListener('click',event=>{const rename=event.target.closest('[data-file-rename]');if(rename)renameFileDialog(Number(rename.dataset.fileRename),rename.dataset.attachment);const send=event.target.closest('[data-file-transfer]');if(send){closePopMenu();treeMenuFiles=[{paperId:Number(send.dataset.fileTransfer)}];actions['tree-transfer']();}},true);
 document.addEventListener('contextmenu',event=>{const file=event.target.closest('.vault-file');if(!file)return;event.preventDefault();openPopMenu(file,fileMenu(file),tr('파일 메뉴'));});
 document.addEventListener('keydown',event=>{
   if(event.key==='F2'){const file=event.target.closest?.('.vault-file');if(file){event.preventDefault();renameFileDialog(Number(file.dataset.treeFile),file.dataset.attachmentId);}}

@@ -28,7 +28,7 @@
     return true;
   }
   // Narrow patterns that read the same anywhere, including translations that
-  // copied them: a bound chain "1 � r � R" is 1 ≤ r ≤ R; "x � GP(…)" is a
+  // copied them: a bound chain "1 \uFFFD r \uFFFD R" is 1 ≤ r ≤ R; "x \uFFFD GP(…)" is a
   // distribution (∼); ";" between short arguments of a function is a comma;
   // with `braces`, "fs2 m; 'mg" (a digit or the ℓ quote inside) is the brace
   // pair {s2 m, 'm}.
@@ -57,7 +57,7 @@
       t=t.replace(/<sup>00<\/sup>/g,'″').replace(/<sup>0<\/sup>/g,'′').replace(/\(([a-z]), \1 ?0\)/g,'($1, $1′)');
       t=t.replace(/(\S) ?þ ?(?=[\p{L}\p{N}([])/gu,'$1 + ').replace(/ ¼ /g,' = ').replace(/(^|[\s(=])À(?=[\p{N}\p{L}(])/gu,'$1−');
       t=repairMath(t,true);
-      // The same fonts lose "∼" between operands ("m(t) � GP(0, …)").
+      // The same fonts lose "∼" between operands ("m(t) \uFFFD GP(0, …)").
       t=t.replace(/(\S) [\uFFFD\uE000-\uF8FF] (?=\S)/gu,'$1 ∼ ');
     }else t=repairMath(t);
     t=t.replace(/\uFFFD(?=\s?[\d.])/g,'∼');
@@ -82,6 +82,50 @@
     }
     return points;
   }
-  const api={escapeHtml,splitPoints,scriptTokens,plainScripts,richHtml,scriptCut,repairMath,repairGlyphs};
+  // Glyphs a PDF gives no character for, in the runs of one page (a paper set in Word with a math font):
+  // - A letter of the mathematical alphabets given twice for one glyph ("𝐗𝐗", "𝑥𝑥": the font's table names the
+  //   character twice). Where the letters of a font on the page stand doubled (four pairs or more to each one alone: a word of three
+  //   glyphs leaves one over), each pair is one letter.
+  // - A glyph with no character at all: U+FFFD (a subscript's own small glyph, an accent set over the letter before
+  //   it) or a private-use code (a font's tabular figures, "\uE072\uE071\uE071" for 100). What it is cannot be read,
+  //   so the run is shown as it is drawn: a marker of the page's picture (⟦g:page:x:y:width:height⟧, as for math read
+  //   by OCR) in place of its text. A run of formula (no word of three letters), a short run (four characters or
+  //   fewer) or one of up to thirty characters with private-use codes (a table's cell) is taken whole; an accent's
+  //   run is joined to the letter under it. A line of prose with one such glyph keeps its text, as before, and so do
+  //   a lone symbol-font mark (U+F000 to U+F0FF: a bullet) and the runs of a font without the fault (see faulty).
+  const UNREAD=/[\uFFFD\uE000-\uF8FF]/u,MATH_LETTER=/[\u{1D400}-\u{1D7FF}]/u;
+  function unreadGlyphs(runs,page){
+    if(!Array.isArray(runs)||!runs.some(r=>UNREAD.test(String(r.text))||MATH_LETTER.test(String(r.text))))return runs;
+    const tally=new Map();
+    for(const r of runs){const chars=[...String(r.text)],t=tally.get(r.fontName)||{pairs:0,singles:0};for(let i=0;i<chars.length;i++){if(!MATH_LETTER.test(chars[i]))continue;if(chars[i+1]===chars[i]){t.pairs++;i++;}else t.singles++;}
+      // A run that is one pair and as wide as one letter ("𝑘𝑘" 0.53 em wide; two would take an em) shows the fault by
+      // itself: the only math letter of its font on a page (a table's head, "Best lag 𝑘𝑘∗"). Narrow letters (i, j, l,
+      // t, f, r) are not asked: two of them are that narrow.
+      if(chars.length===2&&chars[0]===chars[1]&&MATH_LETTER.test(chars[0])&&r.fontSize>0&&r.width<r.fontSize*.8&&!/^[ijltfrIJ]$/.test(chars[0].normalize('NFKD')))t.one=(t.one||0)+1;
+      tally.set(r.fontName,t);}
+    const doubled=name=>{const t=tally.get(name);return Boolean(t&&(t.pairs>=2&&t.singles*4<=t.pairs||t.one&&!t.singles));};
+    // Only a font that shows the fault: its math letters doubled, or a run of it with two unread glyphs or more (a
+    // number in tabular figures). One unread glyph in an ordinary font is a sign the text repairs read from what
+    // stands around it ("3 \uFFFD 5" is 3 ≤ 5 or 3 ∼ 5: repairMath), and stays text.
+    const faulty=new Set();for(const r of runs)if(doubled(r.fontName)||([...String(r.text)].filter(c=>UNREAD.test(c)).length>=2))faulty.add(r.fontName);
+    const token=(x,y,width,height)=>'⟦g:'+[page,x,y,width,height].map(v=>Math.max(0,Math.round(v))).join(':')+'⟧';
+    const out=[];
+    for(const run of runs){
+      const text=doubled(run.fontName)?String(run.text).replace(/([\u{1D400}-\u{1D7FF}])\1/gu,'$1'):String(run.text),r=text===run.text?run:{...run,text};
+      // In such a font a word set in math letters ("do", "Fault") names its first letter for every glyph: once the
+      // pairs are one it reads "𝑑𝑑", "𝐹𝐹𝐹𝐹𝐹". A letter still doubled marks a run whose letters cannot be read.
+      const chars=[...text].filter(c=>c.trim()),again=text!==run.text&&/([\u{1D400}-\u{1D7FF}])\1/u.test(text),bad=chars.filter(c=>UNREAD.test(c)).length+(again?1:0);
+      if(!bad||!(page>0)||!faulty.has(run.fontName)||chars.length===1&&/[\uF000-\uF0FF]/.test(chars[0])){out.push(r);continue;}
+      const whole=again||bad===chars.length||chars.length<=4||text.includes('\uFFFD')&&!/[A-Za-z]{3,}/.test(text)||chars.length<=30&&/[\uE000-\uF8FF]/u.test(text);
+      if(!whole){out.push(r);continue;}
+      // An accent drawn over the letter before it: one drawing with that letter.
+      const prev=out.at(-1),over=prev&&bad===chars.length&&chars.length===1&&Math.abs(prev.baseline-r.baseline)<=r.fontSize*.5&&r.x<prev.x+prev.width-.5&&r.x+r.width>prev.x+.5&&[...String(prev.text).replace(/⟦g:[\d:]+⟧/g,'x')].filter(c=>c.trim()).length<=2;
+      const box=over?{x:Math.min(prev.x,r.x),y:Math.min(prev.y,r.y),right:Math.max(prev.x+prev.width,r.x+r.width),bottom:Math.max(prev.y+prev.height,r.y+r.height)}:{x:r.x,y:r.y,right:r.x+r.width,bottom:r.y+r.height};
+      const made={...(over?prev:r),x:box.x,y:box.y,width:box.right-box.x,height:box.bottom-box.y,text:token(box.x,box.y,box.right-box.x,box.bottom-box.y),unread:true};
+      if(over)out[out.length-1]=made;else out.push(made);
+    }
+    return out;
+  }
+  const api={escapeHtml,splitPoints,scriptTokens,plainScripts,richHtml,scriptCut,repairMath,repairGlyphs,unreadGlyphs};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.appPdfText=api;
 })(globalThis);

@@ -29,6 +29,6 @@ test('a paid feature is available only with a licence that lists its tier', t =>
 
 test('a hidden feature is unavailable unless hidden features are shown', () => {
   const before = process.env.APP_SHOW_HIDDEN_FEATURES;
-  try { delete process.env.APP_SHOW_HIDDEN_FEATURES; assert.deepEqual(features({ features: { collections: true } }).collections, { label: '컬렉션', tier: 'free', available: false, enabled: false }); assert.throws(() => requireFeature('collections')); }
+  try { delete process.env.APP_SHOW_HIDDEN_FEATURES; assert.deepEqual(features({ features: { collections: true } }).collections, { label: '컬렉션', tier: 'free', available: false, enabled: false }); assert.throws(() => requireFeature('collections')); assert.equal(features({}).sync.enabled, false, 'syncing between devices is hidden'); }
   finally { process.env.APP_SHOW_HIDDEN_FEATURES = before; }
 });

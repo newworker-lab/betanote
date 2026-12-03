@@ -18,6 +18,7 @@ const root = path.resolve(__dirname, '..');
   const executable = require('./app-executable.cjs')(root);
 // Memos are folded until chosen: the first one is opened when a step needs the memo field.
 const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .memo-tab [data-action="memo-new"]').first().waitFor(); if (!await p.locator('#note').count()) await (await p.locator('.memo-card[data-memo]').count() ? p.locator('.memo-card[data-memo]').first() : p.locator('.memo-tab [data-action="memo-new"]')).click(); await p.locator('#note').waitFor({ state: 'attached' }); return p.locator('#note'); };
+  process.env.APP_SHOW_HIDDEN_FEATURES = '1'; // syncing (the start screen's 다른 기기의 저장소 가져오기, the vault manager's 동기화 tab) is hidden in the product but still tested
   const env = /utf-?8/i.test(process.env.LC_ALL || process.env.LANG || '') ? process.env : { ...process.env, LC_ALL: 'C.UTF-8', LANG: 'C.UTF-8' };
   const apps = [];
   async function launch(name) {

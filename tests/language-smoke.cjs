@@ -253,7 +253,9 @@ const readSettings = async profile => JSON.parse(await fs.readFile(path.join(pro
       // A memo typed but not saved yet when the screen language changes is there after the window loads again.
       const before = loads;
       await p.evaluate(key => { notes[key] = 'typed in the memo, then the language'; noteEdited(key, notes[key]); const list = document.querySelector('#language-ui'); list.value = 'en'; list.dispatchEvent(new Event('change', { bubbles: true })); }, memoKey);
-      await loaded('en'); assert.equal(loads, before + 1);
+      // The window's load event comes within some 20 ms of the page being ready, before it or after: it is waited for
+      // (the count was read at once and now and then was still the old one).
+      await loaded('en'); for (let i = 0; i < 200 && loads < before + 1; i++) await new Promise(r => setTimeout(r, 10)); assert.equal(loads, before + 1);
       assert.equal(await p.evaluate(() => [window.stay, appI18n.uiLanguage()].join()), ',en');
       await p.waitForFunction(([id, key]) => state.storageKey === id && notes[key] === 'typed in the memo, then the language', [vaultId, memoKey]);
       assert.equal(JSON.parse(await fs.readFile(path.join(folder, appName.vaultDir, 'library.json'), 'utf8')).notes[memoKey], 'typed in the memo, then the language');

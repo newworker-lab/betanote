@@ -26,6 +26,8 @@ const root = path.resolve(__dirname, '..');
     let p = await launch();
     // First run: the guide explains the vault and the three steps; it leaves once a vault was opened.
     await p.locator('.welcome-guide').waitFor();
+    // Hidden for now (features.cjs sync): the start screen offers only 저장소 연결.
+    assert.equal(await p.locator('[data-action="sync-join"]').count(), 0);
     assert.match(await p.locator('.welcome-guide').textContent(), /폴더를 저장소로 연결[\s\S]*파일 추가[\s\S]*번역 연결/);
     // Shortcut list: ? and F1 open it, typing a ? into a field does not.
     await p.waitForFunction(() => typeof showShortcuts === 'function'); // the last script has loaded
@@ -35,6 +37,15 @@ const root = path.resolve(__dirname, '..');
     assert.equal(await p.evaluate(() => document.querySelector('#dialog').open), false);
 
     await p.locator('[data-action="storage"]').first().click(); await p.locator('.paper-item').waitFor();
+    // Syncing is hidden for now (features.cjs sync): the vault manager has no 동기화 tab, and its other tabs are all there.
+    await p.evaluate(() => showVaultManager()); await p.locator('#dialog[open] .vm-tabs').waitFor();
+    assert.deepEqual(await p.locator('#dialog[open] .vm-tabs [role="tab"]').evaluateAll(tabs => tabs.map(t => t.dataset.vmTab)), ['translation', 'ai', 'bib', 'backup', 'trash']);
+    assert.equal(await p.locator('#dialog[open] .sync-section').count(), 0); await p.evaluate(() => dialog.close());
+    // Differences left to choose (a library.json git could not merge, joined on open) keep the tab, without the sync folder's controls.
+    await p.evaluate(() => { syncConflicts = [{ id: 'c1', key: 'search:s1', device: 'git (origin/main)', at: Date.now(), local: 'mine', remote: 'theirs' }]; return showVaultManager(); }); await p.locator('#dialog[open] .vm-tabs').waitFor();
+    await p.locator('#dialog[open] [data-vm-tab="sync"]').click(); await p.locator('#dialog[open] .sync-conflict').waitFor();
+    assert.equal(await p.locator('#dialog[open] [data-action="sync-connect"], #dialog[open] [data-action="sync-run"]').count(), 0);
+    await p.evaluate(() => { syncConflicts = []; dialog.close(); });
     await p.locator('#search').fill('?'); assert.equal(await p.evaluate(() => document.querySelector('#dialog').open), false, 'a ? typed in the search field is text');
     await p.locator('#search').fill(''); await p.keyboard.press('F1'); await p.locator('.shortcut-help').waitFor(); await p.locator('#dialog [data-action="close"]').first().click();
 

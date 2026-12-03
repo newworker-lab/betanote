@@ -63,8 +63,32 @@ const root = path.resolve(__dirname, '..');
     there = await vaultOf(b);
     assert.equal(there.papers.find(x => x.id === paper.third).attachments[0].path, '기존/연구/2024/third.pdf');
     await fs.access(path.join(b, '기존', '연구', '2024', 'third.pdf'));
+    // 3. From the file tree: a file's menu and a folder's menu open the same dialog with 이동 chosen. The folder
+    // "연구/2024" (first, third) goes to B, already sent there (덮어쓰기), and the emptied folder goes with it.
+    const expand = async () => { for (let i = 0; i < 3; i++) for (const t of await p.locator('[data-folder-toggle][aria-expanded="false"]').all()) await t.click().catch(() => {}); };
+    await expand();
+    await p.locator('.vault-file').filter({ hasText: 'second' }).first().click({ button: 'right' });
+    assert.ok((await p.locator('.pop-menu button').allTextContents()).includes('다른 저장소로 옮기기…'));
+    await p.locator('.pop-menu [data-file-transfer]').click(); await box.waitFor();
+    assert.equal(await p.locator('#dialog input[name="transfer-mode"][value="move"]').isChecked(), true); assert.match(await box.locator('p').first().textContent(), /1편/);
+    assert.equal(await p.locator('#transfer-new-folder').isVisible(), false, 'the new folder name shows only for 새 폴더…');
+    await p.locator('#dialog [data-action="transfer-close"]').click();
+    await p.locator('.vault-row[data-folder-drop="연구/2024"]').click({ button: 'right' }); await p.locator('.pop-menu [data-folder-transfer]').click(); await box.waitFor();
+    assert.match(await box.locator('p').first().textContent(), /2편/); assert.equal(await p.locator('#dialog input[name="transfer-mode"][value="move"]').isChecked(), true);
+    await p.locator('#transfer-target').selectOption(await p.evaluate(() => [...document.querySelectorAll('#transfer-target option')].find(o => /^B \(/.test(o.textContent))?.value));
+    await p.locator('#dialog input[name="transfer-existing"][value="replace"]').check(); await p.locator('#dialog [data-action="transfer-run"]:not([disabled])').waitFor();
+    await toast(); await p.locator('#dialog [data-action="transfer-run"]:not([disabled])').click(); await p.locator('#toast').filter({ hasText: /옮겼습니다/ }).waitFor();
+    assert.match(await p.locator('#toast').textContent(), /빈 폴더 “연구\/2024”는 지웠습니다/);
+    assert.equal(await p.locator('.vault-row[data-folder-drop="연구/2024"]').count(), 0); assert.equal(await p.locator('.vault-row[data-folder-drop="연구"]').count(), 1);
+    assert.deepEqual(await p.evaluate(() => papers.map(x => x.title).sort()), [(await p.evaluate(id => papers.find(x => x.id === id)?.title, paper.second))]);
+    await assert.rejects(fs.access(path.join(a, '연구', '2024'))); await fs.access(path.join(a, '연구', 'second.pdf'));
+    there = await vaultOf(b); assert.equal(there.papers.filter(x => [paper.first, paper.third].includes(x.id)).length, 2);
+    // A folder with nothing of the library in it says so and opens no dialog.
+    await fs.mkdir(path.join(a, '빈칸')); await p.locator('[data-action="refresh-vault"]').first().click(); await p.locator('.vault-row[data-folder-drop="빈칸"]').waitFor();
+    await toast(); await p.locator('.vault-row[data-folder-drop="빈칸"]').click({ button: 'right' }); await p.locator('.pop-menu [data-folder-transfer]').click();
+    await p.locator('#toast').filter({ hasText: '옮길 자료가 없습니다' }).waitFor(); assert.equal(await p.locator('#dialog[open]').count(), 0);
     await app.close(); app = null;
-    console.log('Transfer folder smoke passed: two papers into a new folder without the sending folders, seen in the receiving vault with their memo; one into a folder there with its folders kept.');
+    console.log('Transfer folder smoke passed: two papers into a new folder without the sending folders, seen in the receiving vault with their memo; one into a folder there with its folders kept; from the file tree the menu of a file and of a folder move to another vault, the emptied folder gone.');
   } catch (error) { console.error(error); process.exitCode = 1; try { await (await app?.firstWindow())?.screenshot({ path: path.join(os.tmpdir(), `${appName.id}-transfer-folder-failure.png`) }); } catch {} }
   finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true }); }
 })();

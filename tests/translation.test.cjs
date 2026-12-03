@@ -2433,3 +2433,27 @@ test('a few words between other things of their row are a cell: rows of them are
  const prose=ocrRuns([side(443,[['the',461,500],['first',512,570],['line',585,630],['of',645,670],['a',685,697],['paragraph',710,820],['that',835,880]]),side(481,[['goes',461,510],['on',525,550],['here',562,612]])],1,[],16);
  assert.ok(!prose.some(r=>r.cell));assert.equal(paragraphs(textLines(prose),960,540,16).length,1);
 });
+
+test('glyphs a PDF gives no character for: doubled math letters are one, unread ones are shown as drawn',()=>{
+ const {unreadGlyphs}=require('../core/pdf-text.js');
+ const run=(text,x,width,font='Inter',extra={})=>({text,x,y:120,width,height:12,fontSize:12,baseline:131,fontName:font,...extra});
+ const runs=[run('process data ',400,116),run('𝐗𝐗',516.5,8.4,'STIXTwoMath'),run(' to be reconstructed as ',525,130),run('𝐗𝐗',657.5,8.4,'STIXTwoMath'),run('�',658.6,6.8,'STIXTwoMath',{y:118,baseline:129.8}),run(' with residual error ',666,110),run('𝐄𝐄',776,8,'STIXTwoMath'),
+  run('𝑥𝑥�',704.2,9.3,'STIXTwoMath',{y:420,baseline:431}),run('',624.8,23.5,'Inter',{y:395,baseline:406}),run('-lag DPCA',426.2,82.4,'Inter',{y:411,baseline:422})];
+ const out=unreadGlyphs(runs,2).map(r=>r.text);
+ // X, X with its accent as one drawing, E; x with its subscript; the table's figures and the cell that opens with them.
+ assert.equal(out[1],'𝐗');assert.match(out[3],/^⟦g:2:658:118:8:14⟧$/);assert.equal(out.length,runs.length-1);assert.equal(out[5],'𝐄');
+ assert.match(out[6],/^⟦g:2:704:420:9:12⟧$/);assert.match(out[7],/^⟦g:2:625:395:2[34]:12⟧$/);assert.match(out[8],/^⟦g:2:426:411:82:12⟧$/);
+ // A font whose math letters also stand alone has real pairs ("xx"); a line of prose with one unread glyph and a
+ // symbol font's bullet keep their text; a page with none is returned as it is.
+ assert.deepEqual(unreadGlyphs([run('𝑥𝑥',10,12,'Math'),run('𝑦',30,6,'Math'),run('𝑧𝑧',40,12,'Math')],1).map(r=>r.text),['𝑥𝑥','𝑦','𝑧𝑧']);
+ const prose=[run('The concentration was about � 3 mg per litre in each batch',40,400),run('',40,6,'Symbol')];
+ assert.deepEqual(unreadGlyphs(prose,1).map(r=>r.text),prose.map(r=>r.text));
+ const plain=[run('Plain text',0,60)];assert.equal(unreadGlyphs(plain,1),plain);
+ // A word in math letters that names its first letter for every glyph ("do" read "𝑑𝑑𝑑𝑑") is shown as drawn.
+ assert.match(unreadGlyphs([run('𝑘𝑘',10,6,'M'),run('𝑆𝑆',20,6,'M'),run('𝑑𝑑𝑑𝑑',40,14,'M')],4).map(r=>r.text).join(' '),/^𝑘 𝑆 ⟦g:4:40:120:14:12⟧$/);
+ // The only math letter of its font on the page, a pair as wide as one letter, is one letter; a pair two letters wide is two.
+ assert.deepEqual(unreadGlyphs([run('Best lag ',10,60),run('𝑘𝑘',70,6.4,'M'),run('∗',77,5)],8).map(r=>r.text),['Best lag ','𝑘','∗']);
+ assert.deepEqual(unreadGlyphs([run('𝑘𝑘',70,12.6,'M')],8).map(r=>r.text),['𝑘𝑘']);assert.deepEqual(unreadGlyphs([run('𝑖𝑖',70,6.4,'M')],8).map(r=>r.text),['𝑖𝑖']);
+ // One unread glyph of an ordinary font is left to the repairs that read it from the text around it.
+ const sign=[run('3',10,6),run('\uFFFD',20,6),run('5',30,6)];assert.deepEqual(unreadGlyphs(sign,1).map(r=>r.text),['3','\uFFFD','5']);
+});

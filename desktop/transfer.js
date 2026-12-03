@@ -1,13 +1,13 @@
 // Sending papers, or the whole vault, to another vault on this computer (desktop/transfer.cjs does the work in the main
 // process; docs/DEVELOPMENT.md, "다른 저장소로 복사·이동"). The dialog: the receiving vault (a recent one, or a folder
 // picked), copy or move, what to do with papers sent before, a summary of what will happen, then the send.
-let transferForm=null;
+let transferForm=null,treeMenuFiles=[];
 // A vault in the list: its name and, beside it, where it is (two vaults can have one name).
 const transferOption=t=>`<option value="${esc(t.key)}" title="${esc(t.where)}">${esc(t.name)} (${esc(t.where)})</option>`;
 const transferBytes=n=>n>=1e9?`${(n/1e9).toFixed(1)} GB`:n>=1e6?`${(n/1e6).toFixed(1)} MB`:`${Math.max(1,Math.round(n/1e3))} KB`;
-async function openTransferDialog({paperIds=null,mode='copy'}={}){
+async function openTransferDialog({paperIds=null,mode='copy',fromFolder=''}={}){
   const targets=await window.appApi.transferTargets(state.storageKey);
-  transferForm={paperIds,mode,key:'',existing:'skip',folder:'',keepFolders:transferKeepFolders(),targets,preview:null,running:false,turn:0};
+  transferForm={paperIds,mode,fromFolder,key:'',existing:'skip',folder:'',keepFolders:transferKeepFolders(),targets,preview:null,running:false,turn:0};
   const whole=paperIds===null;
   modal(whole?tr('저장소 전체 보내기'):tr('다른 저장소로 보내기'),
     `<div class="transfer-form">
@@ -95,6 +95,12 @@ async function transferRun(){
     if(r.renumbered)parts.push(tr('받는 쪽 번호와 겹쳐 번호를 바꾼 자료 {n}편',{n:r.renumbered}));
     if(result.translating.length)parts.push(tr('번역 중이라 뺀 자료 {n}편',{n:result.translating.length}));
     if(result.removed?.failed?.length)parts.push(tr('보낸 저장소에서 지우지 못한 것: {names}',{names:result.removed.failed.join(', ')}));
+    // A folder moved away (the tree's 다른 저장소로 옮기기) goes too once nothing of the library is left in it or under
+    // it: not a file of a paper here, nor one in this vault's trash. It goes to the computer's trash.
+    if(f.mode==='move'&&f.fromFolder&&!transferFolderFiles(f.fromFolder,true).length){
+      try{const snapshot=await window.appApi.deleteFolder(state.storageKey,f.fromFolder);if(state.folder!==null&&(state.folder===f.fromFolder||state.folder.startsWith(f.fromFolder+'/')))state.folder=f.fromFolder.split('/').slice(0,-1).join('/');applyItemSnapshot(snapshot,{screen:state.screen});if(snapshot.deleteReport?.folderRemoved)parts.push(tr('빈 폴더 “{folder}”는 지웠습니다.',{folder:f.fromFolder}));}
+      catch{/* the folder stays, empty: the move itself is done and told */}
+    }
     toast(parts.join(' '),9000);transferOpenButton(result.target.key);
   }catch(error){
     transferRunning(false);
@@ -134,7 +140,20 @@ document.addEventListener('change',event=>{
   if(event.target.name==='transfer-mode'){f.mode=event.target.value;transferNotes();return;}
   if(event.target.name==='transfer-existing'){f.existing=event.target.value;transferPreview();}
 });
+// From the file tree: a folder (the papers with a PDF in it or under it) or the files chosen there (their papers) go
+// to another vault, 이동 chosen. A paper goes whole, with its PDFs in other folders too: the dialog says how many.
+function transferFolderFiles(folder,withTrash=false){
+  const under=f=>f===folder||String(f||'').startsWith(folder+'/'),out=[];
+  for(const paper of [...papers,...(withTrash?vaultTrash:[])])for(const a of paper.attachments||[])if((withTrash||!a.trashedAt)&&under(a.folder??String(a.path||'').split('/').slice(0,-1).join('/')))out.push({paperId:paper.id,attachmentId:a.id});
+  return out;
+}
+function transferFolder(folder){
+  const ids=[...new Set(transferFolderFiles(folder).map(f=>f.paperId))].filter(id=>papers.some(p=>p.id===id));
+  if(!ids.length){toast(tr('이 폴더에는 옮길 자료가 없습니다.'));return;}
+  runDesktop(()=>openTransferDialog({paperIds:ids,mode:'move',fromFolder:folder}))();
+}
 Object.assign(actions,{
+  'tree-transfer':()=>{closePopMenu();const ids=[...new Set((treeMenuFiles.length?treeMenuFiles:selectedTreeFiles()).map(f=>f.paperId))].filter(id=>papers.some(p=>p.id===id));treeMenuFiles=[];if(ids.length)runDesktop(()=>openTransferDialog({paperIds:ids,mode:'move'}))();},
   'batch-transfer':runDesktop(()=>openTransferDialog({paperIds:[...batchSelection].filter(id=>papers.some(p=>p.id===id))})),
   'transfer-item':runDesktop(()=>openTransferDialog({paperIds:[state.selected]})),
   'transfer-whole-copy':runDesktop(()=>openTransferDialog({paperIds:null,mode:'copy'})),

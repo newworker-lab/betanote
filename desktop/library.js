@@ -711,7 +711,8 @@ document.addEventListener('click',event=>{
   const join=event.target.closest('[data-sync-join]');if(join)runDesktop(async()=>{dialog.close();await desktopNotes();await globalThis.appFlushAll?.();const result=await window.appApi.syncJoin(join.dataset.folder,join.dataset.syncJoin);if(!result)return;applySnapshot(result.snapshot);await refreshPreferences();})();
 });
 const baseWelcome=welcome;
-welcome=function(){return baseWelcome().replace('</section><section class="recent">',`<button class="secondary sync-join" data-action="sync-join">${tr('다른 기기의 저장소 가져오기 (동기화 폴더)')}</button></section><section class="recent">`);};
+// The button is a hidden feature for now (features.cjs sync).
+welcome=function(){if(!featureOn('sync'))return baseWelcome();return baseWelcome().replace('</section><section class="recent">',`<button class="secondary sync-join" data-action="sync-join">${tr('다른 기기의 저장소 가져오기 (동기화 폴더)')}</button></section><section class="recent">`);};
 // The first screen can render before this script loads; show the button then too.
 if(state.screen==='welcome'&&document.querySelector('.welcome'))render();
 
@@ -843,6 +844,10 @@ const baseManagerLayout=showVaultManager;
 showVaultManager=async function(){
   await baseManagerLayout();
   const inner=dialog.querySelector('.dialog-inner');if(!inner||inner.querySelector('.vm-tabs')||!dialog.querySelector('[data-vault-manager]'))return;
+  // Syncing is hidden for now (features.cjs sync): its section, which the parts after it are placed by, is taken out
+  // here, and without it the 동기화 tab is not made. Differences to choose are still shown there (a library.json git
+  // could not merge is joined with them, storage.cjs readLibraryJson), without the sync folder's controls.
+  if(!featureOn('sync')){const section=inner.querySelector('.sync-section');if(syncConflicts.length)section?.querySelectorAll(':scope>p,:scope>.row,:scope>[data-action="sync-connect"]').forEach(n=>n.remove());else section?.remove();}
   const panels=vmArrange(inner),tabs=VM_TABS.filter(([k])=>panels[k]?.length);if(!tabs.some(([k])=>k===vmTab))vmTab=tabs[0][0];
   const trashCount=(vaultTrash?.length||0)+(vaultTrashAttachments?.length||0);
   const badge=k=>k==='trash'&&trashCount?` <span class="vm-count">${trashCount}</span>`:k==='translation'&&vaultRules?` <span class="vm-dot" title="${tr('저장소 요청 사항 적용 중')}"></span>`:k==='ai'&&vaultAiRules?` <span class="vm-dot" title="${tr('저장소 AI 요청 사항 적용 중')}"></span>`:k==='sync'&&dialog.querySelector('[data-action="sync-run"]')?` <span class="vm-dot" title="${tr('동기화 연결됨')}"></span>`:'';
@@ -914,8 +919,8 @@ window.addEventListener('keydown',event=>{
 window.addEventListener('contextmenu',event=>{
   const file=event.target.closest?.('.vault-file[data-tree-file]');if(!file)return;
   const files=selectedTreeFiles();if(files.length<2||!treeSelection.has(treeKey(file.dataset.treeFile,file.dataset.attachmentId)))return;
-  event.preventDefault();event.stopImmediatePropagation();
-  openPopMenu(file,`<button type="button" role="menuitem" data-action="tree-move">${tr('선택한 파일 {n}개 이동…',{n:files.length})}</button><button type="button" role="menuitem" data-action="tree-clear">${tr('선택 해제')}</button>`,tr('선택한 파일 메뉴'));
+  event.preventDefault();event.stopImmediatePropagation();treeMenuFiles=[];
+  openPopMenu(file,`<button type="button" role="menuitem" data-action="tree-move">${tr('선택한 파일 {n}개 이동…',{n:files.length})}</button><button type="button" role="menuitem" data-action="tree-transfer">${tr('다른 저장소로 옮기기…')}</button><button type="button" role="menuitem" data-action="tree-clear">${tr('선택 해제')}</button>`,tr('선택한 파일 메뉴'));
 },true);
 function moveDialog(files){
   pendingMove=files;const here=new Set(files.map(f=>papers.find(p=>p.id===f.paperId)?.attachments.find(a=>a.id===f.attachmentId)?.folder||''));

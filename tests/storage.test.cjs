@@ -935,3 +935,29 @@ test('a PDF still being written is left for the next reading of the folder, and 
   const odd = path.join(root, 'odd.pdf'); await fs.writeFile(odd, '%PDF-1.4\nno end mark here'); const past = new Date(Date.now() - 120000); await fs.utimes(odd, past, past);
   await library.snapshot(); assert.equal(library.data.papers.length, 2);
 });
+
+test('a change does not open the vault\'s PDFs again: a new folder, a renamed one, a reading of the vault; a backup that cannot be read is read once',async t=>{
+ const dir=await fixture(t),root=path.join(dir,'vault');let library=await Library.open(root);
+ await library.createFolder('','연구');
+ const sources=[];for(let i=0;i<6;i++){const file=path.join(dir,`paper${i}.pdf`);await fs.writeFile(file,Buffer.concat([pdf,Buffer.from(`\n% ${i}`)]));sources.push(file);}
+ await library.importFiles(sources,null,'연구');
+ // A backup git left conflict marks in (a vault kept in a repository).
+ const backups=path.join(root,appName.vaultDir,'backups');await fs.mkdir(backups,{recursive:true});
+ await fs.writeFile(path.join(backups,'1700000000000-15f03d7d-3441-4ead-acd4-bc5d1edc41c0.json'),'{\n  "version": 1,\n<<<<<<< HEAD\n  "createdAt": "x",\n=======\n');
+ library=await Library.open(root);await library.snapshot();
+ const opened=[],read=[],open=fs.open,readFile=fs.readFile;
+ fs.open=function(file,...rest){if(/\.pdf$/i.test(String(file)))opened.push(path.basename(String(file)));return open.call(this,file,...rest);};
+ fs.readFile=function(file,...rest){read.push(path.basename(String(file)));return readFile.call(this,file,...rest);};
+ t.after(()=>{fs.open=open;fs.readFile=readFile;});
+ await library.createFolder('','새 폴더');assert.deepEqual((await library.snapshot({refresh:false})).folders,['새 폴더','연구']);
+ assert.equal(await library.renameFolder('연구','프로젝트'),'프로젝트');
+ let view=await library.snapshot({refresh:false});assert.deepEqual(view.folders,['새 폴더','프로젝트']);assert.equal(view.papers.length,6);assert.ok(view.papers.every(p=>p.attachments.every(a=>a.folder==='프로젝트'&&a.file)));
+ await library.renameFolder('프로젝트','연구');view=await library.snapshot();assert.equal(view.papers.length,6);
+ assert.deepEqual(opened,[],'no PDF is opened for these');
+ assert.equal(read.filter(name=>name.startsWith('1700000000000-')).length,0,'the unreadable backup, read when the vault opened, is not read again');
+ // Reading a paper's file does open it (the watch above sees it), checked as a PDF there.
+ await library.resolveFile(view.papers[0].id,'original');assert.equal(opened.length,1);
+ // A file taken away is still seen missing, and one put there is still found.
+ await fs.rm(path.join(root,'연구','paper0.pdf'));await fs.writeFile(path.join(root,'연구','new.pdf'),Buffer.concat([pdf,Buffer.from('\n% new')]));
+ view=await library.snapshot();assert.equal(view.papers.length,7);assert.equal(view.papers.filter(p=>p.attachments.some(a=>!a.file)).length,1);
+});

@@ -7,6 +7,10 @@ const FEATURES = {
   // Hidden in this version: every collection control is gone and the collections kept in a vault stay
   // there for a later update. APP_SHOW_HIDDEN_FEATURES=1 shows hidden features (the tests use it).
   collections: { get label() { return tr('컬렉션'); }, tier: 'free', defaultOn: false, hidden: true },
+  // Hidden in this version, to be built further: syncing between devices as the screen offers it, that is the start
+  // screen's 다른 기기의 저장소 가져오기 (동기화 폴더) and the vault manager's 동기화 tab. Nothing of a vault is changed:
+  // one already joined to a sync folder keeps its setting.
+  sync: { get label() { return tr('기기 간 동기화'); }, tier: 'free', defaultOn: true, hidden: true },
   // A system notification when a translation ends while the window is in the background.
   notifications: { get label() { return tr('번역 완료 알림'); }, tier: 'free', defaultOn: true },
   // Asking GitHub, once a day at most, whether a newer release is out (update-check.cjs).

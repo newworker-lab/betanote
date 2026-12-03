@@ -266,6 +266,8 @@ export async function extractPage(pdf,index,layer=false){
         ...(/bold|black|demi|heavy|semibold|(?:^|[+\-_])(?:cm|lm|ec|sf)[a-z]*bx\d*$|bx\d+$/i.test(real)?{strong:true}:{}),...(/italic|oblique|slanted|(?:^|[+\-_])(?:cm|lm|ec|sf)[a-z]*(?:ti|sl)\d*$/i.test(real)&&!/math|(?:cm|lm)mi/i.test(real)?{italic:true}:{}),...(/mono|courier|typewriter|(?:^|[+\-_])(?:cm|lm|ec|sf)[a-z]*tt\d*$|consol|menlo|inconsolata|sourcecode/i.test(real)?{mono:true}:{})});
     }
     if(fonts)page.cleanup();
+    // Glyphs the PDF gives no character for (pdf-text.js unreadGlyphs): doubled math letters made one, unread ones shown as drawn.
+    {const mended=globalThis.appPdfText.unreadGlyphs(runs,index);if(mended!==runs){runs.length=0;runs.push(...mended);}}
     // A page with almost no text over a picture (slides exported as images, a
     // scan) is read by local OCR; its words join the PDF's own runs.
     // A slide may keep only its bullets ("•") as PDF text over the picture of its words: once OCR reads the

@@ -331,6 +331,8 @@ class Library {
   // several features check the same large PDF against its stored hash.
   async hashFile(file){const info=await fs.stat(file),known=(this.hashes||=new Map()).get(file);if(known&&known.size===info.size&&known.mtimeMs===info.mtimeMs)return known.hash;const hash=crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex');this.hashes.set(file,{size:info.size,mtimeMs:info.mtimeMs,hash});return hash;}
   async fingerprint(relative,internal=false){try{return await this.hashFile(await this.resolvePath(relative,internal));}catch{return null;}}
+  // A recorded file is in its place: a plain file (no link) of some size, by one look at the folder.
+  async fileThere(value){try{const info=await fs.lstat(diskPath(this.root,this.relative(value)));return info.isFile()&&info.size>=5;}catch{return false;}}
   async resolvePath(value,internal=false){const relative=this.relative(value);await this.directory(path.posix.dirname(relative)==='.'?'':path.posix.dirname(relative),internal);const file=diskPath(this.root, relative);await pdfFile(file);if(!samePath(await fs.realpath(file),file))throw Error(tr('첨부파일 경로가 변경됐습니다.'));return file;}
   async transaction(change){const before=JSON.stringify(this.data);try{const result=await change();await this.save();return result;}catch(error){this.data=JSON.parse(before);this.data.papers.forEach(p=>this.preparePaper(p));throw error;}}
   relative(value) {
@@ -375,6 +377,11 @@ class Library {
     // Match only an unambiguous missing attachment to identical bytes. Copies remain independent.
     const missing=[],archivedMissing=[];
     for(const paper of this.data.papers)for(const attachment of paper.attachments){
+      // Whether a recorded PDF is still there is asked of the folder alone (fileThere): each reading of the vault, and
+      // each change that read it (a new folder, a renamed one), opened every PDF to look at its head and resolved its
+      // folders, which a disk slow to open files (a virus scanner, a synced folder) made a pause of seconds. The file
+      // is checked as a PDF where it is read (resolveFile).
+      if(attachment.sourceHash&&await this.fileThere(attachment.path))continue;
       try{const full=await this.resolvePath(attachment.path,attachment.role==='translated');
         if(!attachment.sourceHash){if(await stillWriting(full))this.scanDeferred=true;else{attachment.sourceHash=await this.fingerprint(attachment.path,attachment.role==='translated');added=true;}}
       }catch{if(attachment.sourceHash)(paper.trashedAt||attachment.trashedAt?archivedMissing:missing).push(attachment);}
@@ -428,7 +435,10 @@ class Library {
     parent=this.relative(parent);this.folderName(parent,name);
     const destination=path.join(await this.directory(parent),name);
     try{await fs.mkdir(destination);}catch(error){if(error.code==='EEXIST')throw Error(tr('같은 이름의 폴더 또는 파일이 있습니다.'));throw error;}
-    await this.scan();return parent?parent+'/'+name:name;
+    // The new folder joins the list; the vault is not walked again for it (the next reading of the folder does that).
+    const made=parent?parent+'/'+name:name;
+    if(Array.isArray(this.folders)){if(!this.folders.includes(made))this.folders=[...this.folders,made].sort((a,b)=>a.localeCompare(b,'ko',{numeric:true}));}else await this.scan();
+    return made;
   }
   // Renames a folder on disk and moves every attachment path under it (trashed ones too).
   // The disk rename is undone if the library cannot be saved.
@@ -444,7 +454,12 @@ class Library {
     try{await this.transaction(()=>{for(const paper of this.data.papers)for(const attachment of paper.attachments)if(moved(attachment.path))attachment.path=next+attachment.path.slice(folder.length);
       for(const copy of this.data.movedCopies||[])if(moved(copy.path))copy.path=next+copy.path.slice(folder.length);});}
     catch(error){await fs.rename(destination,source).catch(()=>{});throw error;}
-    this.hashes=new Map();await this.scan();return next;
+    // What is known of the files under it (their fingerprints) moves with them, and the folder list
+    // is renamed in place: the vault is not walked again, nor its PDFs hashed again.
+    const under=(key,from,to,sep)=>key===from?to:key.startsWith(from+sep)?to+key.slice(from.length):null;
+    if(this.hashes){const kept=new Map();for(const [file,value] of this.hashes)kept.set(under(file,source,destination,path.sep)??file,value);this.hashes=kept;}
+    if(Array.isArray(this.folders))this.folders=this.folders.map(f=>under(f,folder,next,'/')??f).sort((a,b)=>a.localeCompare(b,'ko',{numeric:true}));else await this.scan();
+    return next;
   }
   // A time-based id that no paper in this vault uses yet.
   newPaperId(){const used=new Set(this.data.papers.map(p=>p.id));let id;do{id=Date.now()*1000+crypto.randomInt(1000);}while(used.has(id));return id;}
@@ -477,7 +492,7 @@ class Library {
   // Each backup file is a whole library copy and is never rewritten, so its
   // summary is read once and kept (keyed by size and time); every save that
   // made a backup used to parse all twenty-odd copies again.
-  async backups(){const directory=await this.backupDirectory(),items=[],known=this.backupInfo||=new Map(),seen=new Set();for(const id of await fs.readdir(directory)){if(!/^\d+-[a-f0-9-]+\.json$/.test(id))continue;try{const file=path.join(directory,id),info=await fs.lstat(file);if(info.isSymbolicLink())continue;seen.add(id);let summary=known.get(id);if(!summary||summary.size!==info.size||summary.mtimeMs!==info.mtimeMs){const record=await readJson(file,null);summary={size:info.size,mtimeMs:info.mtimeMs,valid:record?.version===1,vaultId:record?.data?.id,label:record?.label,createdAt:record?.createdAt,papers:record?.data?.papers?.length};known.set(id,summary);}if(summary.valid&&summary.vaultId===this.data?.id)items.push({id,label:summary.label,createdAt:summary.createdAt,papers:summary.papers});}catch{/* a backup that cannot be read is not offered */}}for(const id of known.keys())if(!seen.has(id))known.delete(id);return items.sort((a,b)=>b.id.localeCompare(a.id));}
+  async backups(){const directory=await this.backupDirectory(),items=[],known=this.backupInfo||=new Map(),seen=new Set();for(const id of await fs.readdir(directory)){if(!/^\d+-[a-f0-9-]+\.json$/.test(id))continue;try{const file=path.join(directory,id),info=await fs.lstat(file);if(info.isSymbolicLink())continue;seen.add(id);let summary=known.get(id);if(!summary||summary.size!==info.size||summary.mtimeMs!==info.mtimeMs){/* One that cannot be read (git left conflict marks in it) is remembered as such: it was read and parsed again at every change. */let record=null;try{record=await readJson(file,null);}catch{record=null;}summary={size:info.size,mtimeMs:info.mtimeMs,valid:record?.version===1,vaultId:record?.data?.id,label:record?.label,createdAt:record?.createdAt,papers:record?.data?.papers?.length};known.set(id,summary);}if(summary.valid&&summary.vaultId===this.data?.id)items.push({id,label:summary.label,createdAt:summary.createdAt,papers:summary.papers});}catch{/* a backup that cannot be read is not offered */}}for(const id of known.keys())if(!seen.has(id))known.delete(id);return items.sort((a,b)=>b.id.localeCompare(a.id));}
   async restoreBackup(id){
     if(!(await this.backups()).some(b=>b.id===id))throw Error(tr('백업을 찾을 수 없습니다.'));
     const record=await readJson(path.join(await this.backupDirectory(),id),null),probe=new Library(this.root);probe.data=record.data;
@@ -570,7 +585,7 @@ class Library {
     // opened again for each of them (3,000 PDFs took about a second an edit). A change in the folder is read in full
     // (refresh: the vault watcher asks for it), which looks at every PDF again.
     const checked=this.fileChecks||=new Map(),now=Date.now();if(refresh)checked.clear();
-    const present=async(paper,attachment)=>{const key=paper.id+'/'+attachment.id+'/'+attachment.path,hit=checked.get(key);if(hit&&now-hit<600000)return true;try{await this.resolveFile(paper.id,'attachment-'+attachment.id);checked.set(key,now);return true;}catch{checked.delete(key);return false;}};
+    const present=async(paper,attachment)=>{const key=paper.id+'/'+attachment.id+'/'+attachment.path,hit=checked.get(key);if(hit&&now-hit<600000)return true;/* As in scan: there or not is asked of the folder, without opening the PDF. */if(await this.fileThere(attachment.path)){checked.set(key,now);return true;}try{await this.resolveFile(paper.id,'attachment-'+attachment.id);checked.set(key,now);return true;}catch{checked.delete(key);return false;}};
     const papers = [], translations = new Set(await fs.readdir(path.join(this.root, VAULT_DIR)).catch(() => []));
     for (const paper of this.data.papers.filter(p=>!p.trashedAt)) {
       const files = {};
