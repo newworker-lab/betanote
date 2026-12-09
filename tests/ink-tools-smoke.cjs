@@ -332,6 +332,8 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     // Everything marked on the source, gathered in page order and appended to the paper note.
     await p.evaluate(() => { notes[`${state.selected}-메모`] = '기존 메모'; actions['collect-annotations'](); });
     await p.locator('#dialog .annotation-collection').waitFor();
+    // The large view: the dialog is wide and tall, resizable, its list scrolls in it, and 새 창에서 보기 is in its title row.
+    assert.deepEqual(await p.evaluate(() => { const d = document.querySelector('#dialog'), r = d.getBoundingClientRect(), c = getComputedStyle(d); return [d.classList.contains('annotation-collection-dialog'), r.width >= Math.min(900, innerWidth * .94) - 1, r.height >= Math.min(760, innerHeight * .9) - 1, c.resize, Boolean(d.querySelector('.dialog-head [data-annotation-window]'))]; }), [true, true, true, 'both', true]);
     const gathered = await p.locator('#dialog .annotation-collection li').allTextContents();
     assert.ok(gathered.some(t => t.includes('A research paper connects ideas.')) && gathered.some(t => t.includes('고친 메모')), gathered.join(' / '));
     await p.locator('#dialog [data-action="collect-annotations-note"]').click(); await p.locator('#toast').filter({ hasText: '메모에 추가' }).waitFor();

@@ -31,7 +31,7 @@ async function walk(root, relative = '') {
 async function createFullBackup(library, parent) {
   await library.ink?.idle(); await library.notebooks?.idle();
   await library.assertUnchanged();
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-'), name = tr('{vault}-전체백업-{stamp}',{vault:path.basename(library.root),stamp});
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-'), name = tr('{vault}-전체백업-{stamp}',{vault:library.name,stamp});
   const folder = path.join(parent, name), temp = folder + '.partial';
   await fs.mkdir(temp);
   try {
@@ -41,7 +41,7 @@ async function createFullBackup(library, parent) {
       try { const file = await library.resolvePath(attachment.path, attachment.role === 'translated'); files.add(path.relative(library.root, file).split(path.sep).join('/')); } catch { /* A missing PDF is listed below. */ }
     }
     for (const relative of await walk(path.join(library.root, VAULT_DIR), '')) if (keepInternal(VAULT_DIR + '/' + relative)) files.add(VAULT_DIR + '/' + relative);
-    const manifest = { version: VERSION, kind: BACKUP_KIND, createdAt: new Date().toISOString(), vaultId: library.data.id, vaultName: path.basename(library.root), files: [], missing: [] };
+    const manifest = { version: VERSION, kind: BACKUP_KIND, createdAt: new Date().toISOString(), vaultId: library.data.id, vaultName: library.name, files: [], missing: [] };
     for (const paper of library.data.papers) for (const attachment of paper.attachments) if (!files.has(localPath(attachment.path))) manifest.missing.push({ paperId: paper.id, attachmentId: attachment.id, path: attachment.path });
     for (const relative of [...files].sort()) {
       const source = path.join(library.root, ...relative.split('/')), target = path.join(temp, 'vault', ...relative.split('/'));

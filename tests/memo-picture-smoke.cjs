@@ -69,6 +69,19 @@ const root = path.resolve(__dirname, '..');
     await p.locator('.memo-card.open [data-memo-wide]').first().click(); await p.locator('.note-editor-body').waitFor();
     if (await p.locator('.note-editor-body').getAttribute('data-view') !== 'live') await p.locator('[data-md-view="live"]').first().click();
     await shows(p, '.note-editor-body .md-live', 'wide editor'); await photo(p.locator('.note-editor-body'), 'memo-picture-wide.png');
+    // 내보내기 (the title row): the memo written out as Markdown with its picture beside it, and as a PDF with the picture
+    // inside (the picture is below the first screen of the hidden print window in neither case, so a long memo is tried too).
+    for (const kind of ['md', 'pdf']) {
+      const out = path.join(temp, 'memo-export.' + kind); await app.evaluate(({ dialog }, out) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: out }); }, out);
+      await p.locator('#dialog .dialog-head [data-export-toggle]').click(); await p.locator(`#dialog .export-menu [data-export="${kind}"]`).click();
+      await p.waitForFunction(() => /저장했습니다/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 60000 }); await p.evaluate(() => { document.querySelector('#toast').textContent = ''; });
+      const bytes = await fs.readFile(out);
+      if (kind === 'md') { const text = bytes.toString('utf8'), link = text.match(/\]\((memo-export-images\/[0-9a-f]{32}\.png)\)/); assert.ok(text.startsWith('# ') && link && !text.includes('note-image:'), 'the Markdown file has the title and links its picture: ' + text.slice(0, 200)); assert.ok((await fs.stat(path.join(temp, link[1]))).size > 0, 'the picture is copied beside the Markdown file'); }
+      else assert.equal(bytes.subarray(0, 5).toString('latin1'), '%PDF-', 'the PDF is written');
+    }
+    const tall = path.join(temp, 'memo-tall.pdf'); await app.evaluate(({ dialog }, out) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: out }); }, tall);
+    assert.equal(await p.evaluate(([k, lines]) => window.appApi.noteExport(state.storageKey, 'pdf', { title: 'tall', markdown: lines + notes[k] }), [key, Array.from({ length: 60 }, (_, i) => 'line ' + i).join('\n\n') + '\n\n']), true, 'a memo whose picture is far down still prints');
+    assert.ok((await fs.stat(tall)).size > 1000);
     const [child] = await Promise.all([app.waitForEvent('window'), p.locator('[data-editor-window]').first().click()]);
     await shows(child, '.md-live', 'memo window'); await child.close(); await p.evaluate(() => dialog.close());
 

@@ -35,6 +35,10 @@ const headLabel=kind=>kind==='AI 설명'?tr('AI 설명'):tr('그림 설명',null
 function memoTitle(key,index){const own=notes[key+TITLE]?.trim();if(own)return own;const kind=sourceKind(notes[key]),page=memoPage(key);return kind?`${headLabel(kind)}${page?` · ${tr('{n}쪽',{n:page})}`:''}`:tr('메모 {n}',{n:index+1});}
 const noteImageUrl=name=>`app://note-image/${encodeURIComponent(state.storageKey)}/${name}`;
 const renderNote=source=>renderMarkdown(source,{imageUrl:noteImageUrl});
+// What the live editor does with a link and a page reference followed there (Ctrl/Cmd+click): as a click on them does
+// in the reading view (the address opened outside the app; the paper turned to the page).
+const liveOpenLink=url=>{window.appApi.openPdfLink(url);};
+const liveOpenPage=page=>{goToSourcePage(page);};
 // A field with its own corner: drag it to change the height; a click or double-click opens the wide editor.
 // A field with its own corner: drag it to change the height; on a summary field a click or double-click
 // opens the wide editor, on an open memo the corner only resizes (the ⤢ in its header opens the editor).
@@ -77,7 +81,7 @@ function memoTab(p){
   const keys=memoKeysOf(p.id);if(openMemoKey&&!keys.includes(openMemoKey))openMemoKey=null;
   // The comments mark the tab for views that show something else in its place (the AI tab).
   const sort=memoSortChoice(),sorted=sortMemoKeys(p.id,keys,sort);
-  return `<!--memo-tab--><div class="memo-tab"><div class="memo-head"><span class="small muted">${tr('메모 {n}개',{n:keys.length})}</span>${keys.length>1?`<select class="memo-sort" aria-label="${tr('메모 순서')}" title="${tr('메모 순서 — 메모를 끌어서 옮기면 직접 정렬이 됩니다')}">${MEMO_SORTS.map(([id,label])=>`<option value="${id}" ${id===sort?'selected':''}>${label}</option>`).join('')}</select>`:''}<button type="button" class="secondary small memo-new-icon" data-action="memo-new" title="${tr('새 메모')}" aria-label="${tr('새 메모')}">${icon('noteAdd')}</button></div><div class="memo-list">${sorted.map(key=>memoCard(key,keys.indexOf(key))).join('')||`<p class="small muted">${tr('메모가 없습니다.')}</p>`}</div></div><!--/memo-tab-->`;
+  return `<!--memo-tab--><div class="memo-tab"><div class="memo-head"><span class="small muted">${tr('메모 {n}개',{n:keys.length})}</span><span class="memo-head-tools">${keys.length>1?`<select class="memo-sort" aria-label="${tr('메모 순서')}" title="${tr('메모 순서 — 메모를 끌어서 옮기면 직접 정렬이 됩니다')}">${MEMO_SORTS.map(([id,label])=>`<option value="${id}" ${id===sort?'selected':''}>${label}</option>`).join('')}</select>`:''}<button type="button" class="secondary small memo-new-icon" data-action="memo-new" title="${tr('새 메모')}" aria-label="${tr('새 메모')}">${icon('noteAdd')}</button></span></div><div class="memo-list">${sorted.map(key=>memoCard(key,keys.indexOf(key))).join('')||`<p class="small muted">${tr('메모가 없습니다.')}</p>`}</div></div><!--/memo-tab-->`;
 }
 // A memo made from 그림 설명 or AI 설명 shows its kind and a link back to the page it came from.
 // One icon goes to where the memo belongs: its kind's icon (a picture, AI) to the page a 그림 설명 or AI
@@ -313,8 +317,12 @@ function openMemoWindow(key){
     main.classList.add('note-window');main.innerHTML=noteEditorHtml(key,memo,savedNoteView(),true);
     const ed=mountNoteEditor(main,key,{memo,inWindow:true}),title=header.querySelector('strong');noteWindows.add(ed);
     const alive=()=>state.storageKey===vault&&(notes[key]!==undefined||summaryIndex(key)!==null);
-    const lock=()=>{for(const field of main.querySelectorAll('textarea,input'))field.readOnly=true;ed.live?.view.contentDOM.setAttribute('contenteditable','false');if(header.querySelector('.memo-window-gone'))return;const note=child.document.createElement('span');note.className='memo-window-gone small muted';note.textContent=tr('메모가 지워졌거나 저장소가 바뀌어 여기서는 더 고칠 수 없습니다.');header.append(note);};
-    const named=()=>{title.textContent=child.document.title=noteLabel(key);};
+    const lock=()=>{for(const field of main.querySelectorAll('textarea,input'))field.readOnly=true;ed.live?.view.contentDOM.setAttribute('contenteditable','false');header.style.display='';if(header.querySelector('.memo-window-gone'))return;const note=child.document.createElement('span');note.className='memo-window-gone small muted';note.textContent=tr('메모가 지워졌거나 저장소가 바뀌어 여기서는 더 고칠 수 없습니다.');header.append(note);};
+    // The title is read and typed in one place, its field: the bar that repeated it over the field is not shown (it
+    // comes back to say the memo is gone), and an empty field reads the memo's own name.
+    const titleField=main.querySelector('.editor-title');if(titleField)header.style.display='none';
+    const named=()=>{title.textContent=child.document.title=noteLabel(key);if(titleField&&!titleField.value.trim())titleField.placeholder=noteLabel(key);};named();
+    windowExportTool(child,main,header,()=>({title:noteLabel(key),markdown:ed.area().value}));
     // The window's own timers: the app's window behind it may have its timers slowed down.
     let save=null,sync=null;const changed=new Set();
     const syncNow=()=>{if(!sync)return;try{child.clearTimeout(sync);}catch{/* the window is closed and its timer with it */}sync=null;if(alive())for(const k of changed)syncNoteEditors(k,ed);changed.clear();};
@@ -346,7 +354,7 @@ document.addEventListener('click',event=>{
   const card=event.target.closest('.memo-card[data-memo]:not(.open)');if(card&&!event.target.closest('a,input,button')){openMemoKey=card.dataset.memo;refreshMemos();syncLiveFields();focusNote();}
 });
 // A new title shows in the card list right away (the input itself keeps its focus).
-document.addEventListener('input',event=>{if(!event.target.matches?.('.memo-title[data-note]'))return;const key=event.target.dataset.note.slice(0,-TITLE.length),heading=document.querySelector('.note-editor-dialog .dialog-head h2');if(heading&&noteEditor?.key===key)heading.textContent=noteLabel(key);});
+document.addEventListener('input',event=>{if(!event.target.matches?.('.memo-title[data-note]'))return;const key=event.target.dataset.note.slice(0,-TITLE.length),heading=document.querySelector('.note-editor-dialog .dialog-head h2');if(heading&&noteEditor?.key===key&&!heading.querySelector('input'))heading.textContent=noteLabel(key);});
 document.addEventListener('keydown',event=>{const card=event.target.closest?.('.memo-card:not(.open)');if(card&&event.target===card&&(event.key==='Enter'||event.key===' ')){event.preventDefault();card.click();}});
 // Links in rendered notes open outside the app; (p. N) jumps to that page (handled by the annotation page link).
 document.addEventListener('click',event=>{const link=event.target.closest('.md a[data-external-link]');if(!link)return;event.preventDefault();event.stopPropagation();window.appApi.openPdfLink(link.href).catch(error=>toast(plainError(error)));},true);
@@ -379,7 +387,7 @@ const mathHtml=(tex,display)=>{try{return katex.renderToString(tex,{displayMode:
 let noteEditor=null;const noteWindows=new Set();
 const savedNoteView=()=>{try{const v=localStorage.getItem('app-note-view');if(NOTE_VIEWS.some(x=>x[0]===v))return v;}catch{}return 'live';};
 function noteEditorHtml(key,memo,view,inWindow=false){
-  return `${memo?`<input class="memo-title editor-title" data-note="${esc(key+TITLE)}" value="${esc(notes[key+TITLE]||'')}" placeholder="${tr('제목')}" maxlength="200" aria-label="${tr('메모 제목')}">`:''}<div class="md-toolbar" role="toolbar" aria-label="${tr('서식')}">${MD_TOOLS.map(t=>t?`<button type="button" class="md-tool" data-md="${t[0]}" title="${t[1]}" aria-label="${t[1]}"><span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="${t[2]}"/></svg></span></button>`:'<span class="md-sep"></span>').join('')}<span class="md-sep"></span><button type="button" class="md-tool md-ai" data-editor-ai aria-expanded="false" title="${tr('AI에게 묻기 · 고치기')}" aria-label="${tr('AI에게 묻기 또는 고치기')}">${icon('memoAi')}</button>${inWindow?'':`<button type="button" class="md-tool" data-editor-window title="${tr('새 창에서 보기')}" aria-label="${tr('새 창에서 보기')}">${icon('newWindow')}</button>`}<span class="md-view segmented" role="radiogroup" aria-label="${tr('보기')}">${NOTE_VIEWS.map(([v,l])=>`<button type="button" role="radio" data-md-view="${v}" aria-checked="${v===view}" class="${v===view?'active':''}">${l}</button>`).join('')}</span></div><div class="note-ai" hidden></div><div class="note-editor-body" data-view="${view}"><textarea id="note-editor" data-note="${esc(key)}" spellcheck="false" placeholder="${tr('**굵게**, *기울임*, ==형광==, $E=mc^2$, - 목록, > 인용')}">${esc(notes[key]||'')}</textarea><div class="note-editor-preview md" aria-live="off"></div><div class="md-live md" aria-label="${tr('라이브 편집')}"></div></div>`;
+  return `${memo?`<input class="memo-title editor-title" data-note="${esc(key+TITLE)}" value="${esc(notes[key+TITLE]||'')}" placeholder="${tr('제목')}" maxlength="200" aria-label="${tr('메모 제목')}">`:''}<div class="md-toolbar" role="toolbar" aria-label="${tr('서식')}">${MD_TOOLS.map(t=>t?`<button type="button" class="md-tool" data-md="${t[0]}" title="${t[1]}" aria-label="${t[1]}"><span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="${t[2]}"/></svg></span></button>`:'<span class="md-sep"></span>').join('')}<span class="md-sep"></span><button type="button" class="md-tool md-ai ai-pill" data-editor-ai aria-expanded="false" title="${tr('AI에게 묻기 · 고치기')}" aria-label="${tr('AI에게 묻기 또는 고치기')}">${icon('memoAi')}<span class=\"ai-label\">${tr('AI에게 묻기')}</span></button><span class="md-view segmented" role="radiogroup" aria-label="${tr('보기')}">${NOTE_VIEWS.map(([v,l])=>`<button type="button" role="radio" data-md-view="${v}" aria-checked="${v===view}" class="${v===view?'active':''}">${l}</button>`).join('')}</span></div><div class="note-ai" hidden></div><div class="note-editor-body" data-view="${view}"><textarea id="note-editor" data-note="${esc(key)}" spellcheck="false" placeholder="${tr('**굵게**, *기울임*, ==형광==, $E=mc^2$, - 목록, > 인용')}">${esc(notes[key]||'')}</textarea><div class="note-editor-preview md" aria-live="off"></div><div class="md-live md" aria-label="${tr('라이브 편집')}"></div></div>`;
 }
 // The AI panel's own listeners, on the editor's root (a dialog, a memo window, an AI result's view).
 function bindEditorAi(ed,{click=false}={}){
@@ -403,7 +411,7 @@ function mountNoteEditor(root,key,{memo=false,inWindow=false}={}){
   ed.startLive=()=>{
     ed.stopLive();const area=ed.area(),box=root.querySelector('.md-live');if(!area||!box||!globalThis.appLiveEditor)return;
     const keys=['bold','italic','link','math'].map(name=>({key:name==='math'?'Mod-Shift-m':{bold:'Mod-b',italic:'Mod-i',link:'Mod-k'}[name],run:()=>{ed.live.apply(MD_ACTIONS[name]);return true;}}));
-    ed.live=appLiveEditor.create(box,{doc:area.value,renderMath:mathHtml,renderBlock:renderNote,imageUrl:noteImageUrl,icons:{figure:FIGURE_ICON,ai:AI_ICON,link:LINK_ICON},keys,
+    ed.live=appLiveEditor.create(box,{doc:area.value,renderMath:mathHtml,renderBlock:renderNote,imageUrl:noteImageUrl,icons:{figure:FIGURE_ICON,ai:AI_ICON,link:LINK_ICON},openLink:liveOpenLink,openPage:liveOpenPage,keys,
       onChange:text=>{area.value=text;area.dispatchEvent(new win.Event('input',{bubbles:true}));},onCursor:view=>win.requestAnimationFrame(()=>peekLive(view))});
     // An empty memo is ready to type in; otherwise the cursor goes where the user clicks (all rendered until then).
     if(!area.value.trim())ed.live.focusEnd();
@@ -428,13 +436,12 @@ function mountNoteEditor(root,key,{memo=false,inWindow=false}={}){
     const tool=event.target.closest('[data-md]');if(tool){ed.edit(MD_ACTIONS[tool.dataset.md]);return;}
     const view=event.target.closest('[data-md-view]');if(view){ed.setView(view.dataset.mdView);return;}
     if(event.target.closest('[data-editor-ai]')){editorAiToggle(ed);return;}
-    if(event.target.closest('[data-editor-window]')){const k=ed.key;dialog.close();openMemoWindow(k);return;}
     editorAiClick(ed,event);
     // In a window the app's link handlers do not hear the rendering's links: web links open outside,
     // page references move the reader.
     const link=ed.inWindow&&event.target.closest('a');if(link){event.preventDefault();
       if(link.dataset.externalLink!==undefined){window.appApi.openPdfLink(link.href).catch(error=>toast(plainError(error)));return;}
-      const page=Number(link.dataset.annotationPage);if(page&&Number(ed.key.split('-')[0])===state.selected){window.focus();goToPage(page);}}
+      const page=Number(link.dataset.annotationPage);if(page&&(ed.paperId??Number(ed.key.split('-')[0]))===state.selected){window.focus();goToPage(page);}}
   });
   root.addEventListener('keydown',event=>{
     if(event.target.id!=='note-editor'||!(event.ctrlKey||event.metaKey))return;const k=event.key.toLowerCase();
@@ -459,14 +466,46 @@ function closeStaleEditors(){
   if(annotationEditor){const {id,ed}=annotationEditor;annotationEditor=null;ed.destroy();flushAnnotation(id).catch(()=>{});}
   dialog.classList.remove('note-editor-dialog','annotation-editor-dialog');dialog.style.height='';dialog.style.width='';
 }
+// 새 창에서 보기 of a wide editor (a memo, a 요약 section, an annotation): in the title row, left of ×, where the AI
+// conversation and the annotation list have theirs.
+// A wide editor's title is typed in the dialog's own title row: the field (given as HTML, or the one already in the
+// dialog's body) takes the heading's place, with the name shown until now as what an empty field reads.
+function dialogTitleField(html){
+  const heading=dialog.querySelector('.dialog-head h2');if(!heading)return;let field=html?null:dialog.querySelector('.dialog-inner > .editor-title');
+  if(html){const holder=document.createElement('span');holder.innerHTML=html;field=holder.firstElementChild;}
+  if(!field)return;field.classList.add('editor-title');field.placeholder=heading.textContent;heading.textContent='';heading.classList.add('dialog-title-edit');heading.append(field);
+}
+// 내보내기: what is being read or written here saved outside the vault, as a PDF or as Markdown (main.cjs note-export).
+// One button that opens a menu of the two, in a dialog's title row left of 새 창에서 보기, and in a window of its own at
+// the top right. get() gives {title, markdown} as they are now.
+Object.assign(paths,{download:'M12 4v11 M7.5 10.5L12 15l4.5-4.5 M5 19h14',filePdf:'M7 3h7l4 4v14H7z M14 3v4h4',fileMd:'M4 6h16v12H4z M7 15V9l2.5 3L12 9v6 M16 9v6 M14 13l2 2 2-2'});
+const exportToolHtml=()=>`<span class="export-wrap"><button type="button" class="dialog-head-tool" data-export-toggle aria-haspopup="menu" aria-expanded="false" title="${tr('내보내기')}" aria-label="${tr('내보내기')}">${icon('download')}</button><span class="export-menu" role="menu" hidden><button type="button" role="menuitem" data-export="pdf">${icon('filePdf')}<span>${tr('PDF로 저장')}</span><small>.pdf</small></button><button type="button" role="menuitem" data-export="md">${icon('fileMd')}<span>${tr('마크다운으로 저장')}</span><small>.md</small></button></span></span>`;
+function mountExport(wrap,get){
+  const toggle=wrap.querySelector('[data-export-toggle]'),menu=wrap.querySelector('.export-menu'),show=on=>{menu.hidden=!on;toggle.setAttribute('aria-expanded',String(on));};
+  wrap.addEventListener('click',event=>{
+    if(event.target.closest('[data-export-toggle]')){show(menu.hidden);if(!menu.hidden)menu.querySelector('button').focus({preventScroll:true});return;}
+    const item=event.target.closest('[data-export]');if(!item)return;show(false);
+    runDesktop(async()=>{const note=get();if(!note)return;await desktopNotes();if(await window.appApi.noteExport(state.storageKey,item.dataset.export,note))toast(item.dataset.export==='pdf'?tr('PDF로 저장했습니다.'):tr('마크다운으로 저장했습니다.'));})();
+  });
+  wrap.addEventListener('keydown',event=>{if(event.key==='Escape'&&!menu.hidden){event.preventDefault();event.stopPropagation();show(false);toggle.focus();}});
+  wrap.ownerDocument.addEventListener('pointerdown',event=>{if(!menu.hidden&&!wrap.contains(event.target))show(false);},true);
+}
+function dialogExportTool(get){const head=dialog.querySelector('.dialog-head'),before=head?.querySelector('.dialog-head-tool,.close');if(!before)return;before.insertAdjacentHTML('beforebegin',exportToolHtml());mountExport(head.querySelector('.export-wrap'),get);}
+// In a window: at the end of its own bar, or (a memo's or an annotation's window, whose bar is not shown) at the top right beside the title.
+function windowExportTool(child,main,header,get){
+  const holder=child.document.createElement('span');holder.innerHTML=exportToolHtml();const wrap=holder.firstElementChild;
+  if(header.style.display==='none'){wrap.classList.add('export-corner');main.classList.add('with-export-corner');main.prepend(wrap);}else header.append(wrap);
+  mountExport(wrap,get);
+}
+function annotationExport(id){const a=itemAnnotations.find(x=>x.id===id);if(!a)return null;const quote=String(a.quote||'').trim();return {title:annotationTitle(a),markdown:`${quote?quote.split('\n').map(l=>'> '+l).join('\n')+`\n\n(p. ${a.page})\n\n`:''}${annotationText(id)}`};}
+function editorWindowTool(){dialogHeadTool('data-editor-window',tr('새 창에서 보기'),tr('새 창에서 보기'));}
+document.addEventListener('click',event=>{if(!event.target.closest?.('#dialog .dialog-head [data-editor-window]'))return;const ed=dialog.classList.contains('annotation-editor-dialog')?annotationEditor?.ed:noteEditor;if(!ed)return;const open=ed.openWindow||(()=>openMemoWindow(ed.key));dialog.close();open();});
 function openNoteEditor(key,label,memo=key.includes('-메모')&&!key.includes('#'),ai=null){ // i18n:keep — stored memo keys
   if(!key)return;if(memo)label=memoTitle(key,Math.max(0,memoKeysOf(Number(key.split('-')[0])).indexOf(key)));
   closeStaleEditors();
   modal(esc(label||tr('메모')),noteEditorHtml(key,memo,savedNoteView()),btn(tr('닫기'),'close','primary'));
-  dialog.classList.add('note-editor-dialog');
-  try{const size=JSON.parse(localStorage.getItem('app-note-editor-size')||'null');if(size?.w>=480)dialog.style.width=Math.min(size.w,innerWidth-24)+'px';if(size?.h>=320)dialog.style.height=Math.min(size.h,innerHeight-24)+'px';}catch{}
-  if(!dialog.noteEditorWatch){dialog.noteEditorWatch=new ResizeObserver(()=>{if(noteEditor&&dialog.open)try{const r=dialog.getBoundingClientRect();localStorage.setItem('app-note-editor-size',JSON.stringify({w:Math.round(r.width),h:Math.round(r.height)}));}catch{}});dialog.noteEditorWatch.observe(dialog);}
-  noteEditor=mountNoteEditor(dialog.querySelector('.dialog-inner'),key,{memo});
+  sizedDialog(['note-editor-dialog'],'app-note-editor-size',{w:480,h:320});
+  dialogTitleField();noteEditor=mountNoteEditor(dialog.querySelector('.dialog-inner'),key,{memo});editorWindowTool();dialogExportTool(()=>({title:noteLabel(key),markdown:noteEditor?.key===key?noteEditor.area().value:notes[key]??''}));
   if(ai)editorAiToggle(noteEditor,ai.selection??null);
 }
 // A dialog's close event is queued, so it can arrive after the dialog was opened again (a form closed, then the wide
@@ -573,7 +612,7 @@ function mountLiveField(area){
   const host=document.createElement('div');host.className='md-live field-live';if(area.style.height)host.style.height=area.style.height;area.after(host);
   area.classList.add('live-source');area.tabIndex=-1;area.setAttribute('aria-hidden','true');
   let editor=null;
-  editor=appLiveEditor.create(host,{doc:area.value,placeholder:area.getAttribute('placeholder')||'',renderMath:mathHtml,renderBlock:renderNote,imageUrl:noteImageUrl,icons:{figure:FIGURE_ICON,ai:AI_ICON,link:LINK_ICON},keys:liveKeys(()=>editor),
+  editor=appLiveEditor.create(host,{doc:area.value,placeholder:area.getAttribute('placeholder')||'',renderMath:mathHtml,renderBlock:renderNote,imageUrl:noteImageUrl,icons:{figure:FIGURE_ICON,ai:AI_ICON,link:LINK_ICON},openLink:liveOpenLink,openPage:liveOpenPage,keys:liveKeys(()=>editor),
     onChange:text=>{fieldSync=true;try{area.value=text;area.dispatchEvent(new Event('input',{bubbles:true}));}finally{fieldSync=false;}},onCursor:view=>requestAnimationFrame(()=>peekLive(view))});
   editor.view.contentDOM.setAttribute('aria-label',area.getAttribute('aria-label')||tr('메모'));
   liveFields.set(area,editor);
@@ -661,7 +700,7 @@ function annotationCard(a,stale){
   const warn=stale?`<span class="pill amber" title="${tr('주석을 단 뒤 원문 파일이 바뀌었습니다')}">${tr('위치 확인 필요')}</span>`:'';
   const made=a.createdAt?new Date(a.createdAt):null,date=made?`<small class="muted" title="${esc(made.toLocaleString(appI18n.uiLocale()))}${a.model?' · '+esc(a.model):''}">${made.toLocaleDateString(appI18n.uiLocale())}</small>`:'';
   const quote=a.quote?`<blockquote class="annot-quote">${esc(a.quote)}</blockquote>`:'';
-  if(open)return `<article class="memo-card annot annotation open" data-annotation-card="${esc(a.id)}"><header class="memo-card-head">${page}<input class="memo-title annot-title" data-annot-title="${esc(a.id)}" value="${esc(ownAnnotationTitle(a))}" placeholder="${tr('{name} — 제목',{name:esc(title)})}" maxlength="200" aria-label="${tr('주석 제목')}">${warn}<span class="memo-actions"><button type="button" class="row-more" data-annot-fold title="${tr('접기 (Esc)')}" aria-label="${tr('{name} 접기',{name:esc(title)})}">${icon('memoFold')}</button>${ai}${wide}${trash}</span></header>${quote}<div class="note-box resize-only" data-kn-part="note"><textarea data-annot-body="${esc(a.id)}" placeholder="${tr('본문 — Markdown과 $수식$을 쓸 수 있습니다')}" aria-label="${esc(title)}">${esc(a.body)}</textarea></div><p class="small muted annot-status" role="status" aria-live="polite"></p></article>`;
+  if(open)return `<article class="memo-card annot annotation open" data-annotation-card="${esc(a.id)}"><header class="memo-card-head">${page}<input class="memo-title annot-title" data-annot-title="${esc(a.id)}" value="${esc(ownAnnotationTitle(a))}" placeholder="${tr('{name} — 제목',{name:esc(title)})}" maxlength="200" aria-label="${tr('주석 제목')}">${warn}<span class="memo-actions"><button type="button" class="row-more" data-annot-fold title="${tr('접기 (Esc)')}" aria-label="${tr('{name} 접기',{name:esc(title)})}">${icon('memoFold')}</button>${ai}${wide}<button type="button" class="row-more" data-annot-window="${esc(a.id)}" title="${tr('새 창에서 보기')}" aria-label="${tr('{label} 새 창에서 보기',{label:esc(title)})}">${icon('newWindow')}</button>${trash}</span></header>${quote}<div class="note-box resize-only" data-kn-part="note"><textarea data-annot-body="${esc(a.id)}" placeholder="${tr('본문 — Markdown과 $수식$을 쓸 수 있습니다')}" aria-label="${esc(title)}">${esc(a.body)}</textarea></div><p class="small muted annot-status" role="status" aria-live="polite"></p></article>`;
   const glance=memoGlance(a.body),line=glance.line?renderNote(glance.line):'';
   return `<article class="memo-card annot annotation" data-annotation-card="${esc(a.id)}" tabindex="0" role="button" aria-label="${tr('{name} 열기',{name:esc(title)})}"${a.quote?` title="“${esc(a.quote.slice(0,300))}”"`:''}><header class="memo-card-head">${page}<strong class="${ownAnnotationTitle(a)?'':'untitled'}">${esc(title)}</strong>${warn}${date}<span class="memo-actions">${ai}${wide}${trash}</span></header><div class="memo-glance">${glance.image?`<img class="memo-thumb" src="${esc(noteImageUrl(glance.image))}" alt="" loading="lazy">`:''}<div class="memo-line md">${line||`<p class="muted">${glance.image?tr('그림'):tr('비어 있음')}</p>`}</div></div></article>`;
 }
@@ -711,10 +750,18 @@ document.addEventListener('keydown',event=>{
 // own field does, and an AI answer is added under the text or replaces it, with one undo.
 const ANNOT_EDITOR_KEY='annotation-editor'; // names the editor only; never a key in notes
 let annotationEditor=null,annotAiSelection=null;
+const annotationWindows=new Map(); // annotation id → its window's editor
+// An annotation's text as it is now: what waits to be saved, or what is saved.
+const annotationText=id=>annotationSaves.get(id)?.patch.body??itemAnnotations.find(a=>a.id===id)?.body??'';
+// The text shown everywhere the annotation is open (its card, the wide editor, its window), but where it was typed.
+function showAnnotationBody(id,value,except=null){
+  if(annotationEditor?.id===id&&annotationEditor.ed!==except)annotationEditor.ed.setText(value);
+  const own=annotationWindows.get(id);if(own&&own!==except)own.setText(value);
+  for(const area of document.querySelectorAll('.note-box [data-annot-body]'))if(area.dataset.annotBody===id&&area.value!==value){area.value=value;liveFields.get(area)?.setDoc(value);}
+}
 function setAnnotationBody(id,value){
   value=String(value).slice(0,20000);
-  if(annotationEditor?.id===id)annotationEditor.ed.setText(value);
-  for(const area of document.querySelectorAll('.note-box [data-annot-body]'))if(area.dataset.annotBody===id){area.value=value;liveFields.get(area)?.setDoc(value);}
+  showAnnotationBody(id,value);
   queueAnnotationSave(id,{body:value},true);
 }
 function annotationAiTarget(id,ed){
@@ -732,13 +779,12 @@ function annotationAiTarget(id,ed){
 function openAnnotationEditor(id,ai=null){
   const a=itemAnnotations.find(x=>x.id===id);if(!a)return;
   closeStaleEditors();
-  modal(esc(annotationTitle(a)),`<input class="memo-title editor-title" data-annot-title="${esc(id)}" value="${esc(ownAnnotationTitle(a))}" placeholder="${tr('제목')}" maxlength="200" aria-label="${tr('주석 제목')}">${a.quote?`<blockquote class="annot-quote">${esc(a.quote)}</blockquote>`:''}${noteEditorHtml(ANNOT_EDITOR_KEY,false,savedNoteView(),true)}`,btn(tr('닫기'),'close','primary'));
-  dialog.classList.add('note-editor-dialog','annotation-editor-dialog');
-  try{const size=JSON.parse(localStorage.getItem('app-note-editor-size')||'null');if(size?.w>=480)dialog.style.width=Math.min(size.w,innerWidth-24)+'px';if(size?.h>=320)dialog.style.height=Math.min(size.h,innerHeight-24)+'px';}catch{}
+  modal(esc(annotationTitle(a)),`<input class="memo-title editor-title" data-annot-title="${esc(id)}" value="${esc(ownAnnotationTitle(a))}" placeholder="${tr('제목')}" maxlength="200" aria-label="${tr('주석 제목')}">${a.quote?`<blockquote class="annot-quote">${esc(a.quote)}</blockquote>`:''}${noteEditorHtml(ANNOT_EDITOR_KEY,false,savedNoteView())}`,btn(tr('닫기'),'close','primary'));
+  dialogTitleField();sizedDialog(['note-editor-dialog','annotation-editor-dialog'],'app-note-editor-size',{w:480,h:320});
   // The pending text of the card's own field goes first, then the editor shows what is saved or typed.
   const pending=annotationSaves.get(id)?.patch.body,root=dialog.querySelector('.dialog-inner'),area=root.querySelector('#note-editor');
   area.removeAttribute('data-note');area.dataset.annotBody=id;area.maxLength=20000;area.value=pending??a.body??'';
-  const ed=mountNoteEditor(root,ANNOT_EDITOR_KEY,{memo:false});ed.aiTarget=annotationAiTarget(id,ed);annotationEditor={id,ed};
+  const ed=mountNoteEditor(root,ANNOT_EDITOR_KEY,{memo:false});ed.aiTarget=annotationAiTarget(id,ed);ed.openWindow=()=>openAnnotationNoteWindow(id);annotationEditor={id,ed};editorWindowTool();dialogExportTool(()=>annotationExport(id));
   if(ai)editorAiToggle(ed,ed.aiTarget.selection()||ai.selection||null);
 }
 dialog.addEventListener('close',()=>{
@@ -747,6 +793,32 @@ dialog.addEventListener('close',()=>{
   // The card shows what was written in the wide editor.
   flushAnnotation(id).catch(()=>{}).finally(()=>refreshAnnotations());
 });
+// An annotation in its own window, as a memo has (openMemoWindow): the same wide editor (title, passage, toolbar,
+// views, AI), saved as its card saves. What is typed there shows in the app at once, and the app's edits show there
+// when the window is focused. The window stays with the vault and annotation it was opened for.
+function openAnnotationNoteWindow(id){
+  const a=itemAnnotations.find(x=>x.id===id);if(!a)return;const vault=state.storageKey;
+  openViewWindow(viewWindowName('annotation-note',vault,id),annotationTitle(a),(child,main,header)=>{
+    main.classList.add('note-window');
+    main.innerHTML=`<input class="memo-title editor-title" data-annot-title="${esc(id)}" value="${esc(ownAnnotationTitle(a))}" placeholder="${tr('제목')}" maxlength="200" aria-label="${tr('주석 제목')}">${a.quote?`<blockquote class="annot-quote">${esc(a.quote)}</blockquote>`:''}${noteEditorHtml(ANNOT_EDITOR_KEY,false,savedNoteView(),true)}`;
+    const area=main.querySelector('#note-editor');area.removeAttribute('data-note');area.dataset.annotBody=id;area.maxLength=20000;area.value=annotationText(id);
+    const ed=mountNoteEditor(main,ANNOT_EDITOR_KEY,{memo:false,inWindow:true}),title=header.querySelector('strong');ed.aiTarget=annotationAiTarget(id,ed);ed.paperId=a.paperId;annotationWindows.set(id,ed);
+    const find=()=>itemAnnotations.find(x=>x.id===id),alive=()=>state.storageKey===vault&&Boolean(find());
+    const lock=()=>{for(const field of main.querySelectorAll('textarea,input'))field.readOnly=true;ed.live?.view.contentDOM.setAttribute('contenteditable','false');header.style.display='';if(header.querySelector('.memo-window-gone'))return;const note=child.document.createElement('span');note.className='memo-window-gone small muted';note.textContent=tr('주석이 지워졌거나 저장소가 바뀌어 여기서는 더 고칠 수 없습니다.');header.append(note);};
+    header.style.display='none';main.querySelector('.editor-title').placeholder=tr('{name} — 제목',{name:tr('{n}쪽',{n:a.page})});windowExportTool(child,main,header,()=>annotationExport(id));
+    const named=value=>{title.textContent=child.document.title=String(value??'').trim()||tr('{n}쪽',{n:a.page});};
+    main.addEventListener('input',event=>{
+      const body=event.target.closest?.('[data-annot-body]'),name=event.target.closest?.('[data-annot-title]');if(!body&&!name)return;if(!alive()){lock();return;}
+      if(body){queueAnnotationSave(id,{body:body.value});showAnnotationBody(id,body.value,ed);return;}
+      queueAnnotationSave(id,{title:name.value});named(name.value);
+      for(const field of document.querySelectorAll('[data-annot-title]'))if(field.dataset.annotTitle===id&&field.value!==name.value)field.value=name.value;
+    });
+    child.addEventListener('focus',()=>{if(!alive()){lock();return;}ed.setText(annotationText(id));const own=main.querySelector('[data-annot-title]'),now=annotationSaves.get(id)?.patch.title??ownAnnotationTitle(find());if(own.value!==now)own.value=now;named(now);});
+    child.addEventListener('blur',()=>{if(alive())flushAnnotation(id).catch(()=>{});});
+    child.addEventListener('beforeunload',()=>{annotationWindows.delete(id);ed.destroy();if(!alive())return;flushAnnotation(id).catch(()=>{}).finally(()=>{if(!document.activeElement?.closest?.('[data-annotation-card] :is(input,textarea,[contenteditable])'))refreshAnnotations();});}); // a card being typed in is left as it is
+  });
+}
+document.addEventListener('click',event=>{const b=event.target.closest('[data-annot-window]');if(!b)return;event.preventDefault();event.stopPropagation();openAnnotationNoteWindow(b.dataset.annotWindow);},true);
 document.addEventListener('pointerdown',event=>{if(event.target.closest?.('[data-annot-ai]'))annotAiSelection=readerSelection();},true);
 document.addEventListener('click',event=>{
   const ai=event.target.closest('[data-annot-ai]');

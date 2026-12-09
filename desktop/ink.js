@@ -607,7 +607,7 @@ async function inkCollectAnnotations(){
   const id=state.storageKey,paperId=state.selected,attachment=activeAttachment(selected()),key=targetKey();
   const view=await window.appApi.inkLoad(id,paperId,attachment?.id,'original').catch(()=>({strokes:[]}));if(key!==targetKey())return;
   const items=[];
-  for(const a of itemAnnotations.filter(a=>a.paperId===paperId&&a.attachmentId===attachment?.id))items.push({page:a.page,text:`${a.quote?`"${a.quote}"`:''}${a.quote&&a.body?' — ':''}${a.body||''}`,kind:'주석'}); // i18n:keep — kind value, shown through inkKindLabel
+  for(const a of itemAnnotations.filter(a=>a.paperId===paperId&&a.attachmentId===attachment?.id))items.push({page:a.page,quote:a.quote||'',body:a.body||'',text:`${a.quote?`"${a.quote}"`:''}${a.quote&&a.body?' — ':''}${a.body||''}`,kind:'주석'}); // i18n:keep — kind value, shown through inkKindLabel
   const marks=new Map();
   for(const s of view.stale?[]:view.strokes){
     if(s.tool==='mark')items.push({page:s.page+1,text:`"${s.quote||''}"`,kind:s.style==='underline'?'밑줄':'강조'}); // i18n:keep — kind values, shown through inkKindLabel
@@ -616,8 +616,36 @@ async function inkCollectAnnotations(){
   }
   for(const [page,count] of marks)items.push({page,count,text:tr('형광펜 표시 {n}곳',{n:count}),kind:'형광펜'}); // i18n:keep — the kind value; the memo gets memo-labels highlights
   items.sort((a,b)=>a.page-b.page);inkCollected={key,items};
-  modal(tr('주석 모아 보기'),items.length?`<ol class="annotation-collection">${items.map(item=>`<li><button type="button" class="secondary small" data-annotation-page="${item.page}">${tr('{n}쪽',{n:item.page})}</button> <span class="pill">${inkKindLabel(item.kind)}</span> ${esc(item.text)}</li>`).join('')}</ol>`:`<p>${tr('이 원문에 남긴 주석·강조·페이지 메모가 없습니다.')}</p>`,btn(tr('닫기'),'close')+(items.length?btn(tr('메모에 추가'),'collect-annotations-note','primary'):''));
+  modal(tr('주석 모아 보기'),inkCollectionHtml(items),btn(tr('닫기'),'close')+(items.length?btn(tr('메모에 추가'),'collect-annotations-note','primary'):''));
+  // A large view, as the AI conversation has (app.js sizedDialog): resizable, with 새 창에서 보기 in the title row.
+  sizedDialog(['annotation-collection-dialog'],'app-annotations-wide-size');
+  dialogHeadTool('data-annotation-window',tr('새 창에서 보기'),tr('주석 모아 보기 새 창에서 보기'));
 }
+// The list itself, for the dialog and for its window. An annotation's own words are read as a memo's are (its marks
+// and its mathematics: an AI explanation kept as an annotation); what is quoted from the paper stays as it is.
+function inkCollectionHtml(items){
+  const body=item=>item.kind==='주석'?`${item.quote?esc(`"${item.quote}"`):''}${item.quote&&item.body?' — ':''}${item.body?renderInlineMarkdown(item.body):''}`:esc(item.text); // i18n:keep — the kind value
+  return items.length?`<ol class="annotation-collection">${items.map(item=>`<li><button type="button" class="secondary small" data-annotation-page="${item.page}">${tr('{n}쪽',{n:item.page})}</button> <span class="pill">${inkKindLabel(item.kind)}</span> ${body(item)}</li>`).join('')}</ol>`:`<p>${tr('이 원문에 남긴 주석·강조·페이지 메모가 없습니다.')}</p>`;
+}
+// 새 창에서 보기: the list in a window of its own (renderer.js openViewWindow), for a second screen beside the paper.
+// It is what was collected when it opened; a page's button turns the paper in the app to that page (another paper
+// open there, it says so).
+function openAnnotationWindow(){
+  const collected=inkCollected;if(!collected||collected.key!==targetKey())return;
+  const where={vault:state.storageKey,key:collected.key},title=selected()?.title||'';
+  if(dialog.open&&dialog.querySelector('.annotation-collection'))dialog.close();
+  openViewWindow(viewWindowName('annotations',where.vault,where.key),`${tr('주석 모아 보기')} · ${title}`,(child,main)=>{
+    main.classList.add('note-window','annotation-window');
+    main.innerHTML=`<p class="annotation-window-note small" role="status" hidden></p>${inkCollectionHtml(collected.items)}`;
+    main.addEventListener('click',event=>{
+      const button=event.target.closest('[data-annotation-page]');if(!button)return;event.preventDefault();
+      const note=main.querySelector('.annotation-window-note'),here=state.storageKey===where.vault&&targetKey()===where.key;
+      if(!here||!goToSourcePage(button.dataset.annotationPage)){note.textContent=tr('이 자료를 앱에서 다시 열어야 합니다.');note.hidden=false;return;}
+      note.hidden=true;window.focus();
+    });
+  });
+}
+document.addEventListener('click',event=>{if(event.target.closest?.('[data-annotation-window]'))openAnnotationWindow();});
 let inkCollected=null;
 function inkCollectedToNote(){
   if(!inkCollected||inkCollected.key!==targetKey())return;
@@ -635,7 +663,15 @@ document.addEventListener('pointerdown',event=>{if(event.target.closest('[data-a
 function inkVisiblePage(){const container=document.querySelector('.original-pages');return container?.pdfViewer?.currentPageNumber||1;}
 const inkNewAnnotation=actions['new-annotation'];
 actions['new-annotation']=async()=>{annotationAnchor=null;const quote=inkQuote,page=inkVisiblePage();inkQuote='';await inkNewAnnotation();const pageInput=document.querySelector('#annotation-page'),quoteInput=document.querySelector('#annotation-quote');if(pageInput)pageInput.value=Math.min(Number(pageInput.max)||page,page);if(quoteInput&&quote)quoteInput.value=quote;};
-document.addEventListener('click',event=>{const button=event.target.closest('[data-annotation-page]');if(!button)return;const container=document.querySelector('.original-pages'),page=Number(button.dataset.annotationPage);if(button.closest('#dialog'))dialog.close();if(container?.pdfViewer&&page>=1&&page<=container.pdfViewer.pagesCount){if(typeof jumpFrom==='function')jumpFrom();container.pdfViewer.currentPageNumber=page;}});
+// The paper turned to a page: the one way there, for every (p. 3), page button and source link (a click on anything
+// with data-annotation-page), the 주석 모아 보기 window and the live editor. The place left is kept for 뒤로 (jumpFrom).
+// False when no paper is open or it has no such page.
+function goToSourcePage(page){
+  const container=document.querySelector('.original-pages');page=Number(page);
+  if(!container?.pdfViewer||!(page>=1&&page<=container.pdfViewer.pagesCount))return false;
+  if(typeof jumpFrom==='function')jumpFrom();container.pdfViewer.currentPageNumber=page;return true;
+}
+document.addEventListener('click',event=>{const button=event.target.closest('[data-annotation-page]');if(!button)return;if(button.closest('#dialog'))dialog.close();goToSourcePage(button.dataset.annotationPage);});
 
 // ---- Everyday writing: page memos, text highlights, shapes, lasso, partial eraser ----
 inkState.shape='rect';inkState.eraser='stroke';inkState.pointer='read';inkState.textTool='text';inkState.flyout=null;inkState.selection=null;

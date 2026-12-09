@@ -176,7 +176,7 @@ test('corrupt metadata can be recovered only from a validated local backup with 
  const dir=await fixture(t),root=path.join(dir,'vault'),library=await Library.open(root);await library.saveNotes({note:'recover me'});const id=await library.backup('test');await fs.writeFile(library.file,'{broken');await assert.rejects(Library.open(root));const restored=await Library.recover(root,id);assert.equal(restored.data.notes.note,'recover me');const preserved=(await fs.readdir(path.join(root,appName.vaultDir))).find(n=>n.startsWith('library.corrupt-'));assert.equal(await fs.readFile(path.join(root,appName.vaultDir,preserved),'utf8'),'{broken');await assert.rejects(Library.recover(root,'../library.json'));
 });
 test('rolling backups retain the newest twenty and one older one of the day, and reject symlink destinations',async t=>{
- const dir=await fixture(t),root=path.join(dir,'vault'),library=await Library.open(root);for(let i=0;i<22;i++)await library.backup('backup '+i);assert.equal((await library.backups()).length,21);const outside=path.join(dir,'outside');await fs.mkdir(outside);await fs.rm(path.join(root,appName.vaultDir,'backups'),{recursive:true});await fs.symlink(outside,path.join(root,appName.vaultDir,'backups'),DIR_LINK);await assert.rejects(library.backup(),/심볼릭/);assert.deepEqual(await fs.readdir(outside),[]);
+ const dir=await fixture(t),root=path.join(dir,'vault'),library=await Library.open(root);for(let i=0;i<22;i++)await library.backup('backup '+i);await library.backupsTidied;assert.equal((await library.backups()).length,21);const outside=path.join(dir,'outside');await fs.mkdir(outside);await fs.rm(path.join(root,appName.vaultDir,'backups'),{recursive:true});await fs.symlink(outside,path.join(root,appName.vaultDir,'backups'),DIR_LINK);await assert.rejects(library.backup(),/심볼릭/);assert.deepEqual(await fs.readdir(outside),[]);
 });
 test('vault lease rejects another writer and releases only its own token',async t=>{
  const {lockVault}=require('../desktop/vault-lock.cjs');const dir=await fixture(t),root=path.join(dir,'vault'),release=await lockVault(root);await assert.rejects(lockVault(root),/다른 앱/);await release();const release2=await lockVault(root);await release();await assert.rejects(lockVault(root),/다른 앱/);await release2();
@@ -960,4 +960,15 @@ test('a change does not open the vault\'s PDFs again: a new folder, a renamed on
  // A file taken away is still seen missing, and one put there is still found.
  await fs.rm(path.join(root,'연구','paper0.pdf'));await fs.writeFile(path.join(root,'연구','new.pdf'),Buffer.concat([pdf,Buffer.from('\n% new')]));
  view=await library.snapshot();assert.equal(view.papers.length,7);assert.equal(view.papers.filter(p=>p.attachments.some(a=>!a.file)).length,1);
+});
+test('a name an earlier version gave a vault alone (library.json name) is shown until it is dropped',async t=>{
+ const dir=await fixture(t),root=path.join(dir,'vault'),library=await Library.open(root);
+ assert.equal(library.name,'vault');assert.equal((await library.snapshot()).name,'vault');
+ assert.equal(await library.rename('  논문 모음 '),'논문 모음');const shown=await library.snapshot();assert.equal(shown.name,'논문 모음');assert.equal(shown.folderName,'vault');
+ assert.equal((await Library.open(root)).name,'논문 모음','kept with the vault');
+ for(const bad of ['a/b','a\\b','a:b','..','x'.repeat(81),'tab\there'])await assert.rejects(library.rename(bad),/쓸 수 없는 문자/);
+ assert.equal(library.name,'논문 모음');
+ assert.equal(await library.rename(''),'vault');assert.equal('name' in JSON.parse(await fs.readFile(path.join(root,appName.vaultDir,'library.json'),'utf8')),false);
+ // A name another app or a hand wrote that cannot be one is not shown; one that is not text is refused as damage.
+ library.data.name='a/b';assert.equal(library.name,'vault');
 });

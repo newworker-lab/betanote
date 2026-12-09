@@ -108,7 +108,7 @@ async function collectBundle(library, paperIds, { except = [], signal } = {}) {
   const byId = new Map((data.collections || []).map(c => [c.id, c])), wanted = new Set();
   for (const id of whole ? byId.keys() : papers.flatMap(p => p.collectionIds || [])) for (let at = id, guard = 0; at && byId.has(at) && guard < 100; at = byId.get(at).parentId, guard++) wanted.add(at);
   return {
-    version: BUNDLE_VERSION, from: { vaultId: data.id, name: path.basename(library.root) }, whole,
+    version: BUNDLE_VERSION, from: { vaultId: data.id, name: library.name }, whole,
     papers: clone(papers), notes: clone(notes), annotations: clone(annotations), notebooks: clone(notebooks), tagColors: clone(tagColors),
     collections: clone([...byId.values()].filter(c => wanted.has(c.id))),
     ...(whole ? { savedSearches: clone(data.savedSearches || []), glossary: clone(data.glossary || []), translationRules: data.translationRules || '', aiRules: data.aiRules || '' } : {}),
@@ -560,7 +560,7 @@ async function applyTransfer(plan, bundle, target, reader, { onProgress, signal,
   }
   await verifyTransfer(target, plan, bundle, copied, written);
   return {
-    vaultId: target.data.id, name: path.basename(target.root), sent: sent.map(r => r.from),
+    vaultId: target.data.id, name: target.name, sent: sent.map(r => r.from),
     skipped: rows.filter(r => r.action === 'skip').map(r => ({ id: r.from, title: bundle.papers.find(p => p.id === r.from)?.title || '', reason: r.reason || 'exists' })),
     merged: sent.filter(r => r.action === 'merge').length, replaced: sent.filter(r => r.action === 'replace').length, renumbered: sent.filter(r => r.renumbered).length,
     notebooks: [...plan.ids.notebooks.keys()],

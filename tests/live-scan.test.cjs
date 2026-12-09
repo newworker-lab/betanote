@@ -49,9 +49,9 @@ test('list lines: bullets and numbers right after a paragraph, after a blank lin
   assert.equal(scan(text).find(m => m.kind === 'list' && m.ordered).label, '1.');
   assert.ok(scan('- **b**').some(m => m.kind === 'strong'), 'marks in a list line are found as well');
 });
-test('math and code inside a link label are found like anywhere else (the live view shows the link as text)', () => {
+test('math and code inside a link label are found like anywhere else, inside the link', () => {
   const text = '[$x^2$ here](https://e.com) [`code`](https://example.com/a)';
-  assert.deepEqual(scan(text).map(m => [m.kind, text.slice(m.from, m.to)]), [['math', '$x^2$'], ['code', '`code`']]);
+  assert.deepEqual(scan(text).map(m => [m.kind, text.slice(m.from, m.to)]), [['link', '[$x^2$ here](https://e.com)'], ['math', '$x^2$'], ['link', '[`code`](https://example.com/a)'], ['code', '`code`']]);
 });
 // Bold, italic, highlight and strike in the live view: the same marks the reading view (markdown.js) makes, wherever
 // they stand: next to Korean particles, in a list, a heading or a link label, several on a line, and one inside another
@@ -94,4 +94,26 @@ test('the live view marks what the reading view renders, for the same text', () 
     const html = renderMarkdown(text).replace(/<span class="katex">[\s\S]*?<\/math><\/span>/g, ''), tags = [...html.matchAll(/<(strong|em|mark|del|code)>/g)].map(m => m[1]);
     assert.deepEqual(tags, marks(text).map(([kind]) => TAG[kind]), `${text} → ${html}`);
   }
+});
+
+test('the live view finds what the reading view draws besides: a rule, a quote, links, a page, escaped marks, \\( \\) and \\[ \\]', () => {
+  const { scan } = require('../desktop/live-scan.js');
+  const of = text => scan(text).map(m => [m.kind, text.slice(m.from, m.to)]);
+  // A rule of -, * or _ (spaced or not) is a rule, not a list item; a table's rule line stays the table's.
+  assert.deepEqual(of('a\n---\n- - -\n***\n___\n- item'), [['rule', '---'], ['rule', '- - -'], ['rule', '***'], ['rule', '___'], ['list', '- item']]);
+  assert.deepEqual(of('| a | b |\n|---|---|\n| 1 | 2 |').map(m => m[0]), ['table']);
+  assert.deepEqual(of('--'), []);
+  // A quoted line: its marker, and the marks in it.
+  const quote = scan('> quoted **bold** line');
+  assert.deepEqual(quote.map(m => m.kind), ['quote', 'strong']); assert.equal(quote[0].marker, 2);
+  // A link (its label keeps its marks; nothing in the address is a mark), an address written out, a page.
+  const line = 'see [the *site*](https://example.com/a_b_c) and https://example.org/x_y. (p. 12)', found = scan(line);
+  assert.deepEqual(found.map(m => [m.kind, line.slice(m.from, m.to)]), [['link', '[the *site*](https://example.com/a_b_c)'], ['em', '*site*'], ['url', 'https://example.org/x_y'], ['page', '(p. 12)']]);
+  assert.deepEqual([found[0].open, found[0].close, found[0].url, found[3].page], [1, '](https://example.com/a_b_c)'.length, 'https://example.com/a_b_c', 12]);
+  // An escaped star is no italic; \( \) and \[ \] are math, in a line and as a block.
+  assert.deepEqual(of(String.raw`a \*star\* b`), [['escape', String.raw`\*`], ['escape', String.raw`\*`]]);
+  assert.deepEqual(scan(String.raw`so \( \alpha \) and \[ x^2 \]`).map(m => [m.kind, m.display, m.tex]), [['math', false, String.raw`\alpha`], ['math', true, 'x^2']]);
+  assert.deepEqual(scan('\\[\n\\frac{a}{b}\n\\]\nafter').map(m => [m.kind, m.tex]), [['mathBlock', String.raw`\frac{a}{b}`]]);
+  // In code none of it is read.
+  assert.deepEqual(of('`[x](https://a.b) (p. 3) \\*`').map(m => m[0]), ['code']);
 });

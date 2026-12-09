@@ -229,8 +229,18 @@ function attachmentFile(link,folder,name=''){
   if(process.platform!=='win32')value=value.replace(/\\/g,'/');
   return path.resolve(folder,value);
 }
+// A vault's given name: one line of at most 80 characters, none of them a path's (it names backup folders too).
+function vaultName(value) { const name = typeof value === 'string' ? value.normalize('NFC').trim() : ''; return name && name.length <= 80 && !/[\\/:*?"<>|\u0000-\u001f]/.test(name) && !/^\.+$/.test(name) ? name : ''; }
 class Library {
   constructor(root) { this.root = root; this.file = path.join(root, VAULT_DIR, 'library.json'); this.data = null; this.diskDigest = null; this.lastBackupAt = 0; }
+  // The vault's name as shown: the one it was given (data.name, kept in library.json and so with the vault wherever it
+  // goes), else its folder's. The folder itself is never renamed for it.
+  get name() { return vaultName(this.data?.name) || path.basename(this.root); }
+  // An empty name goes back to the folder's.
+  async rename(name) {
+    const next = vaultName(name); if (String(name ?? '').trim() && !next) throw Error(tr('저장소 이름에 쓸 수 없는 문자가 있습니다.'));
+    await this.transaction(() => { if (next) this.data.name = next; else delete this.data.name; }); return this.name;
+  }
   // The vault in a folder as it is, read only: nothing is taken over, scanned, saved or backed up. A folder that is not a
   // vault yet gives an empty one (fresh), with the number of PDFs in it (loosePdfs: opening it would list them). A vault
   // of a later app or a damaged one is refused as opening it would be.
@@ -293,6 +303,7 @@ class Library {
     // holds a parent loop. Break it where it closes so walks up the tree end.
     for(const c of data.collections){const seen=new Set([c?.id]);for(let at=c?.parentId;at;at=data.collections.find(p=>p?.id===at)?.parentId){if(seen.has(at)){delete c.parentId;break;}seen.add(at);}}
     // A colour this version cannot read (from a newer one) is kept and shown without colour.
+    if(data.name!==undefined&&typeof data.name!=='string')throw damaged(tr('지원하지 않는 저장소 형식입니다.'));
     if(data.tagColors!==undefined&&(!data.tagColors||typeof data.tagColors!=='object'||Array.isArray(data.tagColors)||Object.values(data.tagColors).some(c=>typeof c!=='string')))throw damaged(tr('태그 색 형식을 확인하세요.'));
     if(data.savedSearches!==undefined&&(!Array.isArray(data.savedSearches)||data.savedSearches.some(s=>!s||typeof s.id!=='string'||typeof s.name!=='string')))throw damaged(tr('저장 검색 형식을 확인하세요.'));
     // Sets, not nested scans: a vault can hold thousands of papers and annotations.
@@ -486,8 +497,12 @@ class Library {
     const directory=await this.backupDirectory(),id=`${Date.now()}-${crypto.randomUUID()}.json`;
     const {data}=await readLibraryJson(this.file,null);
     await atomicJson(path.join(directory,id),{version:1,createdAt:new Date().toISOString(),label,data});
-    this.lastBackupAt=Date.now();const backups=await this.backups();
-    for(const old of expiredBackups(backups))await fs.rm(path.join(directory,old.id));return id;
+    this.lastBackupAt=Date.now();
+    // The old copies are cleared away behind the backup, not before it returns: telling which are this vault's reads
+    // every copy once a run (each a whole library), and opening a vault waited for that — long on a cloud drive that
+    // fetches each file as it is read. backupsTidied is the clearing under way (awaited by a test, and by the next one).
+    const before=this.backupsTidied;this.backupsTidied=(async()=>{await before;for(const old of expiredBackups(await this.backups()))await fs.rm(path.join(directory,old.id),{force:true});})().catch(()=>{/* an old copy left for the next backup to clear */});
+    return id;
   }
   // Each backup file is a whole library copy and is never rewritten, so its
   // summary is read once and kept (keyed by size and time); every save that
@@ -597,7 +612,7 @@ class Library {
       const hasTranslation = paper.attachments.some(a => !a.trashedAt && translations.has(translationFileName(paper.id, a)));
       papers.push({ ...paper,attachments, hasTranslation, original: undefined, translated: undefined, folder:path.posix.dirname(relative)==='.'?'':path.posix.dirname(relative),fileName:path.posix.basename(relative),storageKey: this.data.id, files });
     }
-    return { id: this.data.id, name: path.basename(this.root), papers,folders:this.folders,trashAttachments:this.data.papers.filter(p=>!p.trashedAt).flatMap(p=>p.attachments.filter(a=>a.trashedAt).map(a=>({paperId:p.id,paperTitle:p.title,id:a.id,name:a.name}))),relinkCandidates:this.relinkCandidates||[],trash:this.data.papers.filter(p=>p.trashedAt).map(p=>({id:p.id,title:p.title,trashedAt:p.trashedAt})),collections:this.data.collections,savedSearches:this.data.savedSearches||[],tagColors:this.data.tagColors||{},glossary:this.data.glossary||[],translationRules:this.data.translationRules||'',aiRules:this.data.aiRules||'',syncConflicts:this.data.syncConflicts||[],annotations:this.data.annotations, notes: this.data.notes };
+    return { id: this.data.id, name: this.name, folderName: path.basename(this.root), papers,folders:this.folders,trashAttachments:this.data.papers.filter(p=>!p.trashedAt).flatMap(p=>p.attachments.filter(a=>a.trashedAt).map(a=>({paperId:p.id,paperTitle:p.title,id:a.id,name:a.name}))),relinkCandidates:this.relinkCandidates||[],trash:this.data.papers.filter(p=>p.trashedAt).map(p=>({id:p.id,title:p.title,trashedAt:p.trashedAt})),collections:this.data.collections,savedSearches:this.data.savedSearches||[],tagColors:this.data.tagColors||{},glossary:this.data.glossary||[],translationRules:this.data.translationRules||'',aiRules:this.data.aiRules||'',syncConflicts:this.data.syncConflicts||[],annotations:this.data.annotations, notes: this.data.notes };
   }
   async importFiles(files, translatedId, targetFolder, { freeName = false } = {}) {
     return this.importPDFs(files,{paperId:translatedId,role:translatedId?'translated':'original',folder:translatedId?'translations':targetFolder,internal:Boolean(translatedId),freeName});

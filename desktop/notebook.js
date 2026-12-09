@@ -67,11 +67,13 @@ function nbRender(){
   const list=body.querySelector('.nb-pages');nbEndSpace(); // before the place is restored: the room under the last page is part of how far the list scrolls
   if(list&&keptScroll)list.scrollTop=keptScroll;if(list&&keptLeft)list.scrollLeft=keptLeft;
   for(const el of body.querySelectorAll('.nb-page'))nbBindPage(el);nbMarkFocus();
-  if(list){let queued=false;list.addEventListener('scroll',()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;nbPageNav();nbBoardsFollow();});});}nbPageNav();
+  // The place read last here (the app started again, the file opened again) once its notebook's pages are drawn.
+  if(list&&nbResume&&nbResume.key===nb.key){const resume=nbResume;nbResume=null;if(nbPlaceAt(resume.place)){nbPlace=resume.place;nbPlaceUntil=performance.now()+400;}}
+  if(list){let queued=false;list.addEventListener('scroll',()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;nbPageNav();nbBoardsFollow();nbPlaceKeep();});});if(nbPlace?.notebook!==nb.id)nbPlace=nbPlaceNow();}nbPageNav();
   // Each page is watched: the pane's width and the zoom both change a page's size, and its ink is redrawn sharp.
   nbResize.disconnect();for(const el of body.querySelectorAll('.nb-page'))nbResize.observe(el);
   // The view's own height can change without any page's (a taller window): a whiteboard's band follows it.
-  nbListResize.disconnect();if(list)nbListResize.observe(list);
+  nbListResize.disconnect();nbListWidth=-1;if(list)nbListResize.observe(list);
   requestAnimationFrame(()=>{for(const el of body.querySelectorAll('.nb-page'))nbDrawPage(el);nbLoadAssets(body);nbSelectionDraw();});
 }
 const pct=(v,total)=>(v/total*100).toFixed(3)+'%';
@@ -202,7 +204,35 @@ function nbPaint(el,strokes,after){
 }
 // Page canvases follow the pane width (split handle, window size).
 const nbResize=new ResizeObserver(entries=>{for(const e of entries)if(e.target.isConnected)nbDrawPage(e.target);nbSelectionDraw();nbPageNav();});
-const nbListResize=new ResizeObserver(()=>nbBoardsFollow());
+// The place being read in the notebook: the page under the list's top edge and how far into it (the reader's panes
+// have the same, renderer.js readingPosition). It stays through a change of the list's width (a sidebar closed, opened
+// or dragged, the window resized: the pages grow or shrink with the list, and the same scroll offset was another
+// place), and it is where the notebook opens again (library.js rememberReading). The place is the one last scrolled
+// to, not one measured between two widths.
+let nbPlace=null,nbPlaceUntil=0,nbResume=null;
+function nbPlaceNow(){
+  const list=document.querySelector('.notebook-pane .nb-pages');if(!list||!list.offsetParent||!nb.id)return null;
+  const top=list.getBoundingClientRect().top,page=[...list.querySelectorAll('.nb-page')].find(el=>el.getBoundingClientRect().bottom>top+2);if(!page)return null;
+  const box=page.getBoundingClientRect();return {notebook:nb.id,page:page.dataset.pageId,ratio:Math.max(0,Math.min(1,(top-box.top)/Math.max(1,box.height)))};
+}
+function nbPlaceAt(place){
+  const list=document.querySelector('.notebook-pane .nb-pages');if(!list||!place||place.notebook!==nb.id)return false;
+  const page=[...list.querySelectorAll('.nb-page')].find(el=>el.dataset.pageId===place.page);if(!page)return false;
+  const box=page.getBoundingClientRect(),to=list.scrollTop+box.top-list.getBoundingClientRect().top+place.ratio*box.height;
+  if(Math.abs(list.scrollTop-to)>.5)list.scrollTop=to;return true;
+}
+// A scroll that comes with a new width is the browser keeping its own anchor in the resized list, not the reader's: the
+// place is not taken from it (the resize puts the place back just after).
+function nbPlaceKeep(){const list=document.querySelector('.notebook-pane .nb-pages');if(performance.now()<nbPlaceUntil||nbResume||!list||nbListWidth>=0&&list.clientWidth!==nbListWidth)return;nbPlace=nbPlaceNow();}
+let nbListWidth=-1;
+const nbListResize=new ResizeObserver(([entry])=>{
+  nbBoardsFollow();
+  const width=entry.target.clientWidth;if(width===nbListWidth)return;const first=nbListWidth<0;nbListWidth=width;
+  if(first||!nbPlace)return;
+  // Now, and again once the pages have been drawn at the new width (their drawing takes its size a frame later).
+  const place=nbPlace,put=()=>{if(nbPlace!==place)return;nbEndSpace();nbPlaceUntil=performance.now()+400;nbPlaceAt(place);};
+  put();requestAnimationFrame(()=>{put();requestAnimationFrame(put);});
+});
 // ---- Zoom: Ctrl+wheel (or a trackpad pinch) around the pointer, Shift+wheel sideways; 50%–200%,
 // where 100% is the pane's width. Pages, boxes and ink all scale with the page width; the zoom is
 // kept on this computer. (No zoom buttons: the notebook's tool row stays as it was.)

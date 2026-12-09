@@ -4,6 +4,8 @@
   // core/i18n.js: the page's copy in the page, the module under Node (the main process sets its language).
   const i18n=()=>typeof module!=='undefined'&&module.exports?require('./i18n.js'):root.appI18n;
   const tr=(...args)=>i18n().tr(...args),trIn=(...args)=>i18n().trIn(...args);
+  // pdf-text.js: the marks a text carries and their repair (the page's copy in the page, the module under Node).
+  const {GRAPHIC_MARK,graphicToken,escapeHtml,splitPoints,scriptTokens,plainScripts,richHtml,scriptCut,repairMath,repairGlyphs}=typeof module!=='undefined'&&module.exports?require('./pdf-text.js'):root.appPdfText;
   // Extracted font sizes already use CSS pixels (PDF points * 96 / 72).
   // Translate at source size minus 1pt; never shrink further to fit a box.
   const typography={
@@ -132,8 +134,106 @@
   // A placeholder for math drawn as graphics inside a sentence: the page
   // number (as extractPage numbers pages, from 1) and the box in page units,
   // ⟦g:page:x:y:width:height⟧.
-  const GRAPHIC=/⟦g:(\d+):(\d+):(\d+):(\d+):(\d+)⟧/g;
-  function graphicToken(page,x,y,width,height){return '⟦g:'+[page,x,y,width,height].map(v=>Math.max(0,Math.round(v))).join(':')+'⟧';}
+  const GRAPHIC=new RegExp(GRAPHIC_MARK.replace(/\\d\+/g,'(\\d+)'),'g');
+  // ---- How a translated paragraph is set, for the screen (pdf-view.js) and for the saved PDF (pdf-print.cjs) alike.
+  // The saved PDF is made in a window of its own: this file and pdf-text.js are run there as they are (pdf-print.cjs
+  // printScript), so what is here is the one setting of both. Each function is given the document it writes in.
+  // The marks a list item may open with (a line that starts with one is an item): the one list of them.
+  const BULLET_GLYPHS='•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔',BULLET_ITEM=new RegExp('^\\s*(['+BULLET_GLYPHS+'])\\s+');
+  // Every pattern that reads those marks, made from the one list (@ stands for it).
+  // The dashes a slide's second-level item opens with (textLines: dashed), the one list of them too (# stands for it).
+  const DASH_GLYPHS='‒–—―';
+  const bulletRe=(source,flags)=>new RegExp(source.replace(/@/g,BULLET_GLYPHS).replace(/#/g,DASH_GLYPHS),flags);
+  const DASH_ALONE=bulletRe(String.raw`^\s*[#]\s*$`),DASH_TAKEN=bulletRe(String.raw`^\s*([#])\s`);
+  const MARK_ALONE=bulletRe(String.raw`^(?:[@–—-]|\(?\d{1,3}[.)]|\[\d{1,3}\]|[a-zA-Z][.)])$`);
+  const LIST_MARK_ALONE=bulletRe(String.raw`^\s*(?:\[\d{1,3}\]|\d{1,3}\.|[@])\s*$`);
+  const BULLET_ALONE=bulletRe(String.raw`^\s*[@]\s*$`);
+  const BULLET_OPENS=bulletRe(String.raw`^\s*[@]\s`);
+  const LIST_MARK_TEXT=bulletRe(String.raw`^\s*(?:\[\d{1,3}\]|\d{1,3}\.|[@])\s+\S`);
+  const BULLET_TEXT=bulletRe(String.raw`^\s*[@]\s+\S`);
+  const BULLET_FIRST=bulletRe(String.raw`^[@]\s`);
+  const BULLET_TAKEN=bulletRe(String.raw`^\s*([@])\s`);
+  const GIVEN_BULLET=bulletRe(String.raw`^(\s*)(?:[@∙·⋅◉◆◇★☆✓✔→]|[-#*](?=\s))\s*`);
+  // Text with its marks into a node: <sub> <sup> <b> <tt> <i> as elements (pdf-text.js scriptTokens: three deep at
+  // most; a tag that closes nothing is dropped, one never closed runs to the end, any other markup-like text stays
+  // text), and a drawing's marker (⟦g:…⟧) as what graphic(spec) gives for it.
+  const GRAPHIC_SPLIT=new RegExp('('+GRAPHIC_MARK+')'),GRAPHIC_ONE=/^⟦g:([\d:]+)⟧$/;
+  function richInto(document,node,text,graphic){
+    for(const part of String(text??'').split(GRAPHIC_SPLIT)){
+      const marker=GRAPHIC_ONE.exec(part);
+      if(marker){const made=graphic?graphic(marker[1]):null;if(made)node.append(made);continue;}
+      for(const token of scriptTokens(part)){
+        let target=node;for(const tag of token.tags){const made=document.createElement(tag);target.append(made);target=made;}
+        target.append(token.text);
+      }
+    }
+  }
+  // A list (list: the block's bullet and items) into a node: each line that opens with a bullet is an item, its
+  // bullet in a box as wide as its hanging indent; a line without one goes on from where the item above starts. An
+  // item stands at its source place when the list's items match the lines (list.items). False when no line is an item.
+  function listInto(document,node,text,list,rich){
+    const lines=String(text??'').split('\n').filter(line=>line.trim());
+    if(!list||!lines.some(line=>BULLET_ITEM.test(line)))return false;
+    const spec=Array.isArray(list.items)&&list.items.length===lines.length&&list.items.every((t,i)=>Boolean(t.bullet)===BULLET_ITEM.test(lines[i]))?list.items:null,own=list.hang>0?list.hang:(Number(list.size)||12)*1.4;
+    const box=document.createElement('span');box.className='tl-list';node.replaceChildren(box);
+    let inner=0;
+    lines.forEach((line,i)=>{
+      const entry=document.createElement('span'),mark=BULLET_ITEM.exec(line),at=spec?.[i],hang=at?.hang>0?at.hang:own,dx=at?Math.max(0,Number(at.dx)||0):mark?0:inner;
+      entry.className='tl-item';entry.style.marginLeft=dx+'px';if(i&&at?.gap>0)entry.style.marginTop=Number(at.gap)+'px';
+      if(mark){const bullet=document.createElement('span');bullet.className='tl-bullet';bullet.style.width=hang+'px';bullet.textContent=mark[1];entry.style.paddingLeft=hang+'px';entry.style.textIndent=-hang+'px';entry.append(bullet);rich(entry,line.slice(mark[0].length));inner=dx+hang;}
+      else rich(entry,line.trim());
+      box.append(entry);
+    });
+    return true;
+  }
+  // A translation into its box: a list as a list; else its text, with what the source set in bold at its head (a
+  // field's label, a caption's title: match, from emphasis()) in bold again.
+  function translationInto(document,node,text,match,list,rich){
+    node.replaceChildren();
+    if(list&&listInto(document,node,text,list,rich))return;
+    if(!match){rich(node,text||'');return;}
+    const strong=document.createElement('strong');rich(strong,match[0]);node.append(strong);rich(node,match[1]);
+  }
+  // Which pixels of the page's picture a drawing's marker shows: {x0,y0,x1,y1} (inclusive), or null where it holds
+  // no ink. pixels: the page's picture ({data,width,height}); box: the marker's box in page units; k: pixels to a
+  // page unit; sample: backgroundSample. Above and below its box the drawing goes on with its own strokes (ink joined
+  // to the ink at the box's edge: a descender, a thin stroke OCR's box left out), then over blank bands of up to a
+  // quarter of its height (a fraction's parts). It stops before ink that also stands beside the box (within its
+  // height) without being joined to the line's own letters there: a line of text passing over or under, or a frame's
+  // rule (ink that fills seven tenths of the room beside the box in one row, though joined to the frame's side). Lines
+  // set tight leave no blank band ("[0, 1]," under "nn.Sigmoid(): every" came with the ends of those letters). Its own
+  // strokes stop there too where they run out of the box sideways (a frame's corner in the box, followed round). The
+  // drawing is then cut to its ink, two pixels around.
+  function graphicCrop(pixels,box,k,sample){
+    const {x,y,width,height}=box;
+    const left=Math.max(0,Math.floor(x*k)),right=Math.min(pixels.width,Math.ceil((x+width)*k)),top=Math.max(0,Math.floor((y-height*.6)*k)),bottom=Math.min(pixels.height,Math.ceil((y+height*1.6)*k));
+    if(right<=left||bottom<=top)return null;
+    const back=sample(pixels,{x:left,y:Math.floor(y*k),width:right-left,height:Math.ceil(height*k)}).color.match(/\d+/g).map(Number);
+    const inked=(px,py)=>{const i=(py*pixels.width+px)*4;return pixels.data[i+3]>200&&Math.abs(pixels.data[i]-back[0])+Math.abs(pixels.data[i+1]-back[1])+Math.abs(pixels.data[i+2]-back[2])>60;};
+    const rowInk=py=>{for(let px=left;px<right;px++)if(inked(px,py))return true;return false;},gap=Math.max(2,Math.round(height*k*.25)),reach=Math.round(height*k);
+    const sides=[];for(let px=Math.max(0,left-reach);px<left-2;px++)sides.push(px);for(let px=right+2;px<Math.min(pixels.width,right+reach);px++)sides.push(px);
+    // The ink of a row joined to the row before it: the pixels next to that row's, and the runs of ink they stand in.
+    const joined=(columns,py,before)=>{const out=new Set();let run=[],hit=false;const end=()=>{if(hit)for(const px of run)out.add(px);run=[];hit=false;};
+      columns.forEach((px,i)=>{if(i&&px!==columns[i-1]+1)end();if(!inked(px,py)){end();return;}run.push(px);if(before.has(px)||before.has(px-1)||before.has(px+1))hit=true;});end();return out;};
+    const own=[];for(let px=left;px<right;px++)own.push(px);
+    const passing=line=>!line.size||line.size>sides.length*.7;
+    const grow=(edge,step,end)=>{
+      let mine=new Set(own.filter(px=>inked(px,edge))),line=new Set(sides.filter(px=>inked(px,edge))),py=edge+step,at=edge;
+      for(;py!==end&&mine.size;py+=step){mine=joined(own,py,mine);if(!mine.size)break;line=joined(sides,py,line);if((mine.has(left)||mine.has(right-1))&&passing(line)&&sides.some(px=>inked(px,py)))return at;at=py;}
+      let kept=at;
+      for(let blank=0;py!==end;py+=step){
+        const beside=sides.some(px=>inked(px,py)),ink=rowInk(py);line=joined(sides,py,line);
+        if(beside&&passing(line)&&ink)return kept;
+        if(ink){at=py;blank=0;}else{kept=at;if(++blank>gap)break;}
+      }
+      return at;
+    };
+    const boxTop=Math.max(top,Math.floor(y*k)),boxBottom=Math.min(bottom-1,Math.ceil((y+height)*k)),from=grow(boxTop,-1,top-1),to=grow(boxBottom,1,bottom);
+    let x0=right,x1=left,y0=bottom,y1=top;
+    for(let py=from;py<=to;py++)for(let px=left;px<right;px++)if(inked(px,py)){if(px<x0)x0=px;if(px>x1)x1=px;if(py<y0)y0=py;if(py>y1)y1=py;}
+    if(x1<x0||y1<y0)return null;
+    return {x0:Math.max(left,x0-2),x1:Math.min(right-1,x1+2),y0:Math.max(from,y0-2),y1:Math.min(to,y1+2)};
+  }
   function graphicSpans(text){return [...String(text).matchAll(GRAPHIC)].map(m=>({index:m.index,text:m[0],page:Number(m[1]),x:Number(m[2]),y:Number(m[3]),width:Number(m[4]),height:Number(m[5])}));}
   // Inline $…$ as TeX and Pandoc read it: the opening $ is not followed by a space and the closing one does not follow
   // a space nor come before a digit. One that begins with a digit is a formula ($10^{-3}$, $2n+1$) unless it holds
@@ -160,7 +260,6 @@
   // Subscripts and superscripts travel as <sub>…</sub> / <sup>…</sup> in
   // the `rich` source text and in translations. Only these exact tags are
   // markup; any other "<" is text. Unbalanced tags are dropped or closed.
-  const {escapeHtml,splitPoints,scriptTokens,plainScripts,richHtml,scriptCut,repairMath,repairGlyphs}=typeof module!=='undefined'&&module.exports?require('./pdf-text.js'):root.appPdfText;
   // Translations made from unrepaired text copied the same artifacts.
   function repairPages(pages){
     if(!Array.isArray(pages))return pages;
@@ -1105,7 +1204,7 @@
       const size=Math.max(l.fontSize,run.fontSize),[left,right]=run.x>=l.x+l.width-1.5?[l,run]:l.x>=run.x+run.width-1.5?[run,l]:[null,null];
       if(!left||left.mono||right.mono||right.x-(left.x+left.width)<size*.55)return false;
       const words=piece=>String(piece.parts?piece.parts.map(p=>p.text).join(' '):piece.text).trim(),before=words(left),after=words(right);
-      if(!/\p{L}{2}/u.test(before)||before.split(/\s+/).length>3||before.length>24||/:$/.test(before)||/^(?:[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔–—-]|\(?\d{1,3}[.)]|\[\d{1,3}\]|[a-zA-Z][.)])$/.test(before))return false;
+      if(!/\p{L}{2}/u.test(before)||before.split(/\s+/).length>3||before.length>24||/:$/.test(before)||MARK_ALONE.test(before))return false;
       if(after.split(/\s+/).length>3||after.length>24)return false;
       return columnEdge(left,right);
     };
@@ -1130,17 +1229,17 @@
     // A reference number set in its own column ("12." right-aligned before
     // the entry text) belongs to the entry on its baseline.
     // A bullet ("•") set apart from its item text is a list marker too.
-    const marker=l=>/^\s*(?:\[\d{1,3}\]|\d{1,3}\.|[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔])\s*$/.test(l.parts.map(p=>p.text).join(''));
+    const marker=l=>LIST_MARK_ALONE.test(l.parts.map(p=>p.text).join(''));
     // A dash set apart before its text is a slide's second-level mark ("– Pair of input features and labels" under
     // "• Data: (x, y)") where nothing stands within three ems left of it on its line (a table's "–" cell has its row's
     // cells there) and the page has a bullet, or another such dash at its left edge. Unjoined, the dash went to the
     // end of the paragraph above and its text stood as a paragraph of its own.
-    const glyphMarker=l=>/^\s*[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔]\s*$/.test(l.parts.map(p=>p.text).join('')),dashOnly=l=>l.parts.length===1&&/^\s*[‒–—―]\s*$/.test(l.parts[0].text);
+    const glyphMarker=l=>BULLET_ALONE.test(l.parts.map(p=>p.text).join('')),dashOnly=l=>l.parts.length===1&&DASH_ALONE.test(l.parts[0].text);
     // The dash may already be on its text's line (a gap under 0.8 em): then its first piece is the dash alone, 0.4 em
     // or more before a letter.
     // A number may open the item ("‒ 28 x 28 pixels") on a page with bullets; a table's "– / 87.0" opens with a sign.
-    const bulleted=lines.some(l=>glyphMarker(l)||/^\s*[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔]\s/.test([...l.parts].sort((a,b)=>a.x-b.x).map(p=>p.text).join(''))),dashText=t=>/^\s*[\p{L}(“"']/u.test(t)||/^\s*\d/.test(t)&&bulleted;
-    const dashFirst=l=>{if(l.parts.length<2)return false;const [a,b]=[...l.parts].sort((p,q)=>p.x-q.x);return /^\s*[‒–—―]\s*$/.test(a.text)&&b.x-a.x-a.width>=l.fontSize*.4&&dashText(b.text);};
+    const bulleted=lines.some(l=>glyphMarker(l)||BULLET_OPENS.test([...l.parts].sort((a,b)=>a.x-b.x).map(p=>p.text).join(''))),dashText=t=>/^\s*[\p{L}(“"']/u.test(t)||/^\s*\d/.test(t)&&bulleted;
+    const dashFirst=l=>{if(l.parts.length<2)return false;const [a,b]=[...l.parts].sort((p,q)=>p.x-q.x);return DASH_ALONE.test(a.text)&&b.x-a.x-a.width>=l.fontSize*.4&&dashText(b.text);};
     const dashCandidates=lines.filter(l=>(dashOnly(l)||dashFirst(l))&&!lines.some(o=>o!==l&&Math.abs(o.baseline-l.baseline)<Math.max(o.fontSize,l.fontSize)*.3&&o.x+o.width<=l.x+1&&l.x-o.x-o.width<=l.fontSize*3));
     const dashes=new Set(dashCandidates.filter(l=>bulleted||dashCandidates.some(o=>o!==l&&Math.abs(o.x-l.x)<=l.fontSize*.3)));
     for(const l of [...dashes])if(!dashOnly(l)){l.dashed=true;dashes.delete(l);}
@@ -1327,7 +1426,7 @@
       // after its end ("Qa = " | "gXh2") follows the end, not the start.
       const last=parts.reduce((a,b)=>b.x+b.width>a.x+a.width?b:a);
       // A list item's bullet and where its text starts after it (the item's hanging indent).
-      const bulletGap=parts.length>1&&/^\s*[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔]\s*$/.test(parts[0].text)?parts[1].x-parts[0].x:0;
+      const bulletGap=parts.length>1&&BULLET_ALONE.test(parts[0].text)?parts[1].x-parts[0].x:0;
       return {...line,...(bulletGap>0?{bulletGap}:{}),endBaseline:last.baseline,bold:share(parts,'bold')>.6,heavy:share(parts,'heavy')>.8,serif:share(parts,'serif')>.5,startsBold:Boolean(parts[0].bold||parts[0].heavy),boldPrefix:Math.min(boldPrefix,text.length),text,...(rich!==text?{rich}:{}),...(faces.some(s=>s.strong||s.mono||s.italic)?{faces}:{})};
     });
   }
@@ -1366,11 +1465,11 @@
   }
   // In a list whose first item starts with a marker ("1.", "[12]", "•"), each
   // marker line at the item margin starts a new entry (reference lists).
-  const listMarker=/^\s*(?:\[\d{1,3}\]|\d{1,3}\.|[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔])\s+\S/;
+  const listMarker=LIST_MARK_TEXT;
   // A bullet glyph opens an item wherever it stands: under a line without one (a sentence going on
   // after a displayed quotation), or set further in than the item above (a slide's second level).
   // A number may be a year at the head of a wrapped line; a glyph is never that.
-  const bulletLine=/^\s*[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔]\s+\S/;
+  const bulletLine=BULLET_TEXT;
   function listItemStart(b,line){
     const first=b.lines?.[0];
     if(first?.numbered&&line.numbered)return line.x<=first.x+line.fontSize*.5;
@@ -1430,7 +1529,7 @@
     // ragged: a short item's few Korean words, justified, stand far apart.
     // A second-level item (textLines: dashed) keeps its dash and stands at its own left edge.
     if(lines[0].dashed){style.dashed=true;style.align='start';}
-    if(/^\s*[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔]\s/.test(String(lines[0].text))){style.bullet=true;style.align='start';if(!style.hang){const gap=lines[0].bulletGap||0;style.hang=gap>=size*.6&&gap<=size*4?gap:size*1.4;}delete style.indent;}
+    if(BULLET_OPENS.test(String(lines[0].text))){style.bullet=true;style.align='start';if(!style.hang){const gap=lines[0].bulletGap||0;style.hang=gap>=size*.6&&gap<=size*4?gap:size*1.4;}delete style.indent;}
     // A bold caption title ("Fig 2. Estimated growth curves.") stays bold.
     const caption=/^(?:fig(?:ure)?\.?|table)\s*[A-Z]?\d+[a-z]?[.:]?/i.exec(String(lines[0].text).trim());
     if(caption&&lines[0].startsBold)style.label=(lines[0].boldPrefix||0)>caption[0].length+3?'caption-sentence':'caption-prefix';
@@ -1443,7 +1542,7 @@
   // bold whole and stood apart from its second line. A bulleted item is an item, whatever its size or face.
   function headingLine(line,median,body=median,prose=null){
     const text=String(line.text).trim();
-    if(/^[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔]\s/.test(text))return false;
+    if(BULLET_FIRST.test(text))return false;
     // A bullet or a dash alone (a slide's "•" kept as PDF text over a picture) heads nothing.
     return !formulaOnly(line)&&text.length<240&&/[\p{L}\p{N}]/u.test(text)&&(
       // By size a heading is larger than most lines and than the body text:
@@ -2156,10 +2255,10 @@
   // the mark is drawn from the translation's first character: items of one list then stood with marks of two sizes,
   // or one without. Each line of the translation that opens with a mark takes the source's; an item whose
   // translation has none gets it. Screen and saved PDF read the same translation (markSame runs for both).
-  const ITEM_MARK=/^\s*([•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔])\s/,GIVEN_MARK=/^(\s*)(?:[•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔∙·⋅◉◆◇★☆✓✔→]|[-‒–—―*](?=\s))\s*/;
+  const ITEM_MARK=BULLET_TAKEN,GIVEN_MARK=GIVEN_BULLET;
   function sourceMark(b){
     // A second-level item's dash (dashed) is kept the same way: the model often leaves it out.
-    const mark=(b.bullet||b.dashed)&&!b.sourceOnly&&typeof b.translation==='string'&&b.translation.trim()?(b.bullet?ITEM_MARK:/^\s*([‒–—―])\s/).exec(String(b.text))?.[1]:null;if(!mark)return b;
+    const mark=(b.bullet||b.dashed)&&!b.sourceOnly&&typeof b.translation==='string'&&b.translation.trim()?(b.bullet?ITEM_MARK:DASH_TAKEN).exec(String(b.text))?.[1]:null;if(!mark)return b;
     const lines=b.translation.split('\n');let marked=false;
     const out=lines.map(line=>{if(!GIVEN_MARK.test(line))return line;marked=true;return line.replace(GIVEN_MARK,(m,lead)=>lead+mark+' ');});
     if(!marked&&!(b.items?.length>1)){const first=out.findIndex(line=>line.trim());if(first>=0)out[first]=mark+' '+out[first].trim();}
@@ -2432,6 +2531,6 @@
       return language?trIn(language,'번역 응답을 확인하지 못한 문단입니다({reason}). 이 페이지를 다시 번역하세요.',{reason}):tr('번역 응답을 확인하지 못한 문단입니다({reason}). 이 페이지를 다시 번역하세요.',{reason});}
     return t;
   }
-  const api={sourceMark,SIBLING_FIT,fitGroups,markInk,textInk,warningText,collisionHoles,holeFloats,holeClip,bibliographyEntry,ocrRuns,ocrGaps,ocrStrip,ocrTails,ocrTail,GRAPHIC,graphicToken,graphicSpans,TAIL_FIT,HARD_FIT,tableCellIds,escapeHtml,splitPoints,scriptTokens,plainScripts,richHtml,scriptCut,repairMath,hangingLine,listItemStart,paragraphStart,runInHeading,repairPages,repairGlyphs,markSame,sameAsSource,maskPads,settleMasks,citationIndex,citationsIn,resolveCitation,figureTop,MIN_FIT_LINE,emphasis,flowChains,splitShares,applyFlow,figureLabelIds,mathDense,sentenceLine,lightMath,MIN_FIT,fitScale,paragraphStyle,fieldLabel,mathSpans,publisherMark,sectionHeading,structureTranslationPages,translationFontSize,expandLayoutBlocks,backgroundColor,backgroundSample,formulaLike,layoutBlocks,columnGutters,textLines,paragraphs,reconcilePage,sectionDocument,sourceKey,layoutCollisions,normalizeParagraph,formulaOnly,typography,typographyRole,pageTypography,typographyCss};
+  const api={sourceMark,SIBLING_FIT,fitGroups,markInk,textInk,warningText,collisionHoles,holeFloats,holeClip,BULLET_GLYPHS,richInto,listInto,translationInto,graphicCrop,bibliographyEntry,ocrRuns,ocrGaps,ocrStrip,ocrTails,ocrTail,GRAPHIC,graphicToken,graphicSpans,TAIL_FIT,HARD_FIT,tableCellIds,escapeHtml,splitPoints,scriptTokens,plainScripts,richHtml,scriptCut,repairMath,hangingLine,listItemStart,paragraphStart,runInHeading,repairPages,repairGlyphs,markSame,sameAsSource,maskPads,settleMasks,citationIndex,citationsIn,resolveCitation,figureTop,MIN_FIT_LINE,emphasis,flowChains,splitShares,applyFlow,figureLabelIds,mathDense,sentenceLine,lightMath,MIN_FIT,fitScale,paragraphStyle,fieldLabel,mathSpans,publisherMark,sectionHeading,structureTranslationPages,translationFontSize,expandLayoutBlocks,backgroundColor,backgroundSample,formulaLike,layoutBlocks,columnGutters,textLines,paragraphs,reconcilePage,sectionDocument,sourceKey,layoutCollisions,normalizeParagraph,formulaOnly,typography,typographyRole,pageTypography,typographyCss};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.appPdfLayout=api;
 })(globalThis);

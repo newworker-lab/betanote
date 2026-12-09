@@ -89,6 +89,9 @@ jobs:
   # is, without the macOS files.
   mac:
     needs: release
+    # As in mac.yml: a tag builds the macOS apps only in a public repository (a macOS minute counts ten times against
+    # a private one's minutes); the release is then made without them. Started by hand it builds anywhere.
+    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
     runs-on: macos-15
     timeout-minutes: 40
     steps:

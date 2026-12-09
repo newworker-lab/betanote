@@ -44,8 +44,11 @@
 .note-box:hover .note-grip::before{opacity:0}
 .note-box:hover .note-grip .icon{opacity:1}
 /* The wide editor: resizable, toolbar on top, Markdown on the left and its rendering on the right. */
-.note-editor-dialog{width:min(1100px,94vw);height:min(760px,90vh);max-width:98vw;max-height:96vh;resize:both;overflow:hidden}
-.note-editor-dialog .dialog-inner{height:100%;display:flex;flex-direction:column;box-sizing:border-box}
+/* Every large dialog (app.js sizedDialog): as tall as reads well, resizable from its corner, its inside one column that
+   fills it. Each kind says only how wide it opens. */
+.sized-dialog{width:min(900px,94vw);height:min(760px,90vh);max-width:98vw;max-height:96vh;resize:both;overflow:hidden}
+.sized-dialog .dialog-inner{height:100%;display:flex;flex-direction:column;box-sizing:border-box}
+.note-editor-dialog{width:min(1100px,94vw)}
 .md-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:4px;border:1px solid var(--line);border-radius:10px;background:var(--soft)}
 .md-tool{display:inline-grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--ink);cursor:pointer}
 .md-tool:hover{background:var(--hover)}
@@ -88,7 +91,7 @@ body.dark .md mark{background:#6b5a12}
 .memo-title:hover{border-bottom-color:var(--line)}
 .memo-title:focus{outline:none;border-bottom-color:var(--accent)}
 .memo-card-head strong.untitled{color:var(--muted);font-weight:600}
-.editor-title{display:block;flex:none;height:auto;min-height:0;width:100%;margin:0 0 8px;font-size:18px;padding:4px 2px}
+.dialog-head h2.dialog-title-edit{flex:1;min-width:0;margin-right:8px}.dialog-head .editor-title{margin:0;padding:2px 0;font:inherit;letter-spacing:inherit;text-overflow:ellipsis}.dialog-head .editor-title::placeholder{color:var(--ink);opacity:1}.dialog-head .editor-title:focus::placeholder{color:var(--muted)}.note-window>.editor-title::placeholder{color:var(--ink);opacity:1}.note-window>.editor-title:focus::placeholder{color:var(--muted)}.editor-title{display:block;flex:none;height:auto;min-height:0;width:100%;margin:0 0 8px;font-size:18px;padding:4px 2px}
 .memo-source{display:inline-flex;align-items:center;gap:2px;flex:none;height:22px;padding:0 5px;border:0;border-radius:6px;background:var(--pale);color:var(--accent);cursor:pointer}
 span.memo-source{cursor:default}
 .memo-source svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -110,6 +113,10 @@ span.memo-source{cursor:default}
 .md-live .cm-line{padding:0}
 .md-live .cm-selectionBackground,.md-live .cm-focused .cm-selectionBackground{background:color-mix(in srgb,var(--accent) 22%,transparent)!important}
 .md-live .cm-cursor{border-left-color:var(--ink)}
+.md-live .cm-rule-line{padding-top:.5em;padding-bottom:.5em}.md-live .cm-rule{display:block;height:0;border-top:1px solid var(--line)}
+.md-live .cm-rule-source-line{color:var(--muted)}
+.md-live .cm-line.cm-quote{margin-left:2px;padding-left:12px;border-left:3px solid var(--line);color:var(--muted)}
+.md-live .cm-link{color:var(--accent);text-decoration:underline;text-underline-offset:2px;cursor:text}.md-live .cm-link-source{color:var(--muted)}
 .md-live .cm-h1{font-size:1.45em;font-weight:700}.md-live .cm-h2{font-size:1.25em;font-weight:700}.md-live .cm-h3{font-size:1.1em;font-weight:700}
 /* A list line hangs: its marker takes --li-mark (a bullet about 1em, as in the reading view), the wrapped lines start under
    the item's first letter. The source marker (cursor on the line) takes at least the same room, right-aligned, so it sits
@@ -156,14 +163,14 @@ body.large .note-box .field-live .cm-editor{font-size:15px}
 .note-ai{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:8px;background:var(--surface);max-height:45%;overflow:auto;flex-shrink:0}
 .note-ai-head{display:flex;align-items:center;gap:10px}.note-ai-head .memo-ai-mode{margin:0;flex-shrink:0}.note-ai-head .memo-ai-hint{flex:1;margin:0}
 .note-ai .model-pair{margin:6px 0 0}.note-ai-actions{display:flex;justify-content:flex-end;gap:6px;margin-top:6px}
-.md-toolbar .md-ai{color:var(--accent)}.md-toolbar .md-ai.active{background:var(--hover)}
+.md-toolbar .md-ai{color:var(--accent)}/* The AI buttons carry their name: the sparkle alone was not read as AI. In a toolbar it says what it does; in a card's head it stays the icon alone, where the name stood out too much. */.ai-pill{display:inline-flex!important;align-items:center;gap:4px;width:auto!important;white-space:nowrap;font-weight:700;border-radius:999px!important;background:var(--pale)}.ai-pill .ai-label{font-size:11px;line-height:1}.md-toolbar .ai-pill{height:28px;padding:0 10px 0 7px;margin:0 2px}.md-toolbar .ai-pill .ai-label{font-size:12px}.ai-pill:hover,.md-toolbar .md-ai.ai-pill.active{background:color-mix(in srgb,var(--accent) 18%,var(--surface))}.md-toolbar .md-ai.active{background:var(--hover)}
 .rules-images{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0 4px}.rules-image-list{display:contents}
 .rules-image{position:relative;margin:0;width:72px;height:72px;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--surface)}.rules-image img{width:100%;height:100%;object-fit:cover}
 .rules-image [data-rules-image-remove]{position:absolute;top:2px;right:2px;width:20px;height:20px;padding:0;border-radius:50%;background:var(--surface);box-shadow:0 1px 3px #0003;line-height:1}
 /* An open memo's head: the title shrinks first, then the icons wrap below it instead of spilling past the card. */
-.memo-card.open .memo-card-head{flex-wrap:wrap;row-gap:2px}
-.memo-card.open .memo-card-head .memo-title{flex:1 1 80px}
-.memo-card.open .memo-card-head .memo-actions{flex-wrap:wrap;justify-content:flex-end;margin-left:auto;max-width:100%}
+.memo-card.open .memo-card-head{flex-wrap:nowrap}
+.memo-card.open .memo-card-head .memo-title{flex:1 1 0;min-width:36px;text-overflow:ellipsis}
+.memo-card.open .memo-card-head .memo-actions{flex:none;margin-left:auto}
 /* The question box: attached pictures on top, the text, then attach (+) on the left and send on the right. */
 .note-ai-composer{margin:8px 0 6px;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:6px 8px}
 .note-ai-composer:focus-within{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}
@@ -212,7 +219,7 @@ body.large .note-box .field-live .cm-editor{font-size:15px}
 .insight-panel .insight-actions{flex-wrap:wrap}.insight-panel .insight-actions .insight-under{margin-left:auto;min-width:0;max-width:100%}.insight-panel .insight-actions .model-chip-row{margin:0}
 /* The AI tab: the conversation, the newest at the bottom above the box, which stays at the panel's foot. */
 .insight-chat{display:flex;flex-direction:column;gap:8px;margin-top:8px}
-.chat-head{display:flex;align-items:flex-start;gap:6px}.chat-title{flex:1;min-width:0;font-size:13px;line-height:1.4;overflow-wrap:anywhere;padding-top:5px}
+.chat-head{display:flex;align-items:flex-start;gap:6px}.chat-title{flex:1;min-width:0;font-size:13px;line-height:1.4;overflow-wrap:anywhere;padding-top:5px}input.chat-title{padding:4px 0;text-overflow:ellipsis}input.chat-title::placeholder,.insight-card .memo-title::placeholder{color:var(--ink);opacity:1}
 .chat-tools{display:flex;align-items:center;gap:0;flex:none}.chat-tools .row-more:disabled{opacity:.35;cursor:default}.chat-tools .insight-info{margin-left:2px}
 .chat-threads{display:flex;flex-direction:column;gap:1px;max-height:260px;overflow:auto;padding:4px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
 .chat-thread-item{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;padding:6px 8px;border:0;border-radius:6px;background:transparent;color:var(--ink);font-size:12px;text-align:left;cursor:pointer}
@@ -228,7 +235,7 @@ body.large .note-box .field-live .cm-editor{font-size:15px}
 .chat-turn.pending .chat-a{color:var(--muted)}
 /* Math in an answer (LaTeX drawn by KaTeX) stays whole; a wide displayed equation scrolls inside the answer. */
 .claim-text .katex{overflow-wrap:normal;white-space:nowrap}.claim-text .katex-display{margin:4px 0;overflow-x:auto;overflow-y:hidden}
-.chat-empty{margin:4px 0;color:var(--muted);font-size:12px;line-height:1.6}
+.chat-empty{margin:4px 0;color:var(--muted);font-size:12px;line-height:1.6}.chat-note{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .chat-compose .insight-ask.note-ai-composer{margin:0 0 4px}
 /* The question box stays at the panel's foot. Held at bottom:0 it stopped the panel's padding short of the edge, and the
    answers showed through that strip under the box and its model chip: it goes down over the padding (its own padding
@@ -238,8 +245,6 @@ body.large .note-box .field-live .cm-editor{font-size:15px}
 .claim-source{font-size:12px;color:var(--muted)}
 .insight-q{white-space:pre-wrap}
 /* ⤢ 넓게 쓰기: the same composer and chip in a dialog that can be resized like the wide editor. */
-.insight-question-dialog{width:min(900px,94vw);height:min(760px,90vh);max-width:98vw;max-height:96vh;resize:both;overflow:hidden}
-.insight-question-dialog .dialog-inner{height:100%;display:flex;flex-direction:column;box-sizing:border-box}
 .insight-question-wide{flex:1;min-height:0;display:flex;flex-direction:column;gap:4px}
 .insight-question-wide .note-ai-composer{flex:1;min-height:0;display:flex;flex-direction:column;margin:0}
 #insight-question-wide{flex:1;min-height:0;font-size:14px;line-height:1.7;padding:8px 6px}
@@ -255,7 +260,7 @@ body.large .note-box .field-live .cm-editor{font-size:15px}
 .insight-chat-wide [data-chat-wide]{display:none}
 /* The conversation in a window of its own (새 창에서 보기): the same view filling the window; a word for the window over its box. */
 .chat-window .chat-window-view{flex:1;min-height:0}
-.dialog-head-tool{display:grid;place-items:center;width:30px;height:30px;margin:0 4px 0 auto;padding:0;border:0;border-radius:5px;background:none;color:var(--muted);cursor:pointer}.dialog-head-tool:hover{background:var(--hover);color:var(--ink)}.dialog-head-tool .icon,.dialog-head-tool svg{width:18px;height:18px}.chat-window-note{margin:4px 0 0;color:var(--accent)}
+/* 내보내기: the button and its menu of two. */.export-wrap{position:relative;display:inline-flex;flex:none;margin-left:auto}.export-wrap .dialog-head-tool{margin:0 2px 0 0}.export-wrap~.dialog-head-tool{margin-left:0}.export-menu{position:absolute;top:calc(100% + 4px);right:0;z-index:30;display:flex;flex-direction:column;gap:1px;min-width:190px;padding:5px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:0 8px 24px rgba(0,0,0,.14)}.export-menu[hidden]{display:none}.export-menu button{display:flex;align-items:center;gap:8px;padding:7px 9px;border:0;border-radius:6px;background:none;color:var(--ink);font-size:12.5px;text-align:left;white-space:nowrap;cursor:pointer}.export-menu button:hover,.export-menu button:focus-visible{background:var(--hover);outline:0}.export-menu small{margin-left:auto;color:var(--muted);font-size:10.5px}.export-menu .icon{width:16px;height:16px;color:var(--muted)}.export-corner{position:absolute;top:10px;right:14px;z-index:3}.note-window.with-export-corner{position:relative}.note-window.with-export-corner>.editor-title{width:calc(100% - 40px)}/* The title row's tools (새 창에서 보기, 닫기): one box, one icon size and weight, on one line. */.dialog-head-tool,.dialog-head .close{display:grid;place-items:center;flex-shrink:0;width:30px;height:30px;padding:0;border:0;border-radius:5px;background:none;color:var(--muted);font-size:0;cursor:pointer}.dialog-head-tool{margin:0 2px 0 auto}.dialog-head-tool~.close{margin-left:0}.dialog-head-tool:hover,.dialog-head .close:hover{background:var(--hover);color:var(--ink)}.dialog-head-tool .icon,.dialog-head .close .icon{width:18px;height:18px;margin:0}.dialog-head-tool svg,.dialog-head .close svg{width:18px;height:18px;stroke-width:1.6}.chat-window-note{margin:4px 0 0;color:var(--accent)}
 .chat-turn-shown{border-radius:10px;animation:chat-turn-shown 1.6s ease-out}
 @keyframes chat-turn-shown{from{background:var(--pale)}to{background:transparent}}
 .translation-rules+.model-chip-row{margin-top:2px}
@@ -277,7 +282,7 @@ body.large .note-box .field-live .cm-editor{font-size:15px}
 /* 주석 tab: the figure box and underline switches, then 모아 보기 at the right, together on one line; where the count
    beside them does not fit (a narrow side menu, English), it takes the line above (it keeps at least 96px beside them,
    wrapping by words). Each switch: the icon of what it shows and a track whose knob slides right when it is on. */
-.annot-tab .memo-head{flex-wrap:wrap;row-gap:6px}
+.annot-tab .memo-head{flex-wrap:wrap;row-gap:6px}/* The memo tab's head as the annotation tab's: in a narrow panel the count keeps its line and the order and + go under it. */.memo-tab .memo-head{flex-wrap:wrap;row-gap:6px}.memo-tab .memo-head>span:first-child{flex:1 0 auto;white-space:nowrap}.memo-head-tools{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:0 1 auto;min-width:0;max-width:100%;margin-left:auto}.memo-head-tools .memo-sort{flex:0 1 150px;min-width:0;margin-left:0}
 .annot-tab .memo-head>span:first-child{flex:1 1 96px;min-width:96px;overflow-wrap:anywhere}
 .annot-tools{display:inline-flex;align-items:center;gap:4px;flex:none;margin-left:auto}
 .annot-tools .mark-toggle{display:inline-flex;align-items:center;gap:3px;padding:2px 3px;border-radius:6px;color:var(--muted);flex:none}
@@ -297,4 +302,4 @@ body.dark .mark-switch{background:#4e5968}
 .annot-status:empty{display:none}
 .annot-status{margin:2px 0 0}
 .memo-card.annotation{border-bottom:1px solid var(--line);white-space:normal;padding:6px 10px}
-.memo-card.annotation.open{padding:8px 10px}
+.memo-card.annotation.open{padding:8px 10px;border-bottom-color:color-mix(in srgb,var(--accent) 40%,var(--line))}

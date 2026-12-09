@@ -13,6 +13,7 @@ window.addEventListener('keydown',event=>{if(event.key==='Escape'&&(event.isComp
  window.addEventListener('error',event=>tell('error',event.error||event.message));
  window.addEventListener('unhandledrejection',event=>tell('rejection',event.reason));}
 const paths={vault:'M3 4h18v5H3z M5 9v11h14V9 M10 13h4',star:'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z',panelLeft:'M3 4h18v16H3z M9 4v16',panelRight:'M3 4h18v16H3z M15 4v16',folder:'M3 6h6l2 2h10v12H3z',folderPlus:'M3 6h6l2 2h10v12H3z M12 11v6 M9 14h6',pagePlus:'M6 3h9l4 4v14H6z M15 3v4h4 M12 11v6 M9 14h6',book:'M3 4h7l2 2 2-2h7v16h-7l-2 2-2-2H3z M12 6v16',search:'M20 20l-5-5 M16 9a7 7 0 1 1-14 0 7 7 0 0 1 14 0',grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',settings:'M4 7h16 M4 17h16 M8 4v6 M16 14v6',arrow:'M5 12h14 M13 6l6 6-6 6',back:'M19 12H5 M11 6l-6 6 6 6',plus:'M12 4v16 M4 12h16',trash:'M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15',refresh:'M20 7v5h-5 M4 17v-5h5 M6 7a7 7 0 0 1 12-2l2 3 M4 16l2 3a7 7 0 0 0 12-2',download:'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5',stop:'M6 6h12v12H6z',activity:'M2 12h5l3-8 4 16 3-8h5'};
+paths.close='M6 6l12 12 M18 6L6 18';
 const icon=n=>`<span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="${paths[n]||paths.book}"/></svg></span>`;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // The open vault's papers (renderer.js applySnapshot fills it).
@@ -39,20 +40,55 @@ const logo=()=>'<div class="logo" aria-label="'+esc(appName.name)+'">'+(globalTh
 const btn=(label,action,cls='secondary')=>`<button class="${cls}" data-action="${action}">${label}</button>`;
 // ms: how long it stays; a notice of two sentences is given longer to be read.
 function toast(msg,ms){ms=typeof ms==='number'&&ms>0?ms:3200;const t=document.querySelector('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>t.classList.remove('show'),ms)}
-function modal(title,body,actions=''){dialog.innerHTML=`<div class="dialog-inner"><div class="dialog-head"><h2>${title}</h2><button class="close" data-action="close" aria-label="${tr('닫기')}">×</button></div>${body}${actions?`<div class="actions">${actions}</div>`:''}</div>`;dialog.showModal()}
+function modal(title,body,actions=''){dialog.innerHTML=`<div class="dialog-inner"><div class="dialog-head"><h2>${title}</h2><button class="close" data-action="close" title="${tr('닫기')}" aria-label="${tr('닫기')}">${icon('close')}</button></div>${body}${actions?`<div class="actions">${actions}</div>`:''}</div>`;dialog.showModal()}
+// In the file tree a file stands for its folder: the row of the folder it is in (null elsewhere). Whatever is dropped
+// on a file goes to that folder, for files brought in from outside (renderer.js) and for items dragged (library.js).
+const treeFolderRow=target=>target.closest?.('.vault-file')?.closest('.vault-folder')?.querySelector(':scope>.vault-row[data-folder-drop]')||null;
+// Whether a path lies in a folder or under it, and the folder an attachment is in: asked the same way wherever a
+// folder's contents are counted (deleting it, sending it to another vault).
+const inFolder=(folder,path)=>path===folder||String(path||'').startsWith(folder+'/');
+const attachmentFolder=a=>a.folder??String(a.path||'').split('/').slice(0,-1).join('/');
+// A large dialog the user may resize, its size kept on this computer under `key`: the wide memo editor, the AI
+// conversation's large view, 주석 모아 보기. It opens at the size kept (not under min), and only a size the user set
+// (the corner dragged) is kept: the observer also fires as the dialog is first laid out, and a window small then
+// would keep the view small in a larger one later. Closing takes the classes and the size off again.
+function sizedDialog(classes,key,min={w:420,h:280}){
+  classes=['sized-dialog',...classes];dialog.classList.add(...classes);dialog.sized={classes,key};
+  try{const size=JSON.parse(localStorage.getItem(key)||'null');if(size?.w>=min.w)dialog.style.width=Math.min(size.w,innerWidth-24)+'px';if(size?.h>=min.h)dialog.style.height=Math.min(size.h,innerHeight-24)+'px';}catch{}
+  if(dialog.sizeWatch)return;
+  dialog.addEventListener('pointerdown',()=>{dialog.sizing=true;});window.addEventListener('pointerup',()=>{dialog.sizing=false;},true);
+  dialog.sizeWatch=new ResizeObserver(()=>{if(dialog.sizing&&dialog.open&&dialog.sized)try{const r=dialog.getBoundingClientRect();localStorage.setItem(dialog.sized.key,JSON.stringify({w:Math.round(r.width),h:Math.round(r.height)}));}catch{}});dialog.sizeWatch.observe(dialog);
+  dialog.addEventListener('close',()=>{if(dialog.open||!dialog.sized)return;dialog.classList.remove(...dialog.sized.classes);dialog.sized=null;dialog.style.width=dialog.style.height='';});
+}
+// Enter in a one-line box of a dialog presses the dialog's main button (저장, 바꾸기, 추가, 만들기…): the same in
+// every dialog. It was wired dialog by dialog, so a new folder and a folder's new name took Enter while 검색 저장, a
+// file's new name or a move did not. Left alone: a box that does something else with Enter (it says so by
+// preventDefault, heard here last: the window after the document), a search box, a box in a form with its own send
+// button, text
+// being composed (Korean), and a dialog whose main button only closes it.
+window.addEventListener('keydown',event=>{
+  if(event.key!=='Enter'||event.defaultPrevented||event.isComposing||event.shiftKey||event.ctrlKey||event.metaKey||event.altKey)return;
+  const box=event.target;if(!box?.matches?.('#dialog input')||box.form?.querySelector('button:not([type="button"]),input[type="submit"]')||!/^(?:text|number|url|email|tel|password|)$/.test(box.type||''))return;
+  const main=[...dialog.querySelectorAll('.actions .primary:not([disabled])')].filter(b=>b.dataset.action!=='close');
+  if(main.length!==1)return;
+  event.preventDefault();main[0].click();
+});
+// A tool in a dialog's title row, left of ×: where a window's own controls are (새 창에서 보기).
+function dialogHeadTool(attribute,title,label,iconName='newWindow'){dialog.querySelector('.dialog-head .close')?.insertAdjacentHTML('beforebegin',`<button type="button" class="dialog-head-tool" ${attribute} title="${esc(title)}" aria-label="${esc(label)}">${icon(iconName)}</button>`);}
 function sidebarButtons(side){return `<div class="sidebar-buttons" data-sidebar-buttons="${side}">${sidebarToggle(side)}</div>`}
 function sidebarEdges(side){return `<div class="sidebar-edge ${side}-edge" data-sidebar-edge="${side}" aria-hidden="true"></div>`+(side==='right'?panelResizeHandle():'')}
-// The top bar's sidebar buttons are always there, one at each end: pressed, the sidebar on that side opens or closes
-// (a closed one also peeks while the button is pointed at). Its name says which it will do.
+// One sidebar button a side, the same picture wherever it is: in the sidebar's own head while the sidebar is open
+// (sidebarToggle), at that end of the top bar while it is closed (sidebarOpener; pointed at, the sidebar peeks).
+// Its name says which it will do.
 const sidebarOpenerLabel=side=>{const label=side==='left'?tr('탐색'):tr('메모·정보');return state[side+'Collapsed']?tr('{label} 사이드바 열기',{label}):tr('{label} 사이드바 닫기',{label});};
 function sidebarOpener(side){const name=sidebarOpenerLabel(side);return `<button class="round-button sidebar-opener" data-sidebar-open="${side}" data-action="toggle-${side}" aria-controls="${side==='left'?'navigation-panel':'notes-panel'}" aria-expanded="${!state[side+'Collapsed']}" aria-label="${name}" title="${name}">${icon(side==='left'?'panelLeft':'panelRight')}</button>`}
-function sidebarToggle(side){const label=side==='left'?tr('탐색'):tr('메모·정보'),collapsed=state[side+'Collapsed'];return `<button class="round-button sidebar-toggle close-sidebar" data-sidebar-toggle="${side}" data-action="${collapsed?'pin':'close'}-${side}" aria-controls="${side==='left'?'navigation-panel':'notes-panel'}" aria-expanded="${!collapsed}" aria-label="${collapsed?tr('{label} 사이드바 고정',{label}):tr('{label} 사이드바 닫기',{label})}" title="${collapsed?tr('{label} 사이드바 고정',{label}):tr('{label} 사이드바 닫기',{label})}"><span class="sidebar-close-icon">${icon(side==='left'?'back':'arrow')}</span><span class="sidebar-pin-icon">${icon(side==='left'?'panelLeft':'panelRight')}</span></button>`}
+function sidebarToggle(side){const label=side==='left'?tr('탐색'):tr('메모·정보'),collapsed=state[side+'Collapsed'];return `<button class="round-button sidebar-toggle close-sidebar" data-sidebar-toggle="${side}" data-action="${collapsed?'pin':'close'}-${side}" aria-controls="${side==='left'?'navigation-panel':'notes-panel'}" aria-expanded="${!collapsed}" aria-label="${collapsed?tr('{label} 사이드바 고정',{label}):tr('{label} 사이드바 닫기',{label})}" title="${collapsed?tr('{label} 사이드바 고정',{label}):tr('{label} 사이드바 닫기',{label})}">${icon(side==='left'?'panelLeft':'panelRight')}</button>`}
 
 const sidebarTimers={};
 function sidebarNode(side){return document.querySelector(side==='left'?'#navigation-panel':'#notes-panel')}
 function syncSidebarControl(side){const collapsed=state[side+'Collapsed'],part=side==='left'?tr('탐색'):tr('메모·정보'),label=collapsed?tr('{label} 사이드바 고정',{label:part}):tr('{label} 사이드바 닫기',{label:part}),button=document.querySelector(`[data-sidebar-toggle="${side}"]`);if(button){button.dataset.action=(collapsed?'pin-':'close-')+side;button.title=label;button.setAttribute('aria-label',label);button.setAttribute('aria-expanded',String(!collapsed||document.querySelector('.shell')?.classList.contains(side+'-peek')))}const opener=document.querySelector(`[data-sidebar-open="${side}"]`);if(opener){opener.setAttribute('aria-expanded',String(!collapsed||document.querySelector('.shell')?.classList.contains(side+'-peek')));const name=sidebarOpenerLabel(side);opener.title=name;opener.setAttribute('aria-label',name);}}
 function peekSidebar(side,open=true){clearTimeout(sidebarTimers[side]);if(!state[side+'Collapsed'])return;document.querySelector('.shell')?.classList.toggle(side+'-peek',open);syncSidebarControl(side)}
-function setSidebarPinned(side,pinned){clearTimeout(sidebarTimers[side]);state[side+'Collapsed']=!pinned;const shell=document.querySelector('.shell');shell?.classList.toggle(side+'-collapsed',!pinned);shell?.classList.remove(side+'-peek');syncSidebarControl(side);const opener=document.querySelector(`[data-sidebar-open="${side}"]`);if(document.activeElement===opener)return;if(pinned)sidebarNode(side)?.querySelector('.sidebar-toggle')?.focus();else opener?.focus()}
+function setSidebarPinned(side,pinned){clearTimeout(sidebarTimers[side]);state[side+'Collapsed']=!pinned;const shell=document.querySelector('.shell');shell?.classList.toggle(side+'-collapsed',!pinned);shell?.classList.remove(side+'-peek');syncSidebarControl(side);if(pinned)sidebarNode(side)?.querySelector('.sidebar-toggle')?.focus();else document.querySelector(`[data-sidebar-open="${side}"]`)?.focus()}
 
 function navigationLimits(){return {min:180,max:Math.max(180,Math.min(480,Math.floor(innerWidth*.45)))}}
 function navigationWidth(){const {min,max}=navigationLimits();return Math.max(min,Math.min(max,Number(state.navigationWidth)||220))}
@@ -70,7 +106,9 @@ function applyPanelWidth(width){const {max}=panelLimits();document.querySelector
 function setPanelWidth(value,persist=true){const {min,max}=panelLimits();state.panelWidth=Math.max(min,Math.min(max,Math.round(value)));applyPanelWidth(state.panelWidth);if(persist)try{localStorage.setItem('app-panel-width',String(state.panelWidth))}catch{}}
 // A window resize re-clamps the width on screen only; it never stores a width the user did not choose.
 window.addEventListener('resize',()=>applyPanelWidth(panelWidth()));
-function splitHandle(){return `<div class="split-handle" role="separator" tabindex="0" aria-label="${tr('좌우 문서 크기 조절')}" aria-orientation="vertical" aria-valuemin="20" aria-valuemax="80" aria-valuenow="${state.split}" title="${tr('드래그 또는 방향키로 조절 · 더블클릭으로 반반')}"><span>⋮</span></div>`}
+// How wide this system draws a scrollbar (none where they overlay the content), for the dual view's left document.
+{const probe=document.createElement('div');probe.style.cssText='position:absolute;top:-999px;width:100px;height:100px;overflow:scroll';document.documentElement.append(probe);document.documentElement.style.setProperty('--scrollbar-width',(probe.offsetWidth-probe.clientWidth)+'px');probe.remove();}
+function splitHandle(){return `<div class="split-handle" role="separator" tabindex="0" aria-label="${tr('좌우 문서 크기 조절')}" aria-orientation="vertical" aria-valuemin="20" aria-valuemax="80" aria-valuenow="${state.split}" title="${tr('드래그 또는 방향키로 조절 · 더블클릭으로 반반')}"><span></span></div>`}
 function setSplit(value){state.split=Math.max(20,Math.min(80,Math.round(value)));const shell=document.querySelector('.shell');shell?.style.setProperty('--split-left',state.split+'fr');shell?.style.setProperty('--split-right',(100-state.split)+'fr');document.querySelector('.split-handle')?.setAttribute('aria-valuenow',state.split)}
 // Path on the left, the reader's view switch in the middle, search with the job and vault buttons on the right.
 function topbar(){return `<header class="topbar"><div class="topbar-leading">${sidebarOpener('left')}${state.screen==='reader'?`<button class="row small topbar-back" data-action="back" title="${tr('라이브러리로 돌아가기')}">${icon('back')}<span class="back-label">${tr('라이브러리')}</span></button>`:''}</div><div class="topbar-center">${state.screen==='reader'?viewModes():''}</div><div class="topbar-trailing"><label class="search">${icon('search')}<input id="search" aria-label="${tr('현재 저장소 검색')}" placeholder="${tr('제목, 저자, 태그 검색')}" value="${esc(state.query)}"><kbd>Ctrl K</kbd></label><button class="round-button" data-action="jobs" title="${tr('작업')}" aria-label="${tr('작업')}">${icon('activity')}</button>${sidebarOpener('right')}</div></header>`}

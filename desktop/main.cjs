@@ -3,8 +3,6 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const { VaultWatch } = require('./vault-watch.cjs');
 const { watch } = require('node:fs');
-const {backgroundSample,emphasis,MIN_FIT,MIN_FIT_LINE,TAIL_FIT,HARD_FIT}=require('../core/pdf-layout.js');
-const {preparePrintDocument,printText}=require('../core/pdf-print.cjs');
 const { ChatGPT } = require('./chatgpt.cjs');
 const { Connections, withGlossary, notConnected, migrateSettings, rememberModel, QUIET_LIMIT } = require('./llm.cjs');
 const { readSettingsFile, settingsShape } = require('./settings-file.cjs');
@@ -23,7 +21,7 @@ const startupNotice = n => n.kind === 'chatgpt' ? tr('ChatGPT 연결 정보 파�
 const { features, setFeature, requireFeature } = require('./features.cjs');
 const { LocalLLM, normalizeLocal, isLoopback } = require('./local-llm.cjs');
 const { ApiKeyStore, OpenAIAPI, ClaudeAPI, GeminiAPI, CompatibleAPI, KEY_PAGES, MAX_PROVIDERS, normalizeProvider } = require('./api-llm.cjs');
-const { TranslationJobs, source, exportHtml, applyLayoutPlan, applyFlow, repairPages } = require('./translation.cjs');
+const { TranslationJobs, source, exportHtml, printScript, applyLayoutPlan, applyFlow, repairPages } = require('./translation.cjs');
 const { formulaOnly, escapeHtml } = require('../core/pdf-layout.js');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -44,7 +42,7 @@ const { NotebookStore, notebookHtml, notesMarkdown } = require('./notebook.cjs')
 const { ThemeStore } = require('./themes.cjs');
 const { releaseFeed, latestRelease, due, noticeFor, UPDATE_EVERY, storedRelease } = require('./update-check.cjs');
 const { normalizeLanguage, initialLanguage, languageAskAtStart, startupLanguage, patchLanguage, languageInfo, aiLanguage, translationLanguage, systemLanguagesFrom, keepLanguage } = require('./language.cjs');
-const { setUiLanguage, tr, trIn, uiLocale } = require('../core/i18n.js');
+const { setUiLanguage, tr, trIn, uiLocale, uiLanguage } = require('../core/i18n.js');
 const { LANGUAGES } = require('../core/languages.cjs');
 require('../core/i18n-en.js'); // the English the main process's own text is looked up in
 const { SyncEngine, resolveConflict, sharedVaults, syncBase, vaultFolders, writeFileRecord } = require('./sync.cjs');
@@ -353,8 +351,11 @@ async function closeVault(){vaultWatch.stop();figureController?.abort();insightC
 async function connect(root) {
   root=await fs.realpath(root);
   if(library?.root===root){await library.assertUnchanged();return library.snapshot();}
+  // A slow opening leaves what it spent its time on in the diagnostic log (no path, no name): the lease, the records
+  // read and the folder scanned, the first picture of the vault.
+  const began=Date.now(),spent=[],mark=name=>{spent.push(`${name} ${Date.now()-began}ms`);};
   let release;
-  try{release=await lockVault(root);}catch(error){
+  try{release=await lockVault(root);mark('lease');}catch(error){
     // A cloud drive (Google Drive, Dropbox) can carry another computer's lease, left after a crash, to this one.
     // A lease of this computer that cannot be told from the app (another window of it, or one left after a crash whose
     // process id another program now has) is offered to be released too.
@@ -371,7 +372,7 @@ async function connect(root) {
   }
   try{
     let next;
-    try{next=await Library.open(root);}catch(error){
+    try{next=await Library.open(root);mark('records and scan');}catch(error){
       if(error.code!=='APP_VAULT_DAMAGED')throw error;
       const directory=path.join(root,VAULT_DIR,'backups');
       try{if(await fs.realpath(directory)!==directory)throw error;const entries=await fs.readdir(directory);if(!entries.some(id=>/^\d+-[a-f0-9-]+\.json$/.test(id)))throw error;}catch{throw error;}
@@ -391,8 +392,9 @@ async function connect(root) {
     gitTrackedNotice(next).catch(()=>{});
     // An earlier app's folder beside the new one, holding items the new app does not see: told once a run.
     oldVaultBeside(next.root).then(old=>{if(!old||toldOld.has('vault:'+next.root)||!win||win.isDestroyed())return;toldOld.add('vault:'+next.root);dialog.showMessageBox(win,{type:'info',buttons:[tr('확인')],message:old.folders.length>1?tr('이 저장소에는 이전 앱이 만든 {folders} 폴더들도 있습니다(자료 {n}개). 이전 앱에서 더한 자료는 {app}에 보이지 않습니다. 이전 앱은 닫고 {app}만 쓰세요.',{folders:old.folders.join(', '),n:old.papers}):tr('이 저장소에는 이전 앱이 만든 {folder} 폴더도 있습니다(자료 {n}개). 이전 앱에서 더한 자료는 {app}에 보이지 않습니다. 이전 앱은 닫고 {app}만 쓰세요.',{folder:old.folders[0],n:old.papers})}).catch(()=>{});}).catch(()=>{});
-    const snapshot={...await next.snapshot({refresh:false}),syncReport,movedFigures,gitJoined:next.gitJoined||null};
-    const recent={id:next.data.id,name:path.basename(next.root),root:next.root};
+    const snapshot={...await next.snapshot({refresh:false}),syncReport,movedFigures,gitJoined:next.gitJoined||null};mark('snapshot');
+    if(Date.now()-began>3000)record('slow-open',Error(`opening a vault of ${next.data.papers.length} items took ${Date.now()-began}ms: ${spent.join(', ')}`));
+    const recent={id:next.data.id,name:next.name,root:next.root};
     const updated={...config,recents:[recent,...config.recents.filter(r=>r.root!==next.root)].slice(0,8)};
     await atomicJson(configFile,updated);translations?.stopAll();await closeVault();
     config=updated;library=next;releaseVault=release;closingVault=null;watchVault(next);if(win)buildMenu();return snapshot;
@@ -691,7 +693,11 @@ if(singleInstance)app.whenReady().then(async () => {
     try{
       if(!(await client.models()).some(m=>m.id===model))throw Error(tr('사용할 수 있는 모델을 선택하세요.'));
       const mode=payload.mode==='ask'?'ask':'edit';
-      const result=await aiCall(controller,client,client.requestTimeout||180000,'memo',(watched,signal)=>insight.memoAssist(insight.withAiRules(watched,target.data.aiRules),model,{mode,title:target.paper(paperId)?.title||'',section:payload.section,memo:payload.memo,instruction:payload.instruction,selection:payload.selection,page:payload.page,images:payload.images,blocks:mode==='ask'&&Array.isArray(payload.blocks)?payload.blocks.slice(0,20000):undefined,context:payload.context==='ai-result'?'ai-result':undefined,answerLanguage:typeof payload.answerLanguage==='string'?payload.answerLanguage:undefined},signal));
+      // A question takes the note's own pictures along (the figure of a 그림 설명, the first and the latest one): the
+      // text names them only as note-image:<name>, which a model cannot look at.
+      const noteImages=[];if(mode==='ask'&&client.imageMessage){const names=[...new Set([...String(payload.memo??'').matchAll(/note-image:([0-9a-f]{32}\.png)/g)].map(m=>m[1]))];
+        for(const name of [...new Set([names[0],names.at(-1)])].filter(Boolean)){try{const bytes=await fs.readFile(await target.noteImagePath(name));if(bytes.length<=3_300_000)noteImages.push('data:image/png;base64,'+bytes.toString('base64'));}catch(error){record('memo-ai-picture',error);}}}
+      const result=await aiCall(controller,client,client.requestTimeout||180000,'memo',(watched,signal)=>insight.memoAssist(insight.withAiRules(watched,target.data.aiRules),model,{mode,title:target.paper(paperId)?.title||'',section:payload.section,memo:payload.memo,instruction:payload.instruction,selection:payload.selection,page:payload.page,images:payload.images,noteImages,blocks:mode==='ask'&&Array.isArray(payload.blocks)?payload.blocks.slice(0,20000):undefined,context:payload.context==='ai-result'?'ai-result':undefined,answerLanguage:typeof payload.answerLanguage==='string'?payload.answerLanguage:undefined},signal));
       controller.signal.throwIfAborted();return result;
     }finally{if(insightController===controller)insightController=null;}
   },false);
@@ -714,6 +720,7 @@ if(singleInstance)app.whenReady().then(async () => {
   register('ai-list',(id,paperId,attachmentId)=>insightsOf(current(id)).list(paperId,attachmentId),false);
   register('ai-adopt',(id,paperId,attachmentId,resultId,text)=>insightsOf(current(id)).adopt(paperId,attachmentId,resultId,text));
   register('ai-follow-up',(id,paperId,attachmentId,resultId,entry)=>insightsOf(current(id)).followUp(paperId,attachmentId,resultId,entry));
+  register('ai-rename',(id,paperId,attachmentId,resultId,title)=>insightsOf(current(id)).rename(paperId,attachmentId,resultId,title));
   register('ai-remove',(id,paperId,attachmentId,resultId)=>insightsOf(current(id)).remove(paperId,attachmentId,resultId));
   // A cheap check whether the PDF on disk is still the one the page has open.
   register('original-hash',async(id,paperId,attachmentId)=>{const target=current(id);return target.hashFile(await target.resolveFile(paperId,attachmentId?'attachment-'+attachmentId:'original'));},false);
@@ -777,7 +784,7 @@ if(singleInstance)app.whenReady().then(async () => {
     const paper=target.data.papers.find(p=>p.id===paperId);
     const choice=await dialog.showSaveDialog(win,{title:tr('번역 PDF 저장'),defaultPath:paper.title.replace(/[<>:"/\\|?*]/g,'_')+'-'+(LANGUAGES[language]||LANGUAGES.ko).name+'.pdf',filters:[{name:'PDF',extensions:['pdf']}]});
     if(choice.canceled)return false;
-    const prepare=`(${preparePrintDocument.toString()})(${backgroundSample.toString()},${emphasis.toString()},${JSON.stringify({body:MIN_FIT,line:MIN_FIT_LINE,tail:TAIL_FIT,hard:HARD_FIT})},${JSON.stringify(printText(language))})`;
+    const prepare=printScript(language);
     const {bytes,prepared:adjustments}=await printPdf(html,{prepare});
     await fs.writeFile(choice.filePath,bytes);return {saved:true,adjustedPages:adjustments.map(a=>a.page),addedPages:adjustments.reduce((n,a)=>n+a.addedPages,0),inkStrokes:ink?.strokes.length||0,keptSource:keptSource.length};
   });
@@ -825,7 +832,7 @@ if(singleInstance)app.whenReady().then(async () => {
   });
   register('import-files', async (id, translatedId, folder) => {
     const target = current(id);
-    const result = await dialog.showOpenDialog(win, { title: translatedId ? tr('번역 PDF 가져오기') : tr('{vault}에 파일 추가',{vault:path.basename(target.root)}), properties: translatedId ? ['openFile'] : ['openFile', 'multiSelections'], filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+    const result = await dialog.showOpenDialog(win, { title: translatedId ? tr('번역 PDF 가져오기') : tr('{vault}에 파일 추가',{vault:target.name}), properties: translatedId ? ['openFile'] : ['openFile', 'multiSelections'], filters: [{ name: 'PDF', extensions: ['pdf'] }] });
     if (result.canceled) return null;
     // PDFs the vault already has are held back and named, so the page can ask (open the item, or add anyway).
     const duplicates = translatedId ? [] : await target.knownCopies(result.filePaths), held = new Set(duplicates.map(d => d.file));
@@ -883,6 +890,42 @@ if(singleInstance)app.whenReady().then(async () => {
   register('note-image-save',(id,dataUrl)=>current(id).saveNoteImage(dataUrl));
   register('translation-rules-save',async(id,text)=>{const target=current(id);await target.setTranslationRules(text);return target.snapshot({refresh:false});});
   register('ai-rules-save',async(id,text)=>{const target=current(id);await target.setAiRules(text);return target.snapshot({refresh:false});});
+  // The vault's own name (storage.cjs rename): its folder stays as it is. The recent vaults show the new name at once.
+  // A vault's name is its folder's: renaming the vault renames that folder on disk, in the place it is. The vault is
+  // closed for it (windows on it closed and saved, the watch stopped, the lease given back), the folder renamed, and the
+  // vault opened again where it now is; the recent vaults follow. A rename the system refuses (a file of the folder
+  // open in another program, a cloud drive or an antivirus holding it) leaves everything as it was, and the vault is
+  // opened again in its old folder. A name given to the vault alone by an earlier version (library.json name) is
+  // dropped once the folder carries the name.
+  register('rename-vault',async(id,name)=>{
+    const target=idleVault(id);notWhileReloading();
+    name=typeof name==='string'?name.normalize('NFC').trim():'';target.folderName('.',name);if(name.length>80)throw Error(tr('사용할 수 없는 폴더 이름입니다.'));
+    const from=target.root,parent=path.dirname(from),to=path.join(parent,name);
+    if(parent===from)throw Error(tr('드라이브 자체인 저장소는 이름을 바꿀 수 없습니다.'));
+    if(to===from){if(target.data.name!==undefined)await target.rename('');return target.snapshot({refresh:false});}
+    // Another folder or file of that name (not this folder under another letter case).
+    if(path.basename(from).toLowerCase()!==name.toLowerCase()||process.platform==='linux'){const there=await fs.lstat(to).catch(()=>null);if(there)throw Error(tr('같은 이름의 폴더 또는 파일이 있습니다.'));}
+    await closeNotebookWindows();await flushPage(win);translations?.stopAll();await closeVault();library=null;
+    let moved=false;
+    try{
+      for(let attempt=0;;attempt++){
+        try{await fs.rename(from,to);moved=true;break;}
+        catch(error){if(['EPERM','EACCES','EBUSY'].includes(error.code)&&attempt<5){await new Promise(done=>setTimeout(done,[100,200,400,600,800][attempt]));continue;}throw error;}
+      }
+    }catch(error){
+      record('vault-rename',error);await connect(from).catch(again=>record('vault-rename',again));
+      throw Error(tr('저장소 폴더 이름을 바꾸지 못했습니다. 이 폴더의 파일을 연 다른 프로그램(PDF 보기, 클라우드 동기화, 백신)을 닫거나 잠시 멈춘 뒤 다시 시도하세요.'));
+    }
+    let snapshot;
+    try{snapshot=await connect(to);}
+    catch(error){
+      // Opened nowhere: the folder goes back to its name and the vault is opened there.
+      record('vault-rename',error);await fs.rename(to,from).then(()=>connect(from)).catch(again=>record('vault-rename',again));throw error;
+    }
+    if(library?.data.name!==undefined){await library.rename('');snapshot={...snapshot,...await library.snapshot({refresh:false})};}
+    config={...config,recents:config.recents.filter(r=>r.root!==from).map(r=>r.root===library.root?{...r,name:library.name}:r)};await atomicJson(configFile,config);if(win)buildMenu();
+    return snapshot;
+  });
   register('rename-folder',async(id,folder,name)=>{const target=idleVault(id),next=await target.renameFolder(folder,name);return {folder:next,snapshot:await target.snapshot({refresh:false})};});
   register('create-folder',async(id,parent,name)=>{const target=current(id),folder=await target.createFolder(parent,name);return {folder,snapshot:await target.snapshot({refresh:false})};});
   register('refresh-storage',id=>current(id).snapshot());
@@ -952,7 +995,7 @@ if(singleInstance)app.whenReady().then(async () => {
     return {...out,snapshot:await target.snapshot({refresh:false})};
   });
   const bibliographyFormats={ris:['RIS','ris'],bib:['BibTeX','bib'],biblatex:['BibLaTeX','bib'],csl:['CSL JSON','json']};
-  register('export-bibliography',async(id,format,paperIds)=>{const target=current(id);if(!Object.hasOwn(bibliographyFormats,format))throw Error(tr('내보내기 형식을 확인하세요.'));const papers=Array.isArray(paperIds)?target.data.papers.filter(p=>paperIds.includes(p.id)):target.data.papers,text=exportBibliography(papers,format),[name,extension]=bibliographyFormats[format],choice=await dialog.showSaveDialog(win,{title:tr('서지정보 내보내기'),defaultPath:`${path.basename(target.root)}.${extension}`,filters:[{name,extensions:[extension]}]});if(choice.canceled)return false;await fs.writeFile(choice.filePath,text,'utf8');return true;});
+  register('export-bibliography',async(id,format,paperIds)=>{const target=current(id);if(!Object.hasOwn(bibliographyFormats,format))throw Error(tr('내보내기 형식을 확인하세요.'));const papers=Array.isArray(paperIds)?target.data.papers.filter(p=>paperIds.includes(p.id)):target.data.papers,text=exportBibliography(papers,format),[name,extension]=bibliographyFormats[format],choice=await dialog.showSaveDialog(win,{title:tr('서지정보 내보내기'),defaultPath:`${target.name}.${extension}`,filters:[{name,extensions:[extension]}]});if(choice.canceled)return false;await fs.writeFile(choice.filePath,text,'utf8');return true;});
   register('import-bibliography',async id=>{const target=current(id),choice=await dialog.showOpenDialog(win,{title:tr('서지정보 가져오기 (RIS·BibTeX·CSL JSON)'),properties:['openFile'],filters:[{name:tr('서지정보'),extensions:['ris','bib','json','txt']}]});if(choice.canceled)return null;if((await fs.stat(choice.filePaths[0])).size>2e7)throw Error(tr('20MB 이하 파일을 선택하세요.'));const text=await fs.readFile(choice.filePaths[0],'utf8'),name=path.basename(choice.filePaths[0]);
     // A file that names PDFs: the reader chooses whether they come along.
     let attachmentsFrom=null;const links=parseBibliography(text,name).report.attachments;
@@ -1014,6 +1057,28 @@ if(singleInstance)app.whenReady().then(async () => {
     const {bytes}=await printPdf(html,{prepare:'Promise.all([document.fonts.ready,...Array.from(document.images).map(i=>i.decode().catch(()=>{}))]).then(()=>true)',pageSize});
     await fs.writeFile(choice.filePath,bytes);return true;
   }
+
+  // 내보내기: a note (a memo, an annotation, an AI result or conversation) written out of the vault as Markdown or as a
+  // PDF. The page gives its title and its Markdown; the pictures it names (note-image:<name>) are read here.
+  // Markdown: <name>.md with the title as its heading, the pictures copied beside it into <name>-images and linked there.
+  // PDF: the Markdown as the reading view draws it (markdown.js, escaped there), on A4, with the pictures inside.
+  register('note-export',async(id,format,note)=>{
+    const target=current(id),title=(String(note?.title??'').replace(/\s+/g,' ').trim()||tr('메모')).slice(0,200),text=String(note?.markdown??'').slice(0,400000);
+    const base=title.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').replace(/[. ]+$/,'').slice(0,80).trim()||'note';
+    const names=[...new Set([...text.matchAll(/note-image:([0-9a-f]{32}\.png)/g)].map(m=>m[1]))];
+    if(format==='md'){
+      const choice=await dialog.showSaveDialog(win,{title:tr('마크다운으로 저장'),defaultPath:base+'.md',filters:[{name:'Markdown',extensions:['md']}]});if(choice.canceled)return false;
+      const file=choice.filePath,folder=path.basename(file).replace(/\.md$/i,'')+'-images';let body=text;
+      for(const name of names){try{const from=await target.noteImagePath(name);await fs.mkdir(path.join(path.dirname(file),folder),{recursive:true});await fs.copyFile(from,path.join(path.dirname(file),folder,name));body=body.replaceAll('note-image:'+name,encodeURI(folder+'/'+name));}catch(error){record('note-export',error);}}
+      await fs.writeFile(file,`# ${title}\n\n${body.trim()}\n`);return true;
+    }
+    if(format!=='pdf')throw Error(tr('내보낼 형식을 확인하세요.'));
+    // The pictures are drawn at once (not loading="lazy"): a hidden window never brings one below its first screen into view, and the print would wait for it for good.
+    const images=new Map();for(const name of names){try{images.set(name,'data:image/png;base64,'+(await fs.readFile(await target.noteImagePath(name))).toString('base64'));}catch(error){record('note-export',error);}}
+    const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+    const html=`<!doctype html><html lang="${uiLanguage()}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src 'self'; style-src 'self' 'unsafe-inline'"><link rel="stylesheet" href="${uiUrl('katex/katex.min.css')}"><style>@page{size:A4;margin:18mm 17mm}body{margin:0;font-family:'Noto Sans KR',sans-serif;font-size:10.5pt;line-height:1.7;color:#191f28;overflow-wrap:anywhere}h1{font-size:17pt;line-height:1.35;margin:0 0 12pt;padding-bottom:8pt;border-bottom:1px solid #d5dae0}h2{font-size:14pt}h3{font-size:12pt}h4{font-size:11pt}h2,h3,h4{margin:14pt 0 5pt;break-after:avoid}p{margin:0 0 7pt}ul,ol{margin:0 0 7pt;padding-left:18pt}blockquote{margin:0 0 8pt;padding:2pt 0 2pt 10pt;border-left:3px solid #c9ced6;color:#4e5968}code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:9.5pt;background:#f2f4f6;border-radius:3px;padding:0 3px}pre{background:#f2f4f6;border-radius:5px;padding:8pt;white-space:pre-wrap;break-inside:avoid}pre code{background:none;padding:0}table{border-collapse:collapse;margin:0 0 8pt;font-size:9.5pt}th,td{border:1px solid #c9ced6;padding:3pt 6pt;text-align:left;vertical-align:top}th{background:#f2f4f6}img{max-width:100%}figure{margin:0 0 8pt;break-inside:avoid}figcaption{font-size:9pt;color:#6b7684}hr{border:0;border-top:1px solid #d5dae0;margin:10pt 0}a{color:#1b64da;text-decoration:none}mark{background:#fff3bf}.md-math{margin:6pt 0;overflow:hidden;break-inside:avoid}.md-figure{display:flex;align-items:center;gap:5pt;font-size:9.5pt;color:#4e5968;margin:0 0 6pt}.md-figure svg{width:11pt;height:11pt;fill:none;stroke:currentColor;stroke-width:1.6}.md-task{list-style:none;margin-left:-14pt}</style></head><body><h1>${esc(title)}</h1>${require('./markdown.js').renderMarkdown(text,{imageUrl:name=>images.get(name)}).replaceAll(' loading="lazy"','')}</body></html>`;
+    return printHtml(html,tr('PDF로 저장'),base+'.pdf');
+  },false);
 
   // A PDF from anywhere, read for its pages to become notebook pages (the file itself is not kept).
   register('notebook-pdf-pick',async()=>{
@@ -1093,7 +1158,7 @@ if(singleInstance)app.whenReady().then(async () => {
   const transferRoot=async(id,key)=>{const source=current(id),root=transferPlaces.get(key);
     if(!root)throw Error(tr('받는 저장소를 다시 고르세요.'));if(await transfer.sameOrNested(root,source.root).catch(()=>{throw Error(tr('받는 저장소 폴더를 찾을 수 없습니다.'));}))throw transferSame();return root;};
   // Where a vault is, beside its name: its parent folder, the home folder written as ~.
-  const transferPlace=root=>{const parent=path.dirname(root),home=os.homedir();return {name:path.basename(root),where:parent===home||parent.startsWith(home+path.sep)?'~'+parent.slice(home.length):parent};};
+  const transferPlace=root=>{const parent=path.dirname(root),home=os.homedir();return {name:config.recents.find(r=>r.root===root)?.name||path.basename(root),where:parent===home||parent.startsWith(home+path.sep)?'~'+parent.slice(home.length):parent};};
   // The papers to send: those asked for (all, for the whole vault), less those being translated (told, not sent).
   const transferChoice=(source,paperIds)=>{const ids=paperIds===null?source.data.papers.map(p=>p.id):paperIds.map(Number),busy=ids.filter(pid=>translating(source.data.id,[pid]));
     return {ids:ids.filter(pid=>!busy.includes(pid)),translating:busy.map(pid=>({id:pid,title:source.data.papers.find(p=>p.id===pid)?.title||''}))};};
@@ -1143,8 +1208,8 @@ if(singleInstance)app.whenReady().then(async () => {
       // Stores opened for papers moved away would write their files back.
       if(mode==='move'){delete source.ink;delete source.corrections;delete source.insights;}
       // The receiving vault joins the recent ones (it is not opened).
-      const recent={id:receiving.data.id,name:path.basename(receiving.root),root:receiving.root};
-      const self=config.recents.find(r=>r.root===source.root)||{id:source.data.id,name:path.basename(source.root),root:source.root};
+      const recent={id:receiving.data.id,name:receiving.name,root:receiving.root};
+      const self=config.recents.find(r=>r.root===source.root)||{id:source.data.id,name:source.name,root:source.root};
       config={...config,recents:[self,recent,...config.recents.filter(r=>r.root!==source.root&&r.root!==recent.root)].slice(0,8)};
       await atomicJson(configFile,config);buildMenu();
       return {report:result.report,removed:result.removed||null,translating:busy,snapshot:await source.snapshot({refresh:false}),target:{key:transferKey('recent',recent.root),name:recent.name}};

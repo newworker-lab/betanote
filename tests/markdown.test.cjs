@@ -63,3 +63,31 @@ test('a numbered list keeps its numbers across blank lines and its first number;
   assert.equal(renderMarkdown(String.raw`a \*not italic\* b`), '<p>a *not italic* b</p>');
   assert.match(renderMarkdown('| a | b |\n|---|---|\n| `x|y` | z \\| w |'), /<td><code>x\|y<\/code><\/td><td>z \| w<\/td>/);
 });
+
+test('mathematics written another way is read as $...$ and $$...$$; code and plain brackets are left', () => {
+  const { normalizeMath, renderMarkdown, renderInlineMarkdown } = require('../desktop/markdown.js'), raw = String.raw;
+  assert.equal(normalizeMath(raw`The loss is \[` + '\n' + raw`\frac{1}{N}\sum_i x_i` + '\n' + raw`\] and \( \alpha \) small.`), raw`The loss is $$\frac{1}{N}\sum_i x_i$$ and $\alpha$ small.`);
+  // The backslashes of \[ \] and \( \) lost: a line in brackets, parentheses or brackets in a sentence, with a command inside.
+  assert.equal(normalizeMath(raw`[ \hat{X} = Z P^\top ]`), raw`$$\hat{X} = Z P^\top$$`);
+  assert.equal(normalizeMath(raw`- [ \mu = 0 ]`), raw`- $$\mu = 0$$`);
+  assert.equal(normalizeMath(raw`where ( \sigma_0 ) is fixed and [ \hat{x} ] too`), raw`where $\sigma_0$ is fixed and $\hat{x}$ too`);
+  assert.equal(normalizeMath(raw`f ( x ) and ( \frac{a}{(b+c)} )`), raw`f ( x ) and $\frac{a}{(b+c)}$`);
+  // A fence named for LaTeX, and an environment with nothing around it.
+  assert.equal(normalizeMath('```latex\nE = mc^2\n```'), '$$E = mc^2$$');
+  assert.equal(normalizeMath(raw`\begin{align}a&=b\\c&=d\end{align}`), raw`$$\begin{align}a&=b\\c&=d\end{align}$$`);
+  // Left as written: math already in dollars, code, a link, a task box, words in brackets or parentheses.
+  for (const kept of [raw`$$\begin{aligned}a&=b\end{aligned}$$`, '```python\nx = \\(1\\)\n```', 'cost is $5 and (a b) and `\\(x\\)`', '(see Fig. 2) and [link](http://a.b) and [ see \\cite ](http://a.b)', '- [ ] a task', '[ 1 ] a reference', 'plain text'])
+    assert.equal(normalizeMath(kept), kept);
+  assert.match(renderMarkdown(raw`where ( \sigma_0 ) is fixed` + '\n\n' + raw`[ \frac{a}{b} ]`), /<p>where <span class="katex">[\s\S]*<div class="md-math"><span class="katex-display">/);
+  assert.match(renderInlineMarkdown(raw`loss \( \frac{1}{N} \) here`), /^loss <span class="katex">/);
+});
+test('brackets and parentheses inside mathematics already in dollar signs are left to it', () => {
+  const { normalizeMath, renderMarkdown } = require('../desktop/markdown.js'), raw = String.raw;
+  for (const source of [raw`$P( x \mid y )$ holds`, raw`$$\mathbb{E}[ \hat{x} ] = \mu$$`, '$$\n' + raw`\mathcal{L} = \sum_i ( y_i - \hat{y}_i )^2` + '\n$$', '$$\n' + raw`q = [ \dot{x}, \dot{y} ]^T` + '\n$$', raw`- in $[ \alpha, \beta ]$`]) {
+    assert.equal(normalizeMath(source), source);
+    const html = renderMarkdown(source); assert.match(html, /class="katex/); assert.doesNotMatch(html, /cc0000|md-math-error/, source);
+  }
+  // Beside such mathematics the other forms are still read; an escaped dollar starts none.
+  assert.equal(normalizeMath(raw`$a( b \mid c )$ and ( \sigma_0 ) and \( \beta \)`), raw`$a( b \mid c )$ and $\sigma_0$ and $\beta$`);
+  assert.equal(normalizeMath(raw`costs \$5 where ( \alpha ) is \$6`), raw`costs \$5 where $\alpha$ is \$6`);
+});

@@ -2,29 +2,33 @@
 (function(root){
   // The marks a text carries through its translation: subscripts and superscripts, and words set in bold (<b>), in italics (<i>) or in
   // a typewriter face (<tt>) inside a paragraph that is not (pdf-layout.js marksOf, translation-core.cjs tagMarks).
-  const SCRIPT_TAG=/(<\/?(?:sub|sup|b|tt|i)>)/;
+  // The tags, and a drawing's marker (⟦g:page:x:y:width:height⟧), each written once: every reading of them is made here.
+  const INLINE_TAGS='sub|sup|b|tt|i',GRAPHIC_MARK='⟦g:\\d+:\\d+:\\d+:\\d+:\\d+⟧';
+  const SCRIPT_TAG=new RegExp('(<\\/?(?:'+INLINE_TAGS+')>)'),ONE_TAG=new RegExp('^<(\\/?)('+INLINE_TAGS+')>$'),ANY_TAG=new RegExp('<\\/?(?:'+INLINE_TAGS+')>','g'),UNCUT=new RegExp('<(sub|sup)>[\\s\\S]*?<\\/\\1>|<\\/?(?:'+INLINE_TAGS+')>|'+GRAPHIC_MARK,'g');
   function scriptTokens(text){
     const out=[],stack=[];
     for(const piece of String(text??'').split(SCRIPT_TAG)){
-      const tag=/^<(\/?)(sub|sup|b|tt|i)>$/.exec(piece);
+      const tag=ONE_TAG.exec(piece);
       if(!tag){if(piece)out.push({text:piece,tags:[...stack]});continue;}
       if(!tag[1]){if(stack.length<3)stack.push(tag[2]);}
       else if(stack.at(-1)===tag[2])stack.pop();
     }
     return out;
   }
-  function plainScripts(text){return String(text??'').replace(/<\/?(?:sub|sup|b|tt|i)>/g,'');}
+  function plainScripts(text){return String(text??'').replace(ANY_TAG,'');}
   // The one HTML text/attribute escaper for the renderer and main-process exports.
   const escapeHtml=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   // Math drawn as graphics travels as ⟦g:page:x:y:width:height⟧; HTML gets a
   // span the page's own pixels fill (screen and print).
-  const GRAPHIC_PART=/(⟦g:\d+:\d+:\d+:\d+:\d+⟧)/;
+  const GRAPHIC_PART=new RegExp('('+GRAPHIC_MARK+')');
+  // The marker of a box of a page (page as extractPage numbers pages, from 1; the box in page units).
+  function graphicToken(page,x,y,width,height){return '⟦g:'+[page,x,y,width,height].map(v=>Math.max(0,Math.round(v))).join(':')+'⟧';}
   function richHtml(text){
     return String(text??'').split(GRAPHIC_PART).map(part=>{const g=/^⟦g:([\d:]+)⟧$/.exec(part);return g?`<span class="graphic-math" data-graphic="${g[1]}">[수식]</span>`:scriptTokens(part).map(t=>t.tags.map(tag=>`<${tag}>`).join('')+escapeHtml(t.text)+[...t.tags].reverse().map(tag=>`</${tag}>`).join('')).join('');}).join(''); // i18n:keep — inside the translated text (the translation's language), until its picture is drawn
   }
   // Cut positions never fall inside a tag or a marked script.
   function scriptCut(text,index){
-    for(const m of String(text??'').matchAll(/<(sub|sup)>[\s\S]*?<\/\1>|<\/?(?:sub|sup|b|tt|i)>|⟦g:[\d:]+⟧/g))if(index>m.index&&index<m.index+m[0].length)return false;
+    for(const m of String(text??'').matchAll(UNCUT))if(index>m.index&&index<m.index+m[0].length)return false;
     return true;
   }
   // Narrow patterns that read the same anywhere, including translations that
@@ -108,7 +112,7 @@
     // number in tabular figures). One unread glyph in an ordinary font is a sign the text repairs read from what
     // stands around it ("3 \uFFFD 5" is 3 ≤ 5 or 3 ∼ 5: repairMath), and stays text.
     const faulty=new Set();for(const r of runs)if(doubled(r.fontName)||([...String(r.text)].filter(c=>UNREAD.test(c)).length>=2))faulty.add(r.fontName);
-    const token=(x,y,width,height)=>'⟦g:'+[page,x,y,width,height].map(v=>Math.max(0,Math.round(v))).join(':')+'⟧';
+    const token=(x,y,width,height)=>graphicToken(page,x,y,width,height);
     const out=[];
     for(const run of runs){
       const text=doubled(run.fontName)?String(run.text).replace(/([\u{1D400}-\u{1D7FF}])\1/gu,'$1'):String(run.text),r=text===run.text?run:{...run,text};
@@ -126,6 +130,6 @@
     }
     return out;
   }
-  const api={escapeHtml,splitPoints,scriptTokens,plainScripts,richHtml,scriptCut,repairMath,repairGlyphs,unreadGlyphs};
+  const api={INLINE_TAGS,GRAPHIC_MARK,graphicToken,escapeHtml,splitPoints,scriptTokens,plainScripts,richHtml,scriptCut,repairMath,repairGlyphs,unreadGlyphs};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.appPdfText=api;
 })(globalThis);

@@ -64,7 +64,7 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     // The 요약 tab: AI 요약 · ⓘ and the 연결·모델 chip (which says where the text goes) over the four summary parts; the
     // questions are in the AI tab. Nothing is sent before a request; AI 요약 then goes at once with the chip's choice
     // (no confirmation dialog).
-    assert.deepEqual(await p.locator('.reader-panel>.tabs button').evaluateAll(n => n.map(b => b.textContent)), ['서지', '첨부', '요약', 'AI', '주석', '메모', '태그']);
+    assert.deepEqual(await p.locator('.reader-panel .tabs button').evaluateAll(n => n.map(b => b.textContent)), ['서지', '첨부', '요약', 'AI', '주석', '메모', '태그']);
     assert.equal(await p.locator('.summary-tab #insight-question, .insight-panel #insight-question').count(), 0, 'no question box in the 요약 tab');
     assert.deepEqual(await p.locator('.insight-panel .insight-actions > *').evaluateAll(n => n.map(x => x.dataset.action || x.className)), ['ai-summary', 'insight-info', 'insight-under']);
     const chip = p.locator('[data-model-chip="ask-model"]'); await chip.waitFor();
@@ -120,6 +120,11 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     assert.match(passageRequest.selection, /Participants read two-column/); assert.equal(passageRequest.page, 2); assert.equal(passageRequest.question, '이 문장을 설명해 줘');
     assert.ok(passageRequest.passages.some(x => x.page === 2 && /Participants read/.test(x.text)), 'the open paper\'s paragraphs for the question go along, with their pages');
     await p.waitForFunction(() => itemAnnotations.some(a => a.page === 2 && /Participants read/.test(a.quote) && /이어서 답합니다/.test(a.body)));
+    // 내보내기 from a dialog's title row, as Markdown (the save dialog answered with a file in the test's folder).
+    const exported = async name => { const out = path.join(temp, name + '.md'); await app.evaluate(({ dialog }, out) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: out }); }, out);
+      await p.locator('#dialog .dialog-head [data-export-toggle]').click(); await p.locator('#dialog .export-menu [data-export="md"]').click();
+      await p.waitForFunction(() => /마크다운으로 저장했습니다/.test(document.querySelector('#toast')?.textContent || '')); await p.evaluate(() => { document.querySelector('#toast').textContent = ''; }); return fs.readFile(out, 'utf8'); };
+    { const text = await exported('annotation'); assert.ok(/^# /.test(text) && /> .*Participants read/.test(text) && /\(p\. 2\)/.test(text) && /이어서 답합니다/.test(text), 'an annotation is written with its quote, its page and its note: ' + text.slice(0, 300)); }
     await p.locator('.annotation-editor-dialog [data-md-view="live"]').click(); await p.locator('#dialog [data-action="close"]').first().click();
     await p.locator('.memo-card.annot').filter({ has: p.locator('[data-annotation-page="2"]') }).waitFor();
 
@@ -130,7 +135,7 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     await p.waitForFunction(() => insightState.pageImages?.images?.length === 3 && !insightState.pageJob, null, { timeout: 15000 });
     assert.equal(await p.locator('.insight-chat .insight-status').count(), 0, 'made quietly');
     await p.evaluate(() => { window.prefetchedPictures = insightState.pageImages.images; });
-    assert.match(await p.locator('.chat-empty').textContent(), /무엇이든 물어보세요/); assert.equal(await p.locator('.chat-title').textContent(), '새 대화');
+    assert.match(await p.locator('.chat-empty').first().textContent(), /무엇이든 물어보세요/); assert.match(await p.locator('.chat-note').textContent(), /앞선 질문 · 답을 함께 보내/, 'a new conversation says what is sent'); assert.equal(await p.locator('.chat-title').textContent(), '새 대화');
     assert.equal(await p.locator('.chat-compose .insight-ask + .insight-under [data-model-chip="ask-model"]').count(), 1, 'the chip right under the box');
     // A connection whose models could not be listed (a key that no longer works) shows no notice, under the chip or in its list.
     await p.evaluate(() => { modelGroupsShown = [...modelGroupsShown, { id: 'claude-api', label: 'Claude API', kind: 'api', models: [], error: 'Claude API 키가 올바르지 않거나 권한이 없습니다. 설정에서 키를 확인하세요.' }]; refreshInsightChip(); });
@@ -159,7 +164,7 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     const first = await app.evaluate(() => globalThis.requests.at(-1)); assert.deepEqual([...new Set(first.evidence.map(b => b.page))], [1, 2, 3]); assert.equal(first.conversation, undefined, 'nothing earlier to send');
     // Every page goes as a picture too (as Claude reads a PDF), with the paper's text; the answer says so.
     assert.deepEqual(first.pageImages, [1, 2, 3]); assert.equal(first.sentImages, 3); assert.equal(await p.evaluate(() => insightState.pageImages.images === window.prefetchedPictures), true, 'the pictures made when the tab opened, not made again'); assert.match(await p.locator('.chat-turn').first().textContent(), /쪽 그림 3장/);
-    assert.equal(await p.locator('.chat-title').textContent(), 'quantum chromodynamics', 'the conversation is named by its first question');
+    assert.deepEqual(await p.locator('.chat-title').evaluate(n => [n.value, n.placeholder]), ['', 'quantum chromodynamics'], 'the conversation is named by its first question');
     // An answer shows as it is written; 취소 stops it without an error, and the question goes back to its box.
     await ask.fill('천천히 답해 주세요'); await ask.focus(); await p.keyboard.press('Enter');
     await p.locator('.chat-turn.pending .chat-live').filter({ hasText: '먼저 온 문장입니다.' }).waitFor();
@@ -195,11 +200,14 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     assert.deepEqual(Object.keys(second).slice(0, 3), ['title', 'pageImages', 'evidence']); assert.equal(Object.keys(second).at(-1), 'question'); assert.equal(second.sentImages, 3, 'the pictures made once go again');
     assert.deepEqual(await p.locator('.chat-turn .chat-q').allTextContents(), ['quantum\nchromodynamics', 'reading speed'], 'oldest first');
     assert.match(await p.locator('.chat-turn').last().textContent(), /전체 3쪽/);
-    // ⓘ: the note shows on hover and stays on a click.
-    const tip = p.locator('.insight-info-tip'); assert.equal(await tip.isVisible(), false);
-    await p.locator('[data-insight-info]').hover(); await tip.waitFor(); assert.match(await tip.textContent(), /앞선 질문 · 답을 함께 보내/); assert.match(await tip.textContent(), /메모로/); assert.match(await tip.textContent(), /출처/);
-    await p.locator('[data-insight-info]').click(); await p.locator('#insight-question').hover(); assert.equal(await tip.isVisible(), true, 'a click keeps the note open');
-    await p.locator('.chat-title').click(); await p.mouse.move(0, 0); await tip.waitFor({ state: 'hidden' });
+    // The head's tools: 지난 대화 · 메모로 보내기 · 새 대화 · 새 창에서 보기 (the conversation in a window of its own).
+    assert.deepEqual(await p.locator('.chat-head .chat-tools > *').evaluateAll(n => n.map(x => Object.keys(x.dataset)[0])), ['chatThreads', 'chatMemo', 'chatNew', 'chatWindow']);
+    { const [own] = await Promise.all([app.waitForEvent('window'), p.locator('.chat-head [data-chat-window]').click()]); await own.locator('.chat-turn').first().waitFor(); assert.equal(await own.locator('.chat-turn').count(), 2); await own.close(); }
+    // The conversation's name is typed over its title, kept in the record of its first question, and shown in 지난 대화; emptied, the question names it again.
+    await p.locator('.chat-title').fill('색역학 대화'); await p.locator('.chat-title').press('Enter'); await p.waitForFunction(() => (insightState.results.get(targetKey()) || []).some(r => r.title === '색역학 대화'));
+    assert.equal(await p.locator('.chat-title').inputValue(), '색역학 대화'); await p.locator('[data-chat-threads]').click(); assert.match(await p.locator('.chat-thread-item.active').textContent(), /색역학 대화/); await p.locator('[data-chat-threads]').click();
+    assert.equal(JSON.parse(await fs.readFile((await fs.readdir(path.join(vault, appName.vaultDir, 'ai'))).map(n => path.join(vault, appName.vaultDir, 'ai', n))[0], 'utf8')).results.filter(r => r.title === '색역학 대화').length, 1, 'saved in the vault');
+    await p.locator('.chat-title').fill(''); await p.locator('.chat-title').press('Enter'); await p.waitForFunction(() => !(insightState.results.get(targetKey()) || []).some(r => r.title)); assert.equal(await p.locator('.chat-title').getAttribute('placeholder'), 'quantum chromodynamics');
     // 메모로: a turn goes into a new memo (the AI head, the question, the statements with their pages).
     const memoCount = () => p.evaluate(() => memoKeysOf(state.selected).length), lastMemo = () => p.evaluate(() => { const keys = memoKeysOf(state.selected); return { key: keys.at(-1), title: notes[keys.at(-1) + '#title'], text: notes[keys.at(-1)] }; });
     const memos0 = await memoCount();
@@ -222,7 +230,7 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
 
     // 새 대화 starts without the earlier turns. A question that names a page takes that page's text along; one that
     // pastes a passage takes its page and the pages beside it.
-    await p.locator('[data-tab="AI"]').click(); await p.locator('[data-chat-new]').click(); await p.locator('.chat-empty').waitFor();
+    await p.locator('[data-tab="AI"]').click(); await p.locator('[data-chat-new]').click(); await p.locator('.chat-empty').first().waitFor();
     assert.equal(await p.locator('.chat-title').textContent(), '새 대화'); assert.equal(await p.locator('#insight-question').evaluate(n => n === document.activeElement), true, 'ready to type');
     await p.locator('#insight-question').fill('3쪽 내용을 설명해 줘'); await p.locator('[data-insight-ask] .composer-send').click();
     await p.locator('.chat-turn').filter({ hasText: '3쪽 본문 포함' }).waitFor(); assert.equal(await p.locator('.chat-turn').count(), 1);
@@ -241,6 +249,7 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     assert.equal(await p.locator('#dialog .chat-wide-thread .chat-turn').count(), await p.locator('.insight-chat .chat-turn').count());
     assert.equal(await p.locator('#dialog .chat-turn-shown').getAttribute('data-insight'), await p.locator('.insight-chat .chat-turn').first().getAttribute('data-insight'));
     assert.equal(await p.locator('#dialog [data-chat-wide]').first().isVisible(), false);
+    { const text = await exported('conversation'), asked = await p.locator('#dialog .chat-wide-thread .chat-q').first().textContent(); assert.ok(/^# /.test(text) && text.includes(asked.trim()) && text.length > asked.length + 20, 'a conversation is written with its questions and answers: ' + text.slice(0, 300)); }
     assert.ok(parseFloat(await p.locator('#dialog .chat-wide-thread .chat-a').first().evaluate(n => getComputedStyle(n).fontSize)) > parseFloat(await p.locator('.insight-chat .chat-a').first().evaluate(n => getComputedStyle(n).fontSize)), 'a larger type');
     await p.keyboard.press('Escape'); await p.waitForFunction(() => !dialog.open);
     pageAsk = await app.evaluate(() => globalThis.requests.at(-1)); assert.equal(pageAsk.quotedBlocks.length, 1); assert.deepEqual([...new Set(pageAsk.evidence.map(e => e.page))].sort(), [1, 2, 3], 'the passage\'s page with the one before and after');
@@ -262,7 +271,7 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
 
     // In the 요약 tab the AI 요약 cards keep their tools, in the memo cards' order: AI · 넓게 보기 · 새 창 · 휴지통 (the
     // open one also folds); its corner changes the height; ▴ and Esc fold it.
-    await p.locator('[data-tab="요약"]').click(); const summaryCard = p.locator('.insight-card').filter({ hasText: 'AI 요약' });
+    await p.locator('[data-tab="요약"]').click(); const summaryCard = p.locator('.insight-card').first();
     assert.equal(await p.locator('.insight-card').count(), 1, 'the questions are in the AI tab'); assert.match(await p.locator('.insight-results-panel .memo-head').textContent(), /AI 요약 기록 1개/);
     await summaryCard.click(); await p.locator('.insight-card.open').waitFor();
     assert.deepEqual(await p.locator('.insight-card.open .memo-actions button').evaluateAll(n => n.map(b => Object.keys(b.dataset)[0])), ['insightFold', 'insightAi', 'insightWide', 'insightWindow', 'aiRemove']);
@@ -301,7 +310,7 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     await app.close(); p = await launch();
     await (await openNote(p)).waitFor(); await p.locator('[data-tab="AI"]').click();
     // The AI tab opens on the latest conversation, the others under 지난 대화.
-    await p.waitForFunction(() => document.querySelectorAll('.chat-turn').length === 3); assert.equal(await p.locator('.chat-title').textContent(), 'quantum chromodynamics');
+    await p.waitForFunction(() => document.querySelectorAll('.chat-turn').length === 3); assert.equal(await p.locator('.chat-title').getAttribute('placeholder'), 'quantum chromodynamics');
     await p.locator('[data-chat-threads]').click(); assert.equal(await p.locator('.chat-thread-item').count(), 2);
     await p.locator('[data-tab="요약"]').click();
     await p.locator('.insight-card').first().waitFor(); assert.equal(await p.locator('.insight-card').count(), 1); assert.equal(await p.evaluate(() => itemAnnotations.filter(a => /Participants read/.test(a.quote) && /이어서 답합니다/.test(a.body)).length), 1, 'the annotation and its AI answer are kept'); assert.equal(await p.locator('.insight-card.open').count(), 0, 'after a restart every result is folded');

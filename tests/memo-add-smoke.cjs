@@ -34,7 +34,7 @@ const root = path.resolve(__dirname, '..');
     await app.evaluate((_, f) => globalThis.openQueue.push([f]), path.join(temp, 'paper.pdf')); await p.locator('[data-action="add-files"]').first().click();
     await p.locator('.paper-item').first().click(); await reader(p);
     // Its place: right before 그림 설명.
-    assert.deepEqual(await p.locator('.reader-annotate .pdf-tool').evaluateAll(list => list.map(b => b.dataset.action)), ['memo-pin-new', 'figure-open', 'new-annotation']);
+    assert.deepEqual(await p.locator('.reader-annotate .pdf-tool').evaluateAll(list => list.map(b => b.dataset.action)), ['figure-open', 'new-annotation', 'memo-pin-new']);
     const add = p.locator('.reader-annotate [data-action="memo-pin-new"]');
     assert.equal(await add.textContent(), '메모 추가');
     await p.evaluate(() => { state.rightCollapsed = true; render(); }); await reader(p);
@@ -80,7 +80,7 @@ const root = path.resolve(__dirname, '..');
     assert.deepEqual(fit, { label: 'Add memo', inside: true, over: 0 }, 'fits in English at 800px');
     await photo(p, 'memo-add-en-800.png');
     await app.close(); app = null;
-    console.log('Memo add smoke passed: 메모 추가 left of 그림 설명; pressed, a pin is awaited and Esc leaves no memo; a click on a source or notebook page pins a new memo there, opened in the memo tab with the cursor in it, and the text is saved; kept after a restart; the tool row fits in English at 800px.');
+    console.log('Memo add smoke passed: 그림 설명 · 주석 추가 · 메모 추가 in that order; pressed, a pin is awaited and Esc leaves no memo; a click on a source or notebook page pins a new memo there, opened in the memo tab with the cursor in it, and the text is saved; kept after a restart; the tool row fits in English at 800px.');
   } catch (error) { console.error(error); process.exitCode = 1; try { await (await app?.firstWindow())?.screenshot({ path: path.join(os.tmpdir(), `${appName.id}-memo-add-failure.png`) }); } catch {} }
   finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true }); }
 })();

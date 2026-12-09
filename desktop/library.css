@@ -231,7 +231,6 @@ body.dark .status-pill[data-status="완독"]{background:#1d3a28;color:#8fe0ae}
 
 /* Dragging papers: the sidebar collections become drop targets. */
 .paper-item[draggable="true"]{-webkit-user-drag:element}
-:is(.collection-node,.tag-item).drop-target{background:var(--pale);color:var(--accent);box-shadow:inset 0 0 0 1.5px var(--accent)}
 .paper-drag-label{position:fixed;top:-100px;left:0;max-width:260px;padding:6px 10px;border-radius:6px;background:var(--accent);color:#fff;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* The sidebar's views, as in VS Code: opened views share the height between
@@ -400,6 +399,13 @@ body.dark .status-menu button[data-status="완독"][aria-checked="true"]{backgro
 .item-title>:is(h2,h3){flex:1;min-width:0}
 .item-title .item-more{margin-top:10px}
 .reader-panel .item-title .item-more{margin-top:-4px}
+/* The panel's sidebar button sits at the end of the title's row, not on a row of its own above it. */
+.item-title .sidebar-buttons{margin:10px 0 0}.reader-panel .item-title .sidebar-buttons{margin-top:-4px}
+/* The open item's panel: its title, the attachment list and the tabs stay at the top while what is under them
+   scrolls (a long AI answer, a memo). The head reaches the panel's own edges, over its padding, so nothing shows
+   beside or above it; a line parts it from what has scrolled under. */
+.reader-panel>.panel-head{position:sticky;top:calc(var(--panel-pad)*-1);z-index:4;margin:calc(var(--panel-pad)*-1) calc(var(--panel-pad)*-1) 20px;padding:var(--panel-pad) var(--panel-pad) 0;background:var(--surface)}
+.reader-panel>.panel-head .tabs{margin-bottom:0}
 .pop-menu{position:fixed;z-index:20;display:flex;flex-direction:column;min-width:190px;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--surface);box-shadow:0 8px 24px rgba(0,0,0,.16)}
 .pop-menu button{padding:8px 12px;border-radius:5px;font-size:12px;text-align:left;white-space:nowrap}
 .pop-menu button:hover,.pop-menu button:focus-visible{background:var(--hover);outline:none}
@@ -435,9 +441,9 @@ body.dark .status-menu button[data-status="완독"][aria-checked="true"]{backgro
 /* File tree: the same triangle as the section headings; a folder lights up as a drop target. */
 .folder-caret{display:inline-flex;align-items:center;justify-content:center;height:24px;border-radius:4px}
 .folder-caret[aria-expanded="true"] .section-caret{transform:rotate(90deg)}
-/* The one place a drag would land is marked, not every place it could: the row filled, with a thin ring. Files
-   dragged in from outside mark a folder's row the same way (file-drop-target). */
-.vault-row:is(.drop-target,.file-drop-target){background:var(--pale);color:var(--accent);box-shadow:inset 0 0 0 1.5px var(--accent)}
+/* The one place a drag would land is marked, not every place it could: filled, with a thin ring. One rule for a
+   folder's row, a collection and a tag, and for files dragged in from outside (file-drop-target). */
+:is(.vault-row,.collection-node,.tag-item):is(.drop-target,.file-drop-target){background:var(--pale);color:var(--accent);box-shadow:inset 0 0 0 1.5px var(--accent)}
 /* 즐겨찾기 has the list's star. */
 .nav-star svg{fill:none;stroke:#a15c07}
 body.dark .nav-star svg{stroke:#e0a85a}
@@ -525,6 +531,8 @@ dialog.llm-dialog .llm-section:first-of-type{border-top:0}
 .reader-mode-toolbar[data-status-layout="top-compact"] [data-action="back"] .back-label{display:none}
 .reader-mode-toolbar [data-action="back"]{gap:6px}
 /* Folder ⋯: shown while the row is hovered or focused. */
+/* The list's end while more items wait to be drawn (renderer.js listRows). */
+.more-rows{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin:8px 0 16px;padding:10px;border:1px dashed var(--line);border-radius:8px;background:none;color:var(--accent);font-size:13px;cursor:pointer}.more-rows:hover{background:var(--pale)}
 .vault-row{position:relative}
 .vault-row .folder-more{position:absolute;right:4px;top:50%;transform:translateY(-50%);opacity:0;padding:0 6px;height:22px;border-radius:6px}
 .vault-row:is(:hover,:focus-within) .folder-more,.vault-row .folder-more[aria-expanded="true"]{opacity:1}
@@ -539,8 +547,8 @@ body.dark #dialog.llm-dialog{--bg:#17171c;--surface:#202027;--ink:#f2f4f6;--mute
 /* 번역 요청 사항 in the translation window: folded until there is something. */
 /* Side panel tabs: the same space between every two tabs and before 서지 and after AI.
    Two empty items at the ends take part in space-between, so the ends get the same share. */
-.reader-panel>.tabs{gap:10px;padding:0;justify-content:space-between}
-.reader-panel>.tabs::before,.reader-panel>.tabs::after{content:'';flex:0 0 0}
+.reader-panel .tabs{gap:10px;padding:0;justify-content:space-between}
+.reader-panel .tabs::before,.reader-panel .tabs::after{content:'';flex:0 0 0}
 /* A page taken from a PDF: its picture under the boxes and the ink. */
 .nb-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;pointer-events:none;user-select:none}
 .nb-size{font-size:12px}
@@ -585,6 +593,8 @@ body:not(.ink-active) .nb-text:not(.editing):hover textarea{outline-color:#cbd5e
 .insight-card.open:focus{outline:none}
 /* Welcome: the two ways in sit side by side with one height and a gap. */
 .welcome-hero{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+/* A vault being opened (the app's start, a recent vault pressed). */
+.welcome-opening{flex-basis:100%;display:flex;align-items:center;gap:8px;margin:6px 0 0;color:var(--muted);font-size:13px}.welcome-opening-dot{width:8px;height:8px;border-radius:50%;background:var(--accent);animation:welcome-opening 1s ease-in-out infinite alternate}@keyframes welcome-opening{from{opacity:.25}to{opacity:1}}@media (prefers-reduced-motion:reduce){.welcome-opening-dot{animation:none}}
 .welcome-hero h1{flex-basis:100%;margin:15px 0 22px}
 .welcome-hero>button{margin:0;height:48px}
 /* The screen language on the start screen: small, at the right of the logo row, so nothing below moves. */
@@ -779,6 +789,8 @@ body.view-window .reader-layout{display:grid!important;grid-template-columns:min
 .transfer-form{display:flex;flex-direction:column;gap:12px;min-width:min(440px,80vw);max-width:560px}
 .transfer-form .transfer-field{display:flex;flex-direction:column;gap:6px}
 .transfer-form .transfer-field[hidden]{display:none}
+/* Its lists are set as a form's fields are elsewhere (they stood as bare, thin boxes beside the padded text box). */
+.transfer-form .transfer-field select{width:100%;max-width:none;padding:10px 8px;font-size:13px}
 .transfer-form .transfer-field span{font-size:12px;color:var(--muted)}
 .transfer-form select{width:100%}
 .transfer-modes{display:flex;flex-wrap:wrap;gap:8px 18px}

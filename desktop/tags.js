@@ -217,7 +217,6 @@ document.addEventListener('keydown',event=>{
   if(event.key==='Enter'&&event.target.matches?.('.tag-color-hex')){event.preventDefault();event.target.closest('.tag-color-menu,dialog')?.querySelector('[data-apply-tag-hex]')?.click();return;}
   if(tagMenu&&['ArrowLeft','ArrowRight'].includes(event.key)&&event.target.matches('.tag-color-menu .tag-swatch')){event.preventDefault();const items=[...tagMenu.querySelectorAll('.tag-swatch')],at=items.indexOf(event.target);items[(at+(event.key==='ArrowRight'?1:items.length-1))%items.length]?.focus();return;}
   if(event.key==='Enter'&&event.target.id==='new-tag-name'){event.preventDefault();actions['create-tag']();return;}
-  if(event.key==='Enter'&&event.target.id==='tag-rename'){event.preventDefault();actions['rename-tag']();return;}
   // Enter checks the tag named in the box, or adds it as a new one.
   if(event.key==='Enter'&&event.target.id==='tag-assign-search'){event.preventDefault();if(event.target.value.trim())addAssignTag();return;}
   if(event.target.id!=='tag-search')return;

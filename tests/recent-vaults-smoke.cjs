@@ -34,6 +34,29 @@ const root = path.resolve(__dirname, '..');
     // The menus name each entry by its key.
     const keys = await p.evaluate(() => { document.body.insertAdjacentHTML('beforeend', `<div id="probe">${vaultSwitchMenu()}</div>`); const out = [...document.querySelectorAll('#probe [data-desktop-recent]')].map(n => n.dataset.desktopRecent); document.querySelector('#probe').remove(); return out; });
     assert.deepEqual(keys, [recents.find(r => r !== older).key], 'the other entry, by its key');
+    // Renaming the open vault renames its folder on disk, where it is: the sidebar and the recent vaults show the new
+    // name, the old folder is gone, the vault's records and files are in the new one, and the vault is still open.
+    const renamed = path.join(path.dirname(a), '논문 모음');
+    await p.locator('[data-vault-switch]').click(); await p.locator('.vault-menu [data-action="rename-vault"]').click();
+    assert.equal(await p.locator('#vault-rename').inputValue(), 'V'); await p.locator('#vault-rename').fill('논문 모음'); await p.keyboard.press('Enter');
+    await p.locator('#toast').filter({ hasText: '논문 모음' }).waitFor(); assert.equal(await p.evaluate(() => state.name), '논문 모음'); assert.match(await p.locator('[data-vault-switch]').innerText(), /논문 모음/);
+    assert.equal(await fs.stat(a).then(() => true, () => false), false, 'the old folder is gone'); assert.ok((await fs.stat(path.join(renamed, 'one.pdf'))).isFile()); assert.ok((await fs.stat(path.join(renamed, appName.vaultDir, 'library.json'))).isFile());
+    assert.equal('name' in JSON.parse(await fs.readFile(path.join(renamed, appName.vaultDir, 'library.json'), 'utf8')), false, 'the name is the folder\'s alone');
+    const named = await p.evaluate(async () => (await window.appApi.bootstrap()).recents);
+    assert.deepEqual(named.map(r => r.name).sort(), ['V', '논문 모음'].sort(), 'the recent vaults: the renamed one and the copy, the old place gone'); assert.equal(named.length, 2);
+    assert.equal(await p.evaluate(() => papers.length), 1); assert.equal(await p.evaluate(async () => (await window.appApi.refreshStorage(state.storageKey)).papers.length), 1, 'the vault answers from its new folder');
+    // A name that cannot be a folder's, and one taken by another folder, change nothing.
+    await fs.mkdir(path.join(path.dirname(a), 'taken'));
+    for (const [bad, said] of [['a/b', '사용할 수 없는 폴더 이름'], ['taken', '같은 이름의 폴더']]) {
+      await p.locator('.vault-row').first().click({ button: 'right' }); await p.locator('.pop-menu [data-action="rename-vault"]').click();
+      await p.locator('#vault-rename').fill(bad); await p.keyboard.press('Enter'); await p.locator('#toast').filter({ hasText: said }).waitFor(); assert.equal(await p.evaluate(() => state.name), '논문 모음');
+      await p.locator('#dialog [data-action="close"]').first().click(); assert.ok((await fs.stat(renamed)).isDirectory());
+    }
+    assert.equal(await p.evaluate(async () => (await window.appApi.refreshStorage(state.storageKey)).papers.length), 1, 'still open after a refused rename');
+    // And back, to the folder and the entry it had.
+    await p.locator('.vault-row').first().click({ button: 'right' }); await p.locator('.pop-menu [data-action="rename-vault"]').click();
+    await p.locator('#vault-rename').fill('V'); await p.keyboard.press('Enter'); await p.waitForFunction(() => state.name === 'V'); assert.ok((await fs.stat(path.join(a, 'one.pdf'))).isFile());
+    assert.ok((await p.evaluate(async () => (await window.appApi.bootstrap()).recents)).map(r => r.key).includes(older.key), 'the entry of the folder it is in again');
     // Taking the newer off the list leaves the older.
     const left = await p.evaluate(async key => window.appApi.removeRecent(key), recents.find(r => r !== older).key);
     assert.deepEqual(left.map(r => r.key), [older.key]);
@@ -43,7 +66,7 @@ const root = path.resolve(__dirname, '..');
     assert.ok(!/ENOENT|realpath|no such file/.test(missing), missing); assert.match(missing, /저장소 폴더를 찾을 수 없습니다/); assert.match(missing, /최근 목록/);
     assert.ok(missing.includes(older.where), 'the place, as the list shows it');
     await app.close(); app = null;
-    console.log('Recent vaults smoke passed: a folder and its copy are two entries with their own keys and places; each opens its own folder; one taken off leaves the other; a missing folder is said in words.');
+    console.log('Recent vaults smoke passed: a folder and its copy are two entries with their own keys and places; each opens its own folder; renaming the open vault renames its folder and keeps it open, a refused name changes nothing; one taken off leaves the other; a missing folder is said in words.');
   } catch (error) { console.error(error); process.exitCode = 1; }
   finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true }); }
 })();

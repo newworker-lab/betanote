@@ -602,7 +602,7 @@ const readSettings = async profile => JSON.parse(await fs.readFile(path.join(pro
       // The right panel's seven tabs, with short English names (Annotations kept).
       assert.deepEqual(await p.locator('.reader-panel .tabs [data-tab]').allTextContents(), ['Info', 'Files', 'Summary', 'AI', 'Annotations', 'Memo', 'Tags']);
       // English takes two rows of tabs (the panel is too narrow for one), each from the left.
-      assert.equal(await p.evaluate(() => { const tabs = [...document.querySelectorAll('.reader-panel>.tabs button')], top = tabs[0].getBoundingClientRect().top, second = tabs.filter(b => b.getBoundingClientRect().top > top + 5); return second.length === 0 || Math.abs(second[0].getBoundingClientRect().left - tabs[0].getBoundingClientRect().left) < 2; }), true, 'a second row starts under the first tab');
+      assert.equal(await p.evaluate(() => { const tabs = [...document.querySelectorAll('.reader-panel .tabs button')], top = tabs[0].getBoundingClientRect().top, second = tabs.filter(b => b.getBoundingClientRect().top > top + 5); return second.length === 0 || Math.abs(second[0].getBoundingClientRect().left - tabs[0].getBoundingClientRect().left) < 2; }), true, 'a second row starts under the first tab');
       await openSummary(); await openChat(); await p.locator('.chat-turn').waitFor();
       assert.deepEqual(await p.locator('.chat-q').allTextContents(), ['Q bbbb']); assert.equal(await p.locator('[data-chat-threads]').getAttribute('aria-label'), '2 past conversations');
       assert.equal(await p.evaluate(() => document.querySelector('#toast').textContent), '', 'no notice');

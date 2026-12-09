@@ -148,6 +148,23 @@ test('a memo rewrite sends the memo and the instruction and returns the revised 
   assert.equal((await editMemo({ respond: async () => wrapped }, 'm', { memo: 'x', instruction: 'y' })).text, '# 메모\n\n```python\nx=1\n```\n\n본문');
 });
 
+test('a question on a note takes the note\'s own pictures along, before the attached ones, and falls back to text when they are refused', async () => {
+  const { memoAssist } = require('../desktop/insight.cjs');
+  const png = n => 'data:image/png;base64,' + Buffer.from('picture ' + n).toString('base64');
+  const made = (refuse = false) => { const auth = { calls: [], imageMessage: (content, pictures) => ({ role: 'user', content, pictures }), respond: async (m, input, instructions) => { auth.calls.push({ input: JSON.parse(input[0].content), pictures: input[0].pictures || [], instructions }); if (refuse && input[0].pictures) throw Object.assign(Error('this model does not support image input'), { status: 400 }); return '답'; } }; return auth; };
+  const ask = { mode: 'ask', title: 'Paper', memo: '![그림](note-image:' + 'a'.repeat(32) + '.png)\n\n설명', instruction: '이 그림의 축은?' };
+  let auth = made(); let out = await memoAssist(auth, 'm', { ...ask, noteImages: [png(1), png(2), png(3)], images: [png(9)] });
+  assert.deepEqual(auth.calls[0].pictures, [png(1), png(2), png(9)], 'two of the note first, then the attached one'); assert.equal(auth.calls[0].input.images, 3); assert.equal(out.noteImages, 2);
+  assert.match(auth.calls[0].instructions, /The first 2 pictures are the ones kept in the note itself/);
+  // None in the note: asked as before, the instructions unchanged.
+  auth = made(); out = await memoAssist(auth, 'm', ask); assert.deepEqual(auth.calls[0].pictures, []); assert.equal('images' in auth.calls[0].input, false); assert.doesNotMatch(auth.calls[0].instructions, /kept in the note itself/); assert.deepEqual(out, { text: '답' });
+  // A model that takes no pictures: the reader attached none, so the question is asked once more with the text alone.
+  auth = made(true); out = await memoAssist(auth, 'm', { ...ask, noteImages: [png(1)] }); assert.equal(auth.calls.length, 2); assert.deepEqual(auth.calls[1].pictures, []); assert.deepEqual(out, { text: '답' });
+  // Attached by the reader and refused: the refusal is theirs to see.
+  auth = made(true); await assert.rejects(memoAssist(auth, 'm', { ...ask, noteImages: [png(1)], images: [png(9)] }), /image input/);
+  // A connection that takes no pictures sends none of the note's.
+  const plain = { calls: [], respond: async (m, input) => { plain.calls.push(input[0]); return '답'; } }; await memoAssist(plain, 'm', { ...ask, noteImages: [png(1)] }); assert.equal(typeof plain.calls[0].content, 'string'); assert.equal('images' in JSON.parse(plain.calls[0].content), false);
+});
 test('a question on a memo or summary section sends the question with the section and the chosen passage as context', async () => {
   const { memoAssist } = require('../desktop/insight.cjs');
   const auth = { calls: [], respond: async (m, input, instructions) => { auth.calls.push({ input: JSON.parse(input[0].content), instructions }); return '```markdown\n답: $x$\n```'; } };
@@ -212,7 +229,7 @@ test('a question goes with every page as a picture (to a connection that takes i
   const [paper, asked] = calls[0].input; assert.equal(calls[0].input.length, 2, 'the paper, then the question');
   assert.equal(paper.images.length, 4); assert.deepEqual(Object.keys(JSON.parse(paper.content)), ['title', 'pageImages', 'evidence']); assert.deepEqual(JSON.parse(paper.content).pageImages, [1, 2, 3, 4]);
   assert.deepEqual(JSON.parse(asked.content), { question: '식은?' }); assert.equal(calls[0].options.cacheFirst, true); assert.equal(calls[0].options.json, true);
-  assert.match(calls[0].instructions, /pageImages, when given/); assert.match(calls[0].instructions, /Write mathematics as LaTeX/);
+  assert.match(calls[0].instructions, /pageImages, when given/); assert.match(calls[0].instructions, /Write every formula as LaTeX between dollar signs/);
   assert.equal(r.coverage.pageImages, 4); assert.equal(r.sections.answer[0].text, '그림 2의 식은 $E = mc^2$ 입니다.');
   // Not every page, a picture that is not a PNG, or a connection without images: the text alone, as before.
   for (const [auth, pageImages] of [[seeing(answer), [png, png, png]], [seeing(answer), [png, png, png, 'data:image/gif;base64,R0lG']], [model({ answer: [], insufficient: true }), four]]) {

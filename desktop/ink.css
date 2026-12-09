@@ -87,8 +87,15 @@ body.ink-active :is(.app-ink-layer,.nb-page).ink-over-selection{cursor:grab}
 .ink-grabbing,.nb-page.ink-grabbing *{cursor:grabbing!important}
 .ink-grab-sheet{position:fixed;inset:0;z-index:2147483000;cursor:grabbing}
 /* Annotations gathered in page order (주석 모아 보기). */
-.annotation-collection{padding-left:20px;max-height:60vh;overflow:auto}
+.annotation-collection{padding-left:34px;max-height:60vh;overflow:auto}
 .annotation-collection li{margin:6px 0;line-height:1.5}
+/* The large view (ink.js inkCollectAnnotations): the list fills the dialog and scrolls in it; the corner resizes it. */
+.annotation-collection-dialog .annotation-collection{flex:1;min-height:0;max-height:none;margin:0}
+.annotation-collection-dialog .actions{flex-shrink:0}
+/* Its window: the list alone, as wide as reads well. */
+.annotation-window.note-window{display:block;overflow:auto!important}
+.annotation-window .annotation-collection{max-height:none;overflow:visible;max-width:860px}
+.annotation-window-note{color:var(--orange)}
 /* Text box edited in place on the page, with a format bar above it. */
 /* The editor is the box itself (its padding, border and fill are set from the box, transparent without one: inkTextLayout);
    the blue line that marks it as being edited is an outline outside the box's own border. */

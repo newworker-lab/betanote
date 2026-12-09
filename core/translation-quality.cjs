@@ -1,11 +1,12 @@
 // Heuristics flag possible omissions for review; they do not certify translation quality. The warnings are
 // saved with the translation in Korean whatever the screen, so the record and its hash stay the same; the
 // screen and a saved PDF name them through pdf-layout warningText().
+const {plainScripts,GRAPHIC_MARK}=require('./pdf-text.js');
 function reviewTranslation(original,translation){
  // Subscript/superscript tags are markup, not text ("OD<sub>600</sub>" reads OD600).
  // A drawing's marker (⟦g:page:x:y:width:height⟧) is a place on the page, not numbers of the text: the model may write
  // a one-symbol drawing out (translation-core.cjs oneSymbol), and the marker's figures then read as five numbers left out.
- const plain=text=>String(text??'').replace(/<\/?(?:sub|sup|b|tt|i)>/g,'').replace(/⟦g:\d+:\d+:\d+:\d+:\d+⟧/g,' ');original=plain(original);translation=plain(translation);
+ const plain=text=>plainScripts(text).replace(new RegExp(GRAPHIC_MARK,'g'),' ');original=plain(original);translation=plain(translation);
  const numbers=text=>[...text.normalize('NFKC').replace(/−/g,'-').matchAll(/(?<![\p{L}\p{N}])[-+]?\d+(?:[.,]\d+)*(?:[eE][+-]?\d+)?%?/gu)].map(m=>m[0]);
  // In Korean a number may follow a letter ("제19권", "약5배"); in the source it may not ("P2", "A362T").
  const translated=text=>[...text.normalize('NFKC').replace(/−/g,'-').matchAll(/(?<![A-Za-z\p{N}])[-+]?\d+(?:[.,]\d+)*(?:[eE][+-]?\d+)?%?/gu)].map(m=>m[0]);

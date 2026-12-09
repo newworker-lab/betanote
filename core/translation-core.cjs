@@ -2,7 +2,7 @@
 // protection of formulas, the split of a page into requests and their cache keys, and the page a
 // translation is printed from. Nothing here reads a file, opens a connection or needs Node or
 // Electron (tests/core-boundary.test.cjs); desktop/translation.cjs runs the jobs around it.
-const {warningText,escapeHtml,plainScripts,richHtml,emphasis,mathSpans,graphicSpans,translationFontSize,formulaOnly,layoutBlocks,pageTypography,typographyCss,sectionDocument,holeFloats,holeClip}=require('./pdf-layout.js');
+const {GRAPHIC,warningText,escapeHtml,plainScripts,richHtml,emphasis,mathSpans,graphicSpans,translationFontSize,formulaOnly,layoutBlocks,pageTypography,typographyCss,sectionDocument,holeFloats,holeClip}=require('./pdf-layout.js');
 const {sha256}=require('./sha256.cjs');
 const {tr,trIn}=require('./i18n.js');
 // Built once: a segmenter per block cost thousands of instances per paper.
@@ -99,7 +99,8 @@ function checkReply(source,text,context={}){
 function protectedSpans(text){return [...mathSpans(text),...graphicSpans(text)].sort((a,b)=>a.index-b.index);}
 // A drawing's marker (⟦g:page:x:y:width:height⟧) no wider than one character with its prime or index: an em and a
 // half of the paragraph's type (the marker reaches a little past the ink, towards the next word).
-function oneSymbol(text,fontSize){const m=/^⟦g:\d+:\d+:\d+:(\d+):(\d+)⟧$/.exec(String(text));return Boolean(m&&fontSize>0&&Number(m[1])<=fontSize*1.5&&Number(m[2])<=fontSize*1.6);}
+const ONE_MARKER=new RegExp('^'+GRAPHIC.source+'$');
+function oneSymbol(text,fontSize){const m=ONE_MARKER.exec(String(text));return Boolean(m&&fontSize>0&&Number(m[4])<=fontSize*1.5&&Number(m[5])<=fontSize*1.6);}
 function protectMath(block){
   let prefix='PAPINOTE_MATH_'+digest([block.id,block.text]).slice(0,12)+'_';
   while(block.text.includes(prefix))prefix+='X';

@@ -1,5 +1,5 @@
-/* Live view scanner: where the math, pictures, source headers, list items, tables, code blocks and inline
-   marks of a memo are, as text offsets. The live editor renders each one in place unless the
+/* Live view scanner: where the math, pictures, source headers, rules, quotes, list items, tables, code blocks and
+   inline marks (bold and the like, links, page references, escaped marks) of a memo are, as text offsets. The live editor renders each one in place unless the
    cursor is inside it (then its source shows). Nothing inside a code block is scanned.
    Runs in the renderer bundle and in Node for tests. */
 (function (root, factory) {
@@ -9,10 +9,9 @@
   const marks = typeof module === 'object' && module.exports ? require('./md-marks.js') : root.appMdMarks;
   const api = factory(labels, marks);
   if (typeof module === 'object' && module.exports) module.exports = api; else root.appLiveScan = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (labels, { marks }) {
-  const IMAGE = /^!\[([^\]\n]{0,200})\]\(note-image:([0-9a-f]{32}\.png)\)$/;
-  // A table's rule line under its head, as the reading view takes it (markdown.js): | --- | :--: | with two or more dashes.
-  const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (labels, { marks, syntax }) {
+  // The patterns are the reading view's own (md-marks.js syntax), so the two views take the same lines for the same things.
+  const { IMAGE, TABLE_RULE } = syntax, ITEM = new RegExp(syntax.LIST.source + '(' + syntax.TASK.source.slice(1) + ')?');
   // A head the app wrote, in whichever language wrote it; its label is the Korean kind name the editor compares with.
   const source = t => { const head = labels().readMemoHead(t); return head && !/[\]\n]/.test(head.detail) ? { label: head.kind === 'explain' ? 'AI 설명' : '그림 설명', detail: head.detail, page: head.page || null } : null; }; // i18n:keep — internal kind values
   function scan(text) {
@@ -22,7 +21,7 @@
       const line = lines[i], t = line.trim(), start = starts[i];
       // A code block, ``` or ~~~ to the same again (one never closed runs to the end, as in the reading view): one
       // range drawn as the reading view draws it; nothing in it is scanned.
-      const fence = t.match(/^(```|~~~)(.*)$/);
+      const fence = t.match(syntax.FENCE);
       if (fence) {
         let j = i + 1; while (j < lines.length && !lines[j].trim().startsWith(fence[1])) j++;
         const last = Math.min(j, lines.length - 1);
@@ -41,19 +40,31 @@
           out.push({ kind: 'mathBlock', from: start, to: starts[j] + lines[j].length, tex: body }); i = j; continue;
         }
       }
+      // \[ … \] as a block, on one line or over several (the reading view reads it as $$ … $$: markdown.js normalizeMath).
+      if (t.startsWith('\\[')) {
+        let j = i; while (j < lines.length && !lines[j].trim().endsWith('\\]')) j++;
+        if (j < lines.length && (j > i || t.length > 4)) {
+          const body = lines.slice(i, j + 1).join('\n').trim().slice(2, -2).trim();
+          if (body) { out.push({ kind: 'mathBlock', from: start, to: starts[j] + lines[j].length, tex: body }); i = j; continue; }
+        }
+      }
       const image = t.match(IMAGE); if (image) { const lead = line.indexOf(t); out.push({ kind: 'image', from: start + lead, to: start + lead + t.length, alt: image[1], name: image[2] }); continue; }
       const head = source(t); if (head) { const lead = line.indexOf(t); out.push({ kind: 'source', from: start + lead, to: start + lead + t.length, ...head }); continue; }
-      const heading = line.match(/^(#{1,6})\s+/); if (heading) out.push({ kind: 'heading', from: start, to: start + line.length, level: Math.min(3, heading[1].length), marker: heading[0].length });
+      // A rule: three or more of -, * or _ alone on a line (before the list: "- - -" is a rule, not an item).
+      if (syntax.RULE.test(t)) { out.push({ kind: 'rule', from: start, to: start + line.length }); continue; }
+      // A quoted line: its > (and the space after) is the marker; what follows is read for inline marks.
+      const quote = line.match(syntax.QUOTE); if (quote) { out.push({ kind: 'quote', from: start, to: start + line.length, marker: quote[0].length }); inline(line, start, out, quote[0].length); continue; }
+      const heading = line.match(syntax.HEADING); if (heading) out.push({ kind: 'heading', from: start, to: start + line.length, level: Math.min(3, heading[1].length), marker: heading[0].length });
       // A list item ("- ", "* ", "+ ", "1. ", "1) ", a to-do "- [ ] "), wherever it stands (right under a paragraph too, as
       // the reading view takes it): its marker, how deep it is (two spaces a level), its number or its box.
-      const item = line.match(/^(\s*)([-*+]|(\d{1,3})[.)])\s+(\[([ xX])\]\s+)?/);
+      const item = line.match(ITEM);
       if (item) out.push({ kind: 'list', from: start, to: start + line.length, marker: item[0].length, ordered: Boolean(item[3]), label: item[3] ? item[2] : null, depth: Math.floor(item[1].replace(/\t/g, '  ').length / 2), task: item[5] ? item[5].toLowerCase() : null });
       inline(line, start, out);
     }
     return out.sort((a, b) => a.from - b.from || b.to - a.to);
   }
-  function inline(line, start, out) {
-    const taken = []; // ranges already used (code, math) where no other mark starts
+  function inline(line, start, out, begin = 0) {
+    const taken = begin ? [[0, begin]] : []; // ranges already used (a quote's marker, code, math) where no other mark starts
     const free = (a, b) => !taken.some(([x, y]) => a < y && b > x);
     // Code spans.
     for (let k = 0; k < line.length; k++) {
@@ -70,6 +81,25 @@
       let end = -1; for (let m = k + 1; m < line.length; m++) { if (line[m] === '\\') { m++; continue; } if (line[m] === '$') { if (line[m + 1] !== '$' && !/\s/.test(line[m - 1]) && !/\d/.test(line[m + 1] || '')) end = m; break; } }
       if (end > k + 1 && free(k, end + 1)) { out.push({ kind: 'math', display: false, from: start + k, to: start + end + 1, tex: line.slice(k + 1, end) }); taken.push([k, end + 1]); k = end; }
     }
+    // \( x \) and \[ x \] in a line, as the reading view reads them.
+    for (const [open, close, display] of [['\\(', '\\)', false], ['\\[', '\\]', true]]) {
+      for (let k = line.indexOf(open); k >= 0; k = line.indexOf(open, k + 2)) {
+        const end = line.indexOf(close, k + 2);
+        if (end < 0) break;
+        if (end > k + 2 && free(k, end + 2) && line.slice(k + 2, end).trim()) { out.push({ kind: 'math', display, from: start + k, to: start + end + 2, tex: line.slice(k + 2, end).trim() }); taken.push([k, end + 2]); k = end; }
+      }
+    }
+    // A mark kept as written by a backslash before it (\* is a star): the backslash hides, the mark is no marker.
+    for (const m of line.matchAll(syntax.ESCAPE)) if (free(m.index, m.index + 2)) { out.push({ kind: 'escape', from: start + m.index, to: start + m.index + 2 }); taken.push([m.index, m.index + 2]); }
+    // [label](https://…): the label is the link; the brackets and the address hide. The label keeps its own marks.
+    for (const m of line.matchAll(syntax.LINK)) {
+      const from = m.index, to = from + m[0].length, labelEnd = from + 1 + m[1].length;
+      if (!free(from, from + 1) || !free(labelEnd, to)) continue;
+      out.push({ kind: 'link', from: start + from, to: start + to, open: 1, close: to - labelEnd, url: m[2] }); taken.push([from, from + 1], [labelEnd, to]);
+    }
+    // An address written out, and (p. 3): a page of the paper.
+    for (const m of line.matchAll(syntax.URL)) { const from = m.index + m[1].length, to = from + m[2].length; if (free(from, to)) { out.push({ kind: 'url', from: start + from, to: start + to, url: m[2] }); taken.push([from, to]); } }
+    for (const m of line.matchAll(syntax.PAGE)) if (free(m.index, m.index + m[0].length)) out.push({ kind: 'page', from: start + m.index, to: start + m.index + m[0].length, page: Number(m[1]) });
     // Bold, italic, strike and highlight, one inside another where they nest; no marker inside code or math.
     for (const m of marks(line, k => !free(k, k + 1))) out.push({ ...m, from: start + m.from, to: start + m.to });
   }

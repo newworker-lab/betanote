@@ -232,4 +232,14 @@ class TranslationJobs {
   cancel(id){const job=this.jobs.get(id);if(job?.state==='running'){job.controller.abort();job.queue=[];job.state='cancelled';job.message=tr('번역을 중단했습니다. 완료한 청크는 이어서 번역할 때 재사용합니다.');job.metrics.totalMs=Date.now()-job.metrics.startedAt;clearTimeout(job.timer);}}
   stopAll(connection){for(const job of this.jobs.values())if(!connection||job.connection===connection)this.cancel(job.id);}
 }
-module.exports={checkReply,TranslationJobs,source,validatePages,exportHtml,applyLayoutPlan,applyFlow,repairPages,restoreUnit};
+// The script the print window runs. The window has no modules, so core/pdf-text.js and core/pdf-layout.js are run
+// there as they are (they put themselves on the window, as in the app's own page) and preparePrintDocument is given
+// pdf-layout's functions: the saved PDF is set by the very code the screen is set by. Whoever prints (main.cjs, the
+// tests) asks here. limits: the fits to hold to; the app's own unless a test asks for others.
+let printModules=null;
+function printScript(language='ko',limits){
+  const fs=require('node:fs'),path=require('node:path'),{preparePrintDocument,printText}=require('../core/pdf-print.cjs'),{MIN_FIT,MIN_FIT_LINE,TAIL_FIT,HARD_FIT}=require('../core/pdf-layout.js');
+  printModules||=['pdf-text.js','pdf-layout.js'].map(name=>fs.readFileSync(path.join(__dirname,'..','core',name),'utf8')).join('\n;\n');
+  return `${printModules}\n;(${preparePrintDocument.toString()})(appPdfLayout.backgroundSample,appPdfLayout.emphasis,${JSON.stringify(limits||{body:MIN_FIT,line:MIN_FIT_LINE,tail:TAIL_FIT,hard:HARD_FIT})},${JSON.stringify(printText(language))},appPdfLayout)`;
+}
+module.exports={checkReply,TranslationJobs,source,validatePages,exportHtml,printScript,applyLayoutPlan,applyFlow,repairPages,restoreUnit};

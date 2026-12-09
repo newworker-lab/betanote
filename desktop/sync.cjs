@@ -226,7 +226,7 @@ class SyncEngine {
       } else records[key] = { ...base, value: values[key] };
     }
     await fs.mkdir(path.join(this.shared, 'devices'), { recursive: true });
-    await atomicJson(path.join(this.shared, 'devices', this.deviceId + '.json'), { version: FILE_VERSION, kinds: KINDS, vaultId: this.library.data.id, vaultName: path.basename(this.library.root), deviceId: this.deviceId, deviceName: this.deviceName, publishedAt: new Date().toISOString(), records });
+    await atomicJson(path.join(this.shared, 'devices', this.deviceId + '.json'), { version: FILE_VERSION, kinds: KINDS, vaultId: this.library.data.id, vaultName: this.library.name, deviceId: this.deviceId, deviceName: this.deviceName, publishedAt: new Date().toISOString(), records });
     await atomicJson(this.stateFile, state);
     await this.tidyValueFiles(valueDir, named, peers, skipped).catch(error => this.onProblem?.('sync-tidy', error));
     return report;

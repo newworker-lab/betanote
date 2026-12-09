@@ -102,8 +102,21 @@ const root = path.resolve(__dirname, '..');
       const saved = JSON.parse(await fs.readFile(path.join(vault, appName.vaultDir, 'library.json'), 'utf8')); assert.ok(saved.annotations.some(x => x.body === '직접 고친 주석'));
       // 넓게 편집 opens the same editor without the AI panel.
       await p.locator('.memo-card.annot').filter({ hasText: '직접 고친 주석' }).locator('[data-edit-annotation]').click(); await p.locator('.annotation-editor-dialog #note-editor').waitFor();
-      assert.equal(await p.locator('.annotation-editor-dialog .note-ai').evaluate(n => n.hidden), true); await p.locator('.annotation-editor-dialog [data-md-view="live"]').click(); await p.locator('#dialog [data-action="close"]').first().click();
-      done.push('an annotation opens in the wide editor with AI ask and rewrite, undo and save');
+      assert.equal(await p.locator('.annotation-editor-dialog .note-ai').evaluate(n => n.hidden), true); await p.locator('.annotation-editor-dialog [data-md-view="live"]').click();
+      // 새 창에서 보기, as a memo has: in the wide editor's toolbar and on the open card. What is typed there is the annotation's text everywhere.
+      const [own] = await Promise.all([app.waitForEvent('window'), p.locator('.annotation-editor-dialog .dialog-head [data-editor-window]').click()]);
+      await own.locator('.md-live .cm-content').waitFor(); assert.equal(await p.locator('#dialog').evaluate(d => d.open), false, 'the dialog gives way to the window');
+      assert.equal(await own.locator('#note-editor').inputValue(), '직접 고친 주석'); assert.equal(await own.locator('.md-toolbar [data-editor-ai]').count(), 1); assert.equal(await own.locator('.md-toolbar [data-editor-window]').count(), 0);
+      await own.locator('.md-live .cm-content').click(); await own.keyboard.press('ControlOrMeta+A'); await own.keyboard.type('창에서 고친 주석');
+      await p.waitForFunction(() => itemAnnotations.some(a => a.body === '창에서 고친 주석'));
+      await own.locator('.editor-title').fill('창 주석 제목'); await p.waitForFunction(() => itemAnnotations.some(a => a.title === '창 주석 제목')); assert.equal(await own.title(), '창 주석 제목');
+      await own.close({ runBeforeUnload: true }); await p.locator('.memo-card.annot').filter({ hasText: '창 주석 제목' }).waitFor();
+      await p.locator('.memo-card.annot').filter({ hasText: '창 주석 제목' }).click(); const tools = await p.locator('.memo-card.annot.open .memo-actions button').evaluateAll(list => list.map(b => Object.keys(b.dataset)[0]));
+      assert.deepEqual(tools, ['annotFold', 'annotAi', 'editAnnotation', 'annotWindow', 'deleteAnnotation'], 'the open card: 접기 · AI · 넓게 편집 · 새 창 · 휴지통, a memo\'s order');
+      assert.equal(await p.locator('.memo-card.annot.open [data-annot-body]').inputValue(), '창에서 고친 주석');
+      const [again] = await Promise.all([app.waitForEvent('window'), p.locator('.memo-card.annot.open [data-annot-window]').click()]); assert.equal(await again.locator('#note-editor').inputValue(), '창에서 고친 주석'); await again.close();
+      await p.locator('.memo-card.annot.open [data-annot-fold]').click();
+      done.push('an annotation opens in the wide editor with AI ask and rewrite, undo and save, and in a window of its own');
     }
 
     // 4. Memo pin from Ctrl+7: the text tool's second way pins a new memo where the original is pressed;
@@ -173,6 +186,10 @@ const root = path.resolve(__dirname, '..');
     sent = await app.evaluate(() => globalThis.memoRequests.at(-1)); assert.equal(sent.images, 1); assert.equal(sent.sentImages, 1, 'the picture goes beside the question');
     await p.locator('[data-editor-ai-take="append"]').click(); await p.waitForFunction(k => /\*\*Q\. 이 그림은\?\*\*\n\n!\[질문 그림\]\(note-image:/.test(notes[k]), key);
     assert.equal(await p.locator('.memo-ai-image-list .rules-image').count(), 0, 'pictures clear after adding');
+    // A question that follows the note up, with nothing attached: the picture kept in the note goes along again.
+    await p.locator('#editor-ai-instruction').fill('그 그림의 축은?'); await p.locator('[data-editor-ai-send]').click(); await p.locator('.memo-ai-preview').waitFor();
+    sent = await app.evaluate(() => globalThis.memoRequests.at(-1)); assert.equal(sent.question, '그 그림의 축은?'); assert.match(sent.note, /note-image:/); assert.equal(sent.images, 1); assert.equal(sent.sentImages, 1, "the note's own picture is sent with a follow-up");
+    await p.locator('[data-editor-ai-discard]').click();
     await p.locator('[data-memo-ai-mode="edit"]').click(); await p.locator('[data-memo-ai-preset="핵심만 요약"]').click(); assert.equal(await p.locator('#editor-ai-instruction').inputValue(), '핵심만 요약');
     await p.locator('[data-editor-ai-send]').click(); await p.locator('.memo-ai-preview').waitFor();
     await p.locator('[data-editor-ai-take="replace"]').click(); await p.waitForFunction(k => notes[k] === '다듬은 메모\n\n- 하나', key);

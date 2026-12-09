@@ -26,7 +26,7 @@ const root=path.resolve(__dirname,'..');
     const images=await ui.evaluate(pages=>pages.map((p,i)=>{const c=document.createElement('canvas');c.width=p.width;c.height=p.height;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);if(i===2){x.fillStyle='#f0f0f0';x.fillRect(267,120,500,300);}return c.toDataURL('image/png');}),pages);
     const output=await app.evaluate(async({app,BrowserWindow},{pages,images,temp})=>{
       const require=process.getBuiltinModule('module').createRequire(app.getAppPath()+'/package.json'),fs=require('node:fs/promises'),path=require('node:path'),{uiUrl,printPage}=require('./desktop/ui-protocol.cjs');
-      const {exportHtml}=require('./desktop/translation.cjs'),{preparePrintDocument,printText}=require('./core/pdf-print.cjs'),{backgroundSample,emphasis,MIN_FIT,MIN_FIT_LINE}=require('./core/pdf-layout.js');
+      const {exportHtml,printScript}=require('./desktop/translation.cjs'),{MIN_FIT,MIN_FIT_LINE}=require('./core/pdf-layout.js');
       const fontDir=path.join(app.getAppPath(),'dist/fonts');
       const fontCss=(await fs.readFile(path.join(fontDir,'font.css'),'utf8')).replace(/url\(\.\/files\/([^)]*)\)/g,(_,name)=>`url("${uiUrl('fonts/files/'+name)}")`);
       // As main.cjs printPdf does: the page is served at app://ui/print/<token>, the fonts from app://ui (its CSP's 'self').
@@ -34,7 +34,7 @@ const root=path.resolve(__dirname,'..');
       const printer=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
       try{
         await printer.loadURL(page.url);
-        const adjustments=await printer.webContents.executeJavaScript(`(${preparePrintDocument.toString()})(${backgroundSample.toString()},${emphasis.toString()},${JSON.stringify({body:MIN_FIT,line:MIN_FIT_LINE})},${JSON.stringify(printText())})`);
+        const adjustments=await printer.webContents.executeJavaScript(printScript('ko',{body:MIN_FIT,line:MIN_FIT_LINE}));
         const layout=await printer.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.page')).map(p=>({source:p.dataset.sourcePage,continuation:p.dataset.continuationFor,index:p.dataset.continuationIndex,emptyMasks:Array.from(p.querySelectorAll('.block')).filter(b=>!b.textContent.trim()).length,width:parseFloat(p.style.width),height:parseFloat(p.style.height),blocks:Array.from(p.querySelectorAll('.block')).filter(b=>b.textContent).map(b=>({id:b.dataset.blockId,role:b.dataset.typography,text:b.textContent,strong:b.querySelector('strong')?.textContent||'',x:parseFloat(b.style.left),y:parseFloat(b.style.top),width:parseFloat(b.style.width),height:parseFloat(b.style.height),font:parseFloat(getComputedStyle(b).fontSize),leading:parseFloat(getComputedStyle(b).lineHeight),weight:getComputedStyle(b).fontWeight,background:getComputedStyle(b).backgroundColor,overflow:b.scrollHeight>b.clientHeight+1||b.scrollWidth>b.clientWidth+1,subs:b.querySelectorAll('sub').length,sups:b.querySelectorAll('sup').length}))}))`);
         // The Korean text is set in the bundled font: it loaded under the page's Content-Security-Policy.
         const fonts=await printer.webContents.executeJavaScript(`document.fonts.ready.then(()=>Array.from(document.fonts).filter(f=>f.status==='loaded').map(f=>f.family.replace(/["']/g,'')))`);

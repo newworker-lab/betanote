@@ -56,6 +56,12 @@ class BlockWidget extends WidgetType {
   }
   ignoreEvent() { return false; }
 }
+// A rule (---) drawn as a line across the editor.
+class RuleWidget extends WidgetType {
+  eq() { return true; }
+  toDOM() { const rule = document.createElement('span'); rule.className = 'cm-rule'; rule.setAttribute('role', 'separator'); return rule; }
+  ignoreEvent() { return false; }
+}
 const hidden = Decoration.replace({});
 // Enter in a list item starts the next item: the same indent and bullet, the next number (those after follow on), an
 // open box for a to-do. On an empty item it ends the list (an indented one comes out a level). One transaction, so one
@@ -131,6 +137,21 @@ function decorations(state, options) {
       ranges.push(active ? Decoration.mark({ class: 'cm-list-src' }).range(m.from, m.from + m.marker) : Decoration.replace({ widget: new ListWidget(m) }).range(m.from, m.from + m.marker));
     }
     else if (m.kind === 'heading') { ranges.push(Decoration.line({ class: `cm-h${m.level}` }).range(m.from)); if (!active) ranges.push(hidden.range(m.from, m.from + m.marker)); }
+    // A rule: a line across, its dashes showing as source while the cursor is on it.
+    else if (m.kind === 'rule') { ranges.push(Decoration.line({ class: active ? 'cm-rule-source-line' : 'cm-rule-line' }).range(m.from)); if (!active) ranges.push(Decoration.replace({ widget: new RuleWidget() }).range(m.from, m.to)); }
+    // A quoted line: set in with a bar at its edge; the > hides unless the cursor is on the line.
+    else if (m.kind === 'quote') { ranges.push(Decoration.line({ class: 'cm-quote' }).range(m.from)); if (!active && m.marker < m.to - m.from) ranges.push(hidden.range(m.from, m.from + m.marker)); }
+    // A link: its label shows as a link; the brackets and the address hide unless the cursor is in it. An address
+    // written out and a page reference are links as they stand. Ctrl/Cmd+click follows one (a click sets the cursor).
+    else if (m.kind === 'link') {
+      const follow = tr('{target} · Ctrl+클릭으로 열기', { target: m.url });
+      if (active) ranges.push(Decoration.mark({ class: 'cm-link-source' }).range(m.from, m.to));
+      else { ranges.push(hidden.range(m.from, m.from + m.open)); ranges.push(Decoration.mark({ class: 'cm-link', attributes: { title: follow } }).range(m.from + m.open, m.to - m.close)); ranges.push(hidden.range(m.to - m.close, m.to)); }
+    }
+    else if (m.kind === 'url') ranges.push(Decoration.mark({ class: 'cm-link', attributes: { title: tr('{target} · Ctrl+클릭으로 열기', { target: m.url }) } }).range(m.from, m.to));
+    else if (m.kind === 'page') ranges.push(Decoration.mark({ class: 'cm-link cm-page', attributes: { title: tr('{page}쪽으로 이동 · Ctrl+클릭', { page: m.page }) } }).range(m.from, m.to));
+    // An escaped mark: the backslash hides unless the cursor is at it.
+    else if (m.kind === 'escape') { if (!active) ranges.push(hidden.range(m.from, m.from + 1)); }
     else {
       // Bold, italic, strike, highlight, code: styled; the markers hide unless the cursor is there (in the outermost
       // of marks one inside another, so ***x*** shows all its stars, not some).
@@ -175,6 +196,13 @@ function create(parent, options) {
         keymap.of([{ key: 'Enter', run: listEnter }, ...(options.keys || []), ...defaultKeymap, ...historyKeymap, indentWithTab]), listAfterBreak,
         EditorView.updateListener.of(update => { if (update.docChanged && !external) { padded = false; options.onChange?.(update.state.doc.toString()); } if (update.focusChanged && !update.view.hasFocus && padded) queueMicrotask(unpad); if (update.selectionSet || update.docChanged) options.onCursor?.(view); }),
         EditorView.contentAttributes.of({ 'aria-label': tr('메모 라이브 편집'), spellcheck: 'false' }),
+        // Ctrl/Cmd+click on a link, an address or a page reference follows it (options.openLink, options.openPage).
+        EditorView.domEventHandlers({ mousedown(event, view) {
+          if (!(event.ctrlKey || event.metaKey) || event.button !== 0) return false;
+          const pos = view.posAtCoords({ x: event.clientX, y: event.clientY }); if (pos === null) return false;
+          const hit = scanOf(view.state.doc).find(m => ['link', 'url', 'page'].includes(m.kind) && pos >= m.from && pos <= m.to); if (!hit) return false;
+          event.preventDefault(); if (hit.kind === 'page') options.openPage?.(hit.page); else options.openLink?.(hit.url); return true;
+        } }),
       ],
     }),
   });

@@ -103,5 +103,22 @@
     for (let i = 0; i <= text.length; i++) { html += (closes.get(i) || '') + (opens.get(i) || ''); if (i < text.length && !drop[i]) html += text[i]; }
     return html;
   }
-  return { marks, marksHtml };
+  // What a memo's Markdown is made of besides those marks, written once: the reading view (markdown.js) and the live
+  // view (live-scan.js) both read by these, so a line one of them takes for a rule, a table or a link the other does
+  // too. The patterns with g are for replace() and matchAll() only (test() would remember where it stopped).
+  const syntax = {
+    FENCE: /^(```|~~~)(.*)$/,                                              // a code block's first line, trimmed
+    TABLE_RULE: /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/,       // | --- | :--: | under a table's head
+    IMAGE: /^!\[([^\]\n]{0,200})\]\(note-image:([0-9a-f]{32}\.png)\)$/,    // a picture saved with the memo, trimmed
+    RULE: /^([-*_])(\s*\1){2,}$/,                                          // ---, ***, ___, - - - (trimmed; before a list)
+    HEADING: /^(#{1,6})\s+/,                                               // its marks and the space after
+    QUOTE: /^\s*>\s?/,                                                     // a quoted line's marker
+    LIST: /^(\s*)([-*+]|(\d{1,3})[.)])\s+/,                                // an item's indent, its bullet or number (3: the digits)
+    TASK: /^\[([ xX])\]\s+/,                                               // a to-do's box, after the item's marker
+    LINK: /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,                       // [label](https://…)
+    URL: /(^|[\s(])(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g,             // an address written out (1: what stands before it)
+    PAGE: /\(p\.\s?(\d{1,4})\)/g,                                          // (p. 3): a page of the paper
+    ESCAPE: /\\([*_~=`\\[\]#|<>])/g,                                       // a mark kept as written by a backslash
+  };
+  return { marks, marksHtml, syntax };
 });

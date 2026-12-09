@@ -139,7 +139,8 @@ async function samplePdf(file, texts) { const doc = await PDFDocument.create(), 
     await p.locator('[data-action="clear-search"]').click(); await p.locator('.search-banner').waitFor({ state: 'detached' }); assert.equal(await p.locator(".paper-item").count(), listed);
     // Saved search, then PDF full-text search by page.
     await p.locator('[data-nav="전체 자료"]').click(); await p.locator('#search').fill('methods');await p.locator('#search').press('Enter'); await p.locator('[data-action="save-search"]').click();
-    await p.locator('#search-name').fill('WHO 자료'); await p.locator('[data-action="confirm-save-search"]').click(); await p.locator('[data-saved-search]').waitFor();
+    // Enter in a dialog's one-line box presses its main button, in every dialog alike (app.js): here 저장.
+    await p.locator('#search-name').fill('WHO 자료'); await p.locator('#search-name').press('Enter'); await p.locator('[data-saved-search]').waitFor(); assert.equal(await p.locator('#dialog[open]').count(), 0);
     await p.locator('#search').fill(''); await p.locator('[data-nav="전체 자료"]').click(); await p.locator('[data-saved-search]').click();
     assert.deepEqual(await p.locator('.paper-item h3').allTextContents(), ['Research methods']);
     // A saved search named like the app's own view (즐겨찾기) shows its own items, not the starred ones, and does not light up that view.
@@ -321,6 +322,8 @@ async function samplePdf(file, texts) { const doc = await PDFDocument.create(), 
     await p.waitForFunction(() => document.querySelector('.original-pages')?.pdfViewer?.currentPageNumber === 5); assert.equal(await p.locator('.welcome').count(), 0);
     // The last page makes it 완독, and the list shows the progress left of the star.
     assert.match(await p.evaluate(() => progressBadge(selected())), /5\/|width:\d+%/);
+    // (once the place read last has been put back: until then a move made by code, not by the reader, is taken back to it)
+    await p.waitForFunction(() => !readingRestore && !resumePlace);
     await p.evaluate(() => { const v = document.querySelector('.original-pages').pdfViewer; v.currentPageNumber = v.pagesCount; });
     await p.locator('[data-status-menu][data-status="완독"]').waitFor(); await p.locator('#toast').filter({ hasText: '완독' }).waitFor();
     assert.match(await p.evaluate(() => progressBadge(selected())), /100%/);
@@ -417,7 +420,7 @@ async function samplePdf(file, texts) { const doc = await PDFDocument.create(), 
     assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), path.join(vault, '보관함', '이름 바꾼 논문.pdf'));
     await p.locator('.vault-row[data-folder-drop="보관함"]').click({ button: 'right' }); await p.locator('.pop-menu [data-reveal="open"]').click();
     // The vault's own row has no ⋯, but a right-click still offers the two.
-    await p.locator('.vault-row[data-folder-drop=""]').click({ button: 'right' }); assert.deepEqual(await p.locator('.pop-menu button').allTextContents(), ['폴더에서 보기', '경로 복사']); await p.locator('.pop-menu [data-reveal="open"]').click();
+    await p.locator('.vault-row[data-folder-drop=""]').click({ button: 'right' }); assert.deepEqual(await p.locator('.pop-menu button').allTextContents(), ['저장소 이름 바꾸기…', '폴더에서 보기', '경로 복사']); await p.locator('.pop-menu [data-reveal="open"]').click();
     await p.waitForFunction(() => document.querySelectorAll('.pop-menu').length === 0);
     assert.deepEqual(await app.evaluate(() => globalThis.revealed), [['file', path.join(vault, '보관함', '이름 바꾼 논문.pdf')], ['folder', path.join(vault, '보관함')], ['folder', vault]]);
     // By hand: the button beside the bibliography, and 자동 채우기 for checked papers; a paper with nothing to find says so.

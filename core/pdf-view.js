@@ -1,6 +1,6 @@
 import './pdf-text.js';
 import './pdf-layout.js';
-const {SIBLING_FIT,fitGroups,markInk,textInk,warningText,ocrRuns,ocrGaps,ocrStrip,ocrTails,ocrTail,scriptTokens,scriptCut,splitPoints,MIN_FIT,MIN_FIT_LINE,TAIL_FIT,HARD_FIT,repairPages,maskPads,settleMasks,markSame,figureTop,applyFlow,emphasis,formulaOnly,sectionHeading,backgroundSample,expandLayoutBlocks,textLines,paragraphs,layoutBlocks,reconcilePage,sectionDocument,layoutCollisions,pageTypography}=globalThis.appPdfLayout,{collisionHoles,holeFloats,holeClip}=globalThis.appPdfLayout;
+const {richInto,translationInto,graphicCrop,SIBLING_FIT,fitGroups,markInk,textInk,warningText,ocrRuns,ocrGaps,ocrStrip,ocrTails,ocrTail,scriptTokens,scriptCut,splitPoints,MIN_FIT,MIN_FIT_LINE,TAIL_FIT,HARD_FIT,repairPages,maskPads,settleMasks,markSame,figureTop,applyFlow,emphasis,formulaOnly,sectionHeading,backgroundSample,expandLayoutBlocks,textLines,paragraphs,layoutBlocks,reconcilePage,sectionDocument,layoutCollisions,pageTypography}=globalThis.appPdfLayout,{collisionHoles,holeFloats,holeClip}=globalThis.appPdfLayout;
 // The page's tr() (core/i18n.js is loaded before the reader), as markdown.js uses it.
 const tr=(...args)=>globalThis.tr(...args);
 // A section without a heading of its own (no sourceTitle) has the name pdf-layout.js gives it, named on this
@@ -418,15 +418,8 @@ function graphicNode(spec){
   else span.textContent=tr('[수식]');
   return span;
 }
-function appendRich(element,text){
-  for(const part of String(text??'').split(/(⟦g:\d+:\d+:\d+:\d+:\d+⟧)/)){
-    const graphic=/^⟦g:([\d:]+)⟧$/.exec(part);if(graphic){element.append(graphicNode(graphic[1]));continue;}
-    for(const token of scriptTokens(part)){
-      let target=element;for(const tag of token.tags){const node=document.createElement(tag);target.append(node);target=node;}
-      target.append(token.text);
-    }
-  }
-}
+// (pdf-layout.js richInto: the same for the saved PDF.)
+function appendRich(element,text){richInto(document,element,text,graphicNode);}
 // The drawing's ink inside its gap (a little above and below the line for
 // fractions), sized in em of the source line so it scales with the translation.
 async function fillGraphics(root,pdf){
@@ -437,41 +430,10 @@ async function fillGraphics(root,pdf){
       const [page,x,y,width,height]=spec.split(':').map(Number);let crop={url:null,width:0,height:0};
       try{
         const pixels=await pagePixels(pdf,page),base=(await pdf.getPage(page)).getViewport({scale:4/3}),k=pixels.width/base.width;
-        const left=Math.max(0,Math.floor(x*k)),right=Math.min(pixels.width,Math.ceil((x+width)*k)),top=Math.max(0,Math.floor((y-height*.6)*k)),bottom=Math.min(pixels.height,Math.ceil((y+height*1.6)*k));
-        const back=backgroundSample(pixels,{x:left,y:Math.floor(y*k),width:right-left,height:Math.ceil(height*k)}).color.match(/\d+/g).map(Number);
-        const inked=(px,py)=>{const i=(py*pixels.width+px)*4;return pixels.data[i+3]>200&&Math.abs(pixels.data[i]-back[0])+Math.abs(pixels.data[i+1]-back[1])+Math.abs(pixels.data[i+2]-back[2])>60;};
-        // Above and below its box the drawing goes on with its own strokes (ink joined to the ink at the box's edge: a
-        // descender, a thin stroke OCR's box left out), then over blank bands of up to a quarter of its height (a
-        // fraction's parts). It stops before ink that also stands beside the box (within its height) without being
-        // joined to the line's own letters there: a line of text passing over or under, or a frame's rule. Lines set
-        // tight leave no blank band ("[0, 1]," under "nn.Sigmoid(): every" came with the ends of those letters). Its own
-        // strokes stop there too where they run out of the box sideways (a frame's corner in the box, followed round).
-        const rowInk=py=>{for(let px=left;px<right;px++)if(inked(px,py))return true;return false;},gap=Math.max(2,Math.round(height*k*.25)),reach=Math.round(height*k);
-        const sides=[];for(let px=Math.max(0,left-reach);px<left-2;px++)sides.push(px);for(let px=right+2;px<Math.min(pixels.width,right+reach);px++)sides.push(px);
-        // The ink of a row joined to the row before it: the pixels next to that row's, and the runs of ink they stand in.
-        const joined=(columns,py,before)=>{const out=new Set();let run=[],hit=false;const end=()=>{if(hit)for(const px of run)out.add(px);run=[];hit=false;};
-          columns.forEach((px,i)=>{if(i&&px!==columns[i-1]+1)end();if(!inked(px,py)){end();return;}run.push(px);if(before.has(px)||before.has(px-1)||before.has(px+1))hit=true;});end();return out;};
-        const own=[];for(let px=left;px<right;px++)own.push(px);
-        // Ink beside the box is the line's own while it is joined to the letters beside the box's edge, unless it fills
-        // seven tenths of that room in one row: a frame's rule, though joined to the frame's side.
-        const passing=line=>!line.size||line.size>sides.length*.7;
-        const grow=(edge,step,end)=>{
-          let mine=new Set(own.filter(px=>inked(px,edge))),line=new Set(sides.filter(px=>inked(px,edge))),py=edge+step,at=edge;
-          for(;py!==end&&mine.size;py+=step){mine=joined(own,py,mine);if(!mine.size)break;line=joined(sides,py,line);if((mine.has(left)||mine.has(right-1))&&passing(line)&&sides.some(px=>inked(px,py)))return at;at=py;}
-          let kept=at;
-          for(let blank=0;py!==end;py+=step){
-            const beside=sides.some(px=>inked(px,py)),ink=rowInk(py);line=joined(sides,py,line);
-            if(beside&&passing(line)&&ink)return kept;
-            if(ink){at=py;blank=0;}else{kept=at;if(++blank>gap)break;}
-          }
-          return at;
-        };
-        const boxTop=Math.max(top,Math.floor(y*k)),boxBottom=Math.min(bottom-1,Math.ceil((y+height)*k)),from=grow(boxTop,-1,top-1),to=grow(boxBottom,1,bottom);
-        let x0=right,x1=left,y0=bottom,y1=top;
-        for(let py=from;py<=to;py++)for(let px=left;px<right;px++)if(inked(px,py)){if(px<x0)x0=px;if(px>x1)x1=px;if(py<y0)y0=py;if(py>y1)y1=py;}
-        if(x1>=x0&&y1>=y0){
-          x0=Math.max(left,x0-2);x1=Math.min(right-1,x1+2);y0=Math.max(from,y0-2);y1=Math.min(to,y1+2);
-          const canvas=document.createElement('canvas');canvas.width=x1-x0+1;canvas.height=y1-y0+1;canvas.getContext('2d').putImageData(pixels,-x0,-y0,x0,y0,canvas.width,canvas.height);
+        // Which pixels: pdf-layout.js graphicCrop (the same for the saved PDF).
+        const cut=graphicCrop(pixels,{x,y,width,height},k,backgroundSample);
+        if(cut){
+          const canvas=document.createElement('canvas');canvas.width=cut.x1-cut.x0+1;canvas.height=cut.y1-cut.y0+1;canvas.getContext('2d').putImageData(pixels,-cut.x0,-cut.y0,cut.x0,cut.y0,canvas.width,canvas.height);
           const line=Math.max(1,height*k);crop={url:canvas.toDataURL('image/png'),width:canvas.width/line,height:canvas.height/line,w:canvas.width/k,h:canvas.height/k};
         }
       }catch(error){console.error(error);}
@@ -494,26 +456,9 @@ async function fillGraphics(root,pdf){
 // whatever the alignment; an item set further in (a second level) keeps its place, and the gap
 // above it. `list` is the block's hang, type size and, for a box of several of today's items, each
 // item's place (pdf-layout reconcilePage); pdf-print.cjs sets the same structure in a saved PDF.
-const BULLET_ITEM=/^\s*([•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔])\s+/;
-function fillList(element,value,list){
-  const lines=String(value??'').split('\n').filter(line=>line.trim());if(!lines.some(line=>BULLET_ITEM.test(line)))return false;
-  const spec=list.items?.length===lines.length&&list.items.every((t,i)=>Boolean(t.bullet)===BULLET_ITEM.test(lines[i]))?list.items:null,own=list.hang>0?list.hang:list.size*1.4;
-  const box=document.createElement('span');box.className='tl-list';element.replaceChildren(box);
-  let inner=0; // where the text of the item above starts: a line without a bullet goes on from there
-  lines.forEach((line,i)=>{
-    const item=document.createElement('span'),mark=BULLET_ITEM.exec(line),at=spec?.[i],hang=at?.hang>0?at.hang:own,dx=at?Math.max(0,at.dx):mark?0:inner;
-    item.className='tl-item';item.style.marginLeft=dx+'px';if(i&&at?.gap>0)item.style.marginTop=at.gap+'px';
-    if(mark){const bullet=document.createElement('span');bullet.className='tl-bullet';bullet.style.width=hang+'px';bullet.textContent=mark[1];item.style.paddingLeft=hang+'px';item.style.textIndent=-hang+'px';item.append(bullet);appendRich(item,line.slice(mark[0].length));inner=dx+hang;}
-    else appendRich(item,line.trim());
-    box.append(item);
-  });
-  return true;
-}
+// (pdf-layout.js translationInto and listInto: the same for the saved PDF.)
 function fillTranslation(element,value,label,list){
-  if(list?.bullet&&fillList(element,value,list))return;
-  const match=label&&emphasis(value,label);element.replaceChildren();
-  if(!match){appendRich(element,value||'');return;}
-  const strong=document.createElement('strong');appendRich(strong,match[0]);element.append(strong);appendRich(element,match[1]);
+  translationInto(document,element,value,label?emphasis(value,label):null,list?.bullet?list:null,appendRich);
 }
 // Shrink by at most MIN_FIT inside the source box. A paragraph that still
 // overflows keeps the part that fits in place; only the rest continues below.
@@ -687,6 +632,9 @@ export async function paint(container,record,id,paperId,onVisible=()=>{},onPaint
     return;
   }
   const controller=await ensureViewer(container,pdf,true);if(!controller)return;
+  // The first page to show, set as soon as the viewer has its pages: set after the pages were drawn (which takes
+  // seconds on a long document), it took the pane back to the first page from wherever it had been scrolled to.
+  if(!container.dataset.initialPage){container.dataset.initialPage=String(record.startPage||1);controller.viewer.currentPageNumber=record.startPage||1;}
   const valid=()=>!controller.disposed&&container.isConnected&&container.paintGeneration===generation;
   async function draw(pageView,index){
     const page=record.pages[index];if(!valid()||!page||!pageView.canvas)return;
@@ -763,7 +711,6 @@ export async function paint(container,record,id,paperId,onVisible=()=>{},onPaint
   controller.onPage=(pageView,index)=>draw(pageView,index).catch(error=>{if(valid())console.error(error);});
   for(let i=0;i<controller.viewer.pagesCount;i++){const view=controller.viewer.getPageView(i);if(view.canvas)await draw(view,i);}
   container.onscroll=perFrame(()=>{const bounds=container.getBoundingClientRect(),visible=[...container.querySelectorAll('[data-page]')].find(sheet=>sheet.getBoundingClientRect().bottom>bounds.top+20);if(visible)onVisible(Number(visible.dataset.page));});
-  if(!container.dataset.initialPage){container.dataset.initialPage=String(record.startPage||1);controller.viewer.currentPageNumber=record.startPage||1;}
 
 }
 // The pages under a saved translation. Each page has its share of what the save still has room for (EXPORT_BYTES less

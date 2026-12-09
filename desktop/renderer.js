@@ -50,7 +50,7 @@ function closePopMenu(focus=false){if(!popMenu)return;const {el,anchor}=popMenu;
 // and under them the way to connect another folder.
 function vaultSwitchMenu(){
   const recents=desktopPreferences.recents||[];
-  return `<p class="pop-menu-title">${tr('최근 저장소')}</p>${recents.map(r=>{const current=r.current??r.id===state.storageKey;return `<button type="button" role="menuitemradio" aria-checked="${current}" class="vault-choice${current?' current':''}" ${current?'data-vault-current':`data-desktop-recent="${esc(r.key||r.id)}"`} title="${current?tr('지금 열려 있는 저장소'):tr('이 저장소 열기')}">${icon('vault')}<span class="vault-choice-name">${esc(r.name)}${r.where?`<small>${esc(r.where)}</small>`:''}</span>${current?`<span class="vault-choice-mark">${tr('열려 있음')}</span>`:''}</button>`;}).join('')||`<p class="small muted pop-menu-empty">${tr('최근에 연 저장소가 없습니다.')}</p>`}<hr><button type="button" role="menuitem" data-action="storage">${icon('plus')} ${tr('새 저장소 연결…')}</button>`;
+  return `<p class="pop-menu-title">${tr('최근 저장소')}</p>${recents.map(r=>{const current=r.current??r.id===state.storageKey;return `<button type="button" role="menuitemradio" aria-checked="${current}" class="vault-choice${current?' current':''}" ${current?'data-vault-current':`data-desktop-recent="${esc(r.key||r.id)}"`} title="${current?tr('지금 열려 있는 저장소'):tr('이 저장소 열기')}">${icon('vault')}<span class="vault-choice-name">${esc(r.name)}${r.where?`<small>${esc(r.where)}</small>`:''}</span>${current?`<span class="vault-choice-mark">${tr('열려 있음')}</span>`:''}</button>`;}).join('')||`<p class="small muted pop-menu-empty">${tr('최근에 연 저장소가 없습니다.')}</p>`}<hr><button type="button" role="menuitem" data-action="rename-vault">${icon('vault')} ${tr('저장소 이름 바꾸기…')}</button><button type="button" role="menuitem" data-action="storage">${icon('plus')} ${tr('새 저장소 연결…')}</button>`;
 }
 // kind: a class for this menu's own look, put on before it is measured (a height limit changes where it opens).
 function openPopMenu(anchor,html,label,kind=''){
@@ -110,20 +110,20 @@ function rebuildPaperSearch(){paperSearchIndex.clear();noteSearchParts.clear();a
 
 const annotationHashes=new Map();
 function annotationsPanel(paper){const attachment=activeAttachment(paper),key=targetKey(),hash=annotationHashes.get(key),annotations=itemAnnotations.filter(a=>a.paperId===paper.id&&a.attachmentId===attachment?.id);return `<div class="row between"><h3>${tr('파일 주석')}</h3><button class="secondary small" data-action="collect-annotations">${tr('모아 보기')}</button></div><div class="annotation-list">${annotations.length?annotations.map(a=>`<article class="annotation" data-annotation-card="${esc(a.id)}"><div class="annotation-head"><button class="secondary small" data-annotation-page="${a.page}">${tr('{page}페이지 ↗',{page:a.page})}</button>${hash&&hash!==a.sourceHash?`<span class="pill amber">${tr('원문 변경 · 위치 확인 필요')}</span>`:''}<span class="memo-actions"><button type="button" class="row-more" data-edit-annotation="${esc(a.id)}" title="${tr('넓게 편집')}" aria-label="${tr('주석 넓게 편집')}">${icon('expand')}</button><button type="button" class="row-more" data-delete-annotation="${esc(a.id)}" title="${tr('삭제')}" aria-label="${tr('주석 삭제')}">${icon('trash')}</button></span></div>${a.quote?`<blockquote>${esc(a.quote)}</blockquote>`:''}<p>${esc(a.body)}</p></article>`).join(''):`<p class="small muted">${tr('주석이 없습니다. PDF 도구 줄의 <strong>주석 추가</strong>로 남길 수 있습니다.')}</p>`}</div>`;}
-function panel(){const p=selected(),attachment=activeAttachment(p),tabs=['서지','첨부','요약','AI','주석','메모','태그'];return `<aside class="reader-panel" id="notes-panel" data-sidebar="right">${sidebarButtons('right')}<div class="item-title"><h3>${esc(p.title)}</h3>${itemMenuButton(p)}</div>${p.attachments.length>1?`<select id="attachment-select" aria-label="${tr('읽을 첨부파일')}">${p.attachments.map(a=>`<option value="${esc(a.id)}" ${a.id===attachment?.id?'selected':''} ${a.file?'':'disabled'}>${esc(a.name)} · ${attachmentRoles[a.role]}</option>`).join('')}</select>`:''}<div class="tabs">${tabs.map(tab=>`<button data-tab="${tab}" class="${state.tab===tab?'active':''}">${valueLabel(tab)}</button>`).join('')}</div>${state.tab==='태그'?tagEditor(p):state.tab==='서지'?bibliography(p):state.tab==='첨부'?itemAttachments(p):state.tab==='주석'?annotationsPanel(p):state.tab==='요약'?summaryFields(p):state.tab==='AI'?'<!--insight-chat-->':memoTab(p)}${['메모','요약'].includes(state.tab)?`<div class="saved" id="saved" role="status">${tr('자동 저장')}</div>`:''}${itemCollectionEditor(p)}</aside>`;}; // i18n:keep — tab values
+function panel(){const p=selected(),attachment=activeAttachment(p),tabs=['서지','첨부','요약','AI','주석','메모','태그'];return `<aside class="reader-panel" id="notes-panel" data-sidebar="right"><div class="panel-head"><div class="item-title"><h3>${esc(p.title)}</h3>${itemMenuButton(p)}${sidebarButtons('right')}</div>${p.attachments.length>1?`<select id="attachment-select" aria-label="${tr('읽을 첨부파일')}">${p.attachments.map(a=>`<option value="${esc(a.id)}" ${a.id===attachment?.id?'selected':''} ${a.file?'':'disabled'}>${esc(a.name)} · ${attachmentRoles[a.role]}</option>`).join('')}</select>`:''}<div class="tabs">${tabs.map(tab=>`<button data-tab="${tab}" class="${state.tab===tab?'active':''}">${valueLabel(tab)}</button>`).join('')}</div></div>${state.tab==='태그'?tagEditor(p):state.tab==='서지'?bibliography(p):state.tab==='첨부'?itemAttachments(p):state.tab==='주석'?annotationsPanel(p):state.tab==='요약'?summaryFields(p):state.tab==='AI'?'<!--insight-chat-->':memoTab(p)}${['메모','요약'].includes(state.tab)?`<div class="saved" id="saved" role="status">${tr('자동 저장')}</div>`:''}${itemCollectionEditor(p)}</aside>`;}; // i18n:keep — tab values
 // The tab row is redrawn with the panel (a tab click redraws only the panel):
 // each new row takes the previous row's scroll and keeps the chosen tab in
 // view. Shift+wheel over the row scrolls it sideways.
 let panelTabsScroll=0,panelTabsRow=null;
 new MutationObserver(()=>{
-  const tabs=document.querySelector('.reader-panel>.tabs');if(!tabs||tabs===panelTabsRow)return;panelTabsRow=tabs;
+  const tabs=document.querySelector('.reader-panel .tabs');if(!tabs||tabs===panelTabsRow)return;panelTabsRow=tabs;
   tabs.scrollLeft=panelTabsScroll;const active=tabs.querySelector('.active');if(!active)return;
   const a=active.getBoundingClientRect(),t=tabs.getBoundingClientRect();
   if(a.left<t.left)tabs.scrollLeft-=t.left-a.left+8;else if(a.right>t.right)tabs.scrollLeft+=a.right-t.right+8;
   panelTabsScroll=tabs.scrollLeft;
 }).observe(document.body,{childList:true,subtree:true});
 document.addEventListener('scroll',event=>{if(event.target===panelTabsRow)panelTabsScroll=panelTabsRow.scrollLeft;},true);
-document.addEventListener('wheel',event=>{const tabs=event.shiftKey&&event.target.closest?.('.reader-panel>.tabs');if(!tabs||tabs.scrollWidth<=tabs.clientWidth)return;event.preventDefault();tabs.scrollLeft+=event.deltaX||event.deltaY;},{passive:false});
+document.addEventListener('wheel',event=>{const tabs=event.shiftKey&&event.target.closest?.('.reader-panel .tabs');if(!tabs||tabs.scrollWidth<=tabs.clientWidth)return;event.preventDefault();tabs.scrollLeft+=event.deltaX||event.deltaY;},{passive:false});
 function applyItemSnapshot(snapshot,{paperId=state.selected,attachmentId=state.selectedAttachment,screen=state.screen,tab=state.tab,mode=state.mode}={}){const view={folder:state.folder,collection:state.collection,desktopTag:state.desktopTag,query:state.query,filter:state.filter,nav:state.nav,savedSearch:state.savedSearch};applySnapshot(snapshot);Object.assign(state,view);if(state.savedSearch&&!(typeof savedSearches!=='undefined'&&savedSearches.some(s=>s.id===state.savedSearch)))Object.assign(state,{savedSearch:null,nav:'전체 자료',folder:null,collection:null,desktopTag:null,query:'',filter:'전체',fullText:false});if(state.collection&&!itemCollections.some(c=>c.id===state.collection))state.collection=null;state.selected=papers.some(p=>p.id===paperId)?paperId:state.selected;activateAttachment(state.selected,attachmentId);state.screen=screen;state.tab=tab;state.mode=mode;render();} // i18n:keep — navigation value
 async function openItemFile(paperId,attachmentId){const storageId=state.storageKey;await desktopNotes();if(state.storageKey!==storageId)return;const paper=papers.find(p=>p.id===paperId);if(!paper)return;state.selected=paperId;activateAttachment(paperId,attachmentId);state.folder=activeAttachment(paper)?.folder||'';state.desktopTag=null;state.collection=null;state.savedSearch=null;showFolderParents(state.folder);persistTreeState();actions.read();}
 function editBibliography(){const p=selected();modal(tr('서지정보 편집'),`<form id="bibliography-form"><div class="row"><button type="button" class="secondary small" data-action="extract-doi">${tr('PDF에서 DOI 찾기')}</button><button type="button" class="secondary small" data-action="lookup-doi">${tr('DOI로 조회')}</button></div><p class="small muted" id="doi-status" role="status"></p>${[['title',tr('제목')],['authors',tr('저자')],['year',tr('연도')],['journal',tr('학술지·학회')],['doi','DOI']].map(([key,label])=>`<div class="field"><label for="bib-${key}">${label}</label><input id="bib-${key}" name="${key}" value="${esc(p[key]||'')}" maxlength="1000" ${key==='title'?'required':''}></div>`).join('')}</form>`,btn(tr('취소'),'close')+btn(tr('저장'),'save-bibliography','primary'));}
@@ -167,7 +167,7 @@ function applySnapshot(snapshot) {
   fullPdfs.clear();
   for (const paper of snapshot.papers) fullPdfs.set(paper.id, paper.files);
   notes = snapshot.notes;rebuildPaperSearch();
-  state.storageKey = snapshot.id; state.name = snapshot.name;
+  state.storageKey = snapshot.id; state.name = snapshot.name; state.folderName = snapshot.folderName || snapshot.name;
   state.selected = snapshot.papers.find(p => p.id === previous && p.files.original)?.id || availablePapers()[0]?.id;
   activateAttachment(state.selected,state.selectedAttachment);
   state.collection=null;state.query = ''; state.filter = '전체';state.folder=previousFolder===''||vaultFolders.includes(previousFolder)?previousFolder:null;state.nav=state.folder===null?'전체 자료':folderLabel();state.savedSearch=null;showFolderParents(state.folder||''); // i18n:keep — filter and navigation values
@@ -215,7 +215,7 @@ actions['first-language-go']=async()=>{
 };
 function welcome() {
   if(languageState()?.askUi)return languageFirst();
-  return `<main class="welcome"><header>${logo()}${welcomeLanguage()}</header><section class="welcome-hero"><h1>${tr('저장소')}</h1><button class="primary open-folder" data-action="storage">${icon('vault')} ${tr('저장소 연결')} ${icon('arrow')}</button></section><section class="recent"><h3>${tr('최근 저장소')}</h3>${desktopPreferences.recents.length ? desktopPreferences.recents.map(r => `<div class="recent-row"><button class="recent-item" data-desktop-recent="${esc(r.key||r.id)}" title="${tr('열기 · Delete 키로 목록에서 삭제')}">${icon('vault')}<strong>${esc(r.name)}${r.where?`<small class="recent-where">${esc(r.where)}</small>`:''}</strong><span>${tr('바로 열기')} ${icon('arrow')}</span></button><button type="button" class="row-more recent-remove" data-recent-remove="${esc(r.key||r.id)}" title="${tr('최근 목록에서 삭제 (폴더는 그대로)')}" aria-label="${tr('{name} 최근 목록에서 삭제',{name:esc(r.name)})}">${icon('trash')}</button></div>`).join('') : `<p class="recent-empty">${tr('폴더를 연결하면 여기에 표시됩니다.')}</p>`}</section>${desktopPreferences.recents.length?'':welcomeGuide()}</main>`;
+  return `<main class="welcome"><header>${logo()}${welcomeLanguage()}</header><section class="welcome-hero"><h1>${tr('저장소')}</h1><button class="primary open-folder" data-action="storage">${icon('vault')} ${tr('저장소 연결')} ${icon('arrow')}</button>${state.opening?`<p class="welcome-opening" role="status"><span class="welcome-opening-dot" aria-hidden="true"></span>${tr("'{name}' 저장소를 여는 중…",{name:esc(state.opening)})}</p>`:''}</section><section class="recent"><h3>${tr('최근 저장소')}</h3>${desktopPreferences.recents.length ? desktopPreferences.recents.map(r => `<div class="recent-row"><button class="recent-item" data-desktop-recent="${esc(r.key||r.id)}" title="${tr('열기 · Delete 키로 목록에서 삭제')}">${icon('vault')}<strong>${esc(r.name)}${r.where?`<small class="recent-where">${esc(r.where)}</small>`:''}</strong><span>${tr('바로 열기')} ${icon('arrow')}</span></button><button type="button" class="row-more recent-remove" data-recent-remove="${esc(r.key||r.id)}" title="${tr('최근 목록에서 삭제 (폴더는 그대로)')}" aria-label="${tr('{name} 최근 목록에서 삭제',{name:esc(r.name)})}">${icon('trash')}</button></div>`).join('') : `<p class="recent-empty">${tr('폴더를 연결하면 여기에 표시됩니다.')}</p>`}</section>${desktopPreferences.recents.length?'':welcomeGuide()}</main>`;
 };
 let vaultFolders=[],expandedFolders=new Set(['','papers']);
 function parentFolder(folder){const parts=folder.split('/');parts.pop();return parts.join('/');}
@@ -290,19 +290,31 @@ function filtered() {
 };
 // Only the exceptions are marked: no PDF at all, or PDFs that can no longer be found.
 const fileFlag=p=>!p.attachments.length?`<span class="pill file-flag" title="${tr('PDF 없이 서지정보만 있는 항목')}">${tr('서지만')}</span> `:p.attachments.some(a=>a.file)?'':`<span class="pill amber file-flag" title="${tr('첨부한 PDF를 찾을 수 없습니다(옮겨졌거나 지워짐)')}">${tr('파일 없음')}</span> `;
-function paperRows(){const list=filtered();return list.length?list.map(p=>`<article tabindex="0" role="button" aria-label="${tr('{title} 선택',{title:esc(p.title)})}" class="paper-item ${p.id===state.selected?'selected':''}" data-paper="${p.id}"><div><h3>${esc(p.title)}</h3><p>${fileFlag(p)}${tr('첨부 {n}개',{n:p.attachments.length})} · ${esc(p.fileName)}</p><div class="tags">${hasTranslation(p)?`<span class="pill">${tr('번역 있음')}</span>`:''}${statusPill(p)}${tagLine(p)}</div></div><button class="star" data-star="${p.id}" aria-label="${p.star?tr('즐겨찾기 해제'):tr('즐겨찾기 추가')}">${p.star?'★':'☆'}</button></article>`).join(''):`<div class="empty">${tr('표시할 PDF가 없습니다.')}</div>`;};
-function details(){const p=filtered().find(p=>p.id===state.selected)||filtered()[0];return `<aside class="detail" id="notes-panel" data-sidebar="right">${sidebarButtons('right')}${p?`<div class="item-title"><h2>${esc(p.title)}</h2>${itemMenuButton(p)}</div>${p.attachments.some(a=>a.file)?`<button class="primary" data-tree-file="${p.id}">${tr('자료 열기')}</button>`:''}${readStatusControl(p)}${bibliography(p)}${itemAttachments(p)}${tagEditor(p)}${itemCollectionEditor(p)}`:`<h3>${tr('자료 정보')}</h3>`}</aside>`;};
+// The list draws its first LIST_STEP items and the next ones as it is scrolled to its end (or 더 보기 is pressed): a
+// vault of two thousand items drew two thousand rows at every change (a tenth of a second and more each time, with
+// every click, edit and folder opened). What is drawn starts over when the list is another one (a folder, a search,
+// a filter, a sort). An item chosen in the list is among those drawn (it was clicked there); one chosen elsewhere and
+// further down (its file in the tree) shows in the panel beside the list, and in the list once that is scrolled to it.
+const LIST_STEP=200;let listShown=LIST_STEP,listOf='';
+function listRows(list){
+  const of=[state.storageKey,state.folder,state.nav,state.collection,state.desktopTag,state.savedSearch?.id??state.savedSearch,state.query,state.filter,state.sort,state.fullText].join('\n');
+  if(of!==listOf){listOf=of;listShown=LIST_STEP;}
+  return list.slice(0,listShown);
+}
+const moreRows=list=>list.length>listShown?`<button type="button" class="more-rows" data-action="more-rows">${tr('자료 {n}개 더 보기',{n:Math.min(LIST_STEP,list.length-listShown)})} <span class="muted">${tr('{shown}/{total}',{shown:listShown,total:list.length})}</span></button>`:'';
+function paperRows(){const list=filtered();return list.length?listRows(list).map(p=>`<article tabindex="0" role="button" aria-label="${tr('{title} 선택',{title:esc(p.title)})}" class="paper-item ${p.id===state.selected?'selected':''}" data-paper="${p.id}"><div><h3>${esc(p.title)}</h3><p>${fileFlag(p)}${tr('첨부 {n}개',{n:p.attachments.length})} · ${esc(p.fileName)}</p><div class="tags">${hasTranslation(p)?`<span class="pill">${tr('번역 있음')}</span>`:''}${statusPill(p)}${tagLine(p)}</div></div><button class="star" data-star="${p.id}" aria-label="${p.star?tr('즐겨찾기 해제'):tr('즐겨찾기 추가')}">${p.star?'★':'☆'}</button></article>`).join('')+moreRows(list):`<div class="empty">${tr('표시할 PDF가 없습니다.')}</div>`;};
+function details(){const p=filtered().find(p=>p.id===state.selected)||filtered()[0];return `<aside class="detail" id="notes-panel" data-sidebar="right">${p?`<div class="item-title"><h2>${esc(p.title)}</h2>${itemMenuButton(p)}${sidebarButtons('right')}</div>${p.attachments.some(a=>a.file)?`<button class="primary" data-tree-file="${p.id}">${tr('자료 열기')}</button>`:''}${readStatusControl(p)}${bibliography(p)}${itemAttachments(p)}${tagEditor(p)}${itemCollectionEditor(p)}`:`<div class="item-title"><h3>${tr('자료 정보')}</h3>${sidebarButtons('right')}</div>`}</aside>`;};
 function library(){const list=filtered();return `<div class="library-layout">${sidebarEdges('right')}<section class="library"><div class="library-title row between"><div><h1>${esc(state.folder===null?navLabel(state.nav):folderLabel())}</h1><span class="small muted">${tr('{n}개 자료',{n:list.length})}</span></div><div class="row"><button class="secondary" data-action="duplicates">${tr('중복 자료 후보')}</button><button class="primary" data-action="add-files">${icon('plus')} ${tr('파일 추가')}</button></div></div><div class="filters"><div class="segmented">${['전체','읽기 전','읽는 중','번역 있음'].map(f=>`<button data-filter="${f}" class="${state.filter===f?'active':''}">${valueLabel(f)}</button>`).join('')}</div><select id="sort" aria-label="${tr('정렬')}"><option value="recent">${tr('등록 순')}</option><option value="title" ${state.sort==='title'?'selected':''}>${tr('제목순')}</option></select></div><div class="paper-list" id="paper-list">${paperRows()}</div></section>${details()}</div>`;}; // i18n:keep — filter and read-status values
 function selectVaultFolder(folder){state.collection=null;state.folder=folder;state.nav=folder||state.name;state.savedSearch=null;state.desktopTag=null;state.query='';state.filter='전체';state.screen='library';showFolderParents(folder);state.selected=filtered()[0]?.id;persistTreeState();render();} // i18n:keep — filter value
 let creatingFolder=false;
 // ---- Folder menu: ⋯ on the row, a right-click, or F2 to rename ----
 const revealItems=attrs=>`<button type="button" role="menuitem" data-reveal="open" ${attrs}>${tr('폴더에서 보기')}</button><button type="button" role="menuitem" data-reveal="copy" ${attrs}>${tr('경로 복사')}</button>`;
-const folderMenu=folder=>(folder?`<button type="button" role="menuitem" data-folder-rename="${esc(folder)}">${tr('이름 바꾸기')}</button><button type="button" role="menuitem" data-folder-new="${esc(folder)}">${tr('새 하위 폴더')}</button>`:'')+revealItems(`data-reveal-folder="${esc(folder)}"`)+(folder?`<button type="button" role="menuitem" data-folder-transfer="${esc(folder)}">${tr('다른 저장소로 옮기기…')}</button>`:'')+(folder?`<button type="button" role="menuitem" class="danger" data-folder-delete="${esc(folder)}">${tr('폴더 삭제…')}</button>`:'');
+const folderMenu=folder=>(folder?'':`<button type="button" role="menuitem" data-action="rename-vault">${tr('저장소 이름 바꾸기…')}</button>`)+(folder?`<button type="button" role="menuitem" data-folder-rename="${esc(folder)}">${tr('이름 바꾸기')}</button><button type="button" role="menuitem" data-folder-new="${esc(folder)}">${tr('새 하위 폴더')}</button>`:'')+revealItems(`data-reveal-folder="${esc(folder)}"`)+(folder?`<button type="button" role="menuitem" data-folder-transfer="${esc(folder)}">${tr('다른 저장소로 옮기기…')}</button>`:'')+(folder?`<button type="button" role="menuitem" class="danger" data-folder-delete="${esc(folder)}">${tr('폴더 삭제…')}</button>`:'');
 // Deleting a folder: what it holds is counted from what the vault shows (PDFs under it, the items
 // that would go whole, folders inside), so the reader sees what will be lost before agreeing.
 let folderToDelete=null;
 function deleteFolderDialog(folder){
-  const under=file=>file===folder||String(file||'').startsWith(folder+'/'),inside=a=>!a.trashedAt&&a.role!=='translated'&&under(a.folder??String(a.path||'').split('/').slice(0,-1).join('/'));
+  const inside=a=>!a.trashedAt&&a.role!=='translated'&&inFolder(folder,attachmentFolder(a));
   let files=0,whole=0;for(const paper of [...papers,...vaultTrash]){const own=(paper.attachments||[]).filter(a=>a.role!=='translated'),doomed=own.filter(inside);files+=doomed.length;if(doomed.length&&doomed.length===own.length)whole++;}
   const folders=vaultFolders.filter(f=>f.startsWith(folder+'/')).length;folderToDelete=folder;
   modal(tr('폴더 삭제'),`<p>${tr('<strong>{folder}</strong> 폴더를 삭제합니다.',{folder:esc(folder)})}</p>${files||folders?`<ul>${files?`<li>${tr('PDF {n}개를 지웁니다. 파일은 컴퓨터의 휴지통으로 보내며, 휴지통을 쓸 수 없는 환경에서는 바로 지워집니다.',{n:files})}</li>`:''}${whole?`<li>${tr('자료 {n}개가 목록에서 사라지고, 그 메모·주석·번역·필기·AI 기록을 지웁니다. 이 기록은 되살릴 수 없습니다.',{n:whole})}</li>`:''}${files>whole&&files?`<li>${tr('다른 폴더에도 PDF가 있는 자료는 이 폴더의 첨부만 지웁니다.')}</li>`:''}${folders?`<li>${tr('안의 폴더 {n}개도 함께 지웁니다.',{n:folders})}</li>`:''}</ul>`:`<p>${tr('이 폴더에는 등록된 PDF가 없습니다.')}</p>`}<p class="small muted">${tr('폴더에 PDF가 아닌 파일이 있으면 폴더와 함께 휴지통으로 갑니다. PDF를 남기려면 취소한 뒤 먼저 다른 폴더로 옮기세요.')}</p>`,btn(tr('취소'),'close')+btn(tr('삭제'),'confirm-folder-delete','primary danger'));
@@ -328,6 +340,25 @@ async function renameVaultFolder(){
   if(state.folder!==null&&moved(state.folder))state.folder=renamed(state.folder);if(state.nav&&moved(state.nav))state.nav=renamed(state.nav);
   dialog.close();applySnapshot(result.snapshot);persistTreeState();render();toast(tr("폴더 이름을 '{name}'(으)로 바꿨습니다.",{name}));
 }
+// The vault's name is its folder's: renaming it renames the folder on disk, where it is (main.cjs rename-vault closes
+// the vault, renames the folder and opens it again there).
+function renameVaultDialog(){
+  closePopMenu();
+  modal(tr('저장소 이름 바꾸기'),`<label for="vault-rename">${tr('새 이름')}</label><input id="vault-rename" value="${esc(state.name)}" maxlength="80" autocomplete="off"><p class="small muted">${tr('디스크의 저장소 폴더 이름이 함께 바뀝니다(위치는 그대로). 안의 PDF·메모·번역·필기는 그대로 유지됩니다. 이 저장소의 노트북·보기 창은 닫히고, 다른 프로그램이 이 폴더의 파일을 열고 있으면 바꾸지 못할 수 있습니다.')}</p>`,btn(tr('취소'),'close')+btn(tr('바꾸기'),'confirm-vault-rename','primary'));
+  setTimeout(()=>{const input=document.querySelector('#vault-rename');input?.focus();input?.select();},0);
+}
+async function renameVault(){
+  const input=document.querySelector('#vault-rename');if(!input)return;const name=input.value.trim();if(!name)return;
+  if(name===state.name&&name===state.folderName){dialog.close();return;}
+  const id=state.storageKey,before=state.name,pos=state.screen==='reader'?readingPosition():null;await desktopNotes();await globalThis.appFlushAll?.();
+  let snapshot;try{snapshot=await window.appApi.renameVault(id,name);}finally{await refreshPreferences().catch(()=>{});}
+  if(state.storageKey!==id)return;
+  // The tree's top row is told by the vault's name: what was chosen there stays chosen.
+  if(state.nav===before)state.nav=snapshot.name;
+  // What was open stays open: the paper being read, its tab and view.
+  dialog.close();if(pos)setTimeout(()=>restoreReadingPosition(pos),0);applyItemSnapshot(snapshot);toast(tr("저장소 이름을 '{name}'(으)로 바꿨습니다.",{name:snapshot.name}));
+}
+Object.assign(actions,{'rename-vault':renameVaultDialog,'confirm-vault-rename':runDesktop(renameVault)});
 Object.assign(actions,{'confirm-folder-rename':runDesktop(renameVaultFolder),'confirm-folder-delete':runDesktop(deleteVaultFolder)});
 document.addEventListener('click',event=>{
   const more=event.target.closest('[data-folder-menu]');if(more){event.stopPropagation();if(popMenu?.anchor===more){closePopMenu();return;}openPopMenu(more,folderMenu(more.dataset.folderMenu),tr('폴더 메뉴'));return;}
@@ -368,7 +399,6 @@ document.addEventListener('keydown',event=>{
 document.addEventListener('contextmenu',event=>{const row=event.target.closest('.vault-row');if(!row)return;const more=row.querySelector('[data-folder-menu]');event.preventDefault();if(more)openPopMenu(more,folderMenu(more.dataset.folderMenu),tr('폴더 메뉴'));else openPopMenu(row.querySelector('.folder-name')||row,folderMenu(row.dataset.folderDrop||''),tr('저장소 폴더 메뉴'));});
 document.addEventListener('keydown',event=>{
   if(event.key==='F2'){const more=event.target.closest?.('.vault-row')?.querySelector('[data-folder-menu]');if(more){event.preventDefault();renameFolderDialog(more.dataset.folderMenu);}}
-  if(event.key==='Enter'&&!event.isComposing&&event.target.id==='folder-rename'){event.preventDefault();actions['confirm-folder-rename']();}
 });
 async function createVaultFolder(){
   if(creatingFolder)return;
@@ -536,7 +566,7 @@ function clearDropOverlay() { dropOverlay?.remove(); dropOverlay = null; documen
 function dropZone(event){
   if(event.target.closest?.('input,textarea,[contenteditable="true"],.cm-editor'))return null;
   // A file in the tree stands for its folder: files dropped on it go where it is.
-  const folderRow=event.target.closest?.('.vault-file')?.closest('.vault-folder')?.querySelector(':scope>.vault-row[data-folder-drop]');if(folderRow)return folderRow;
+  const folderRow=treeFolderRow(event.target);if(folderRow)return folderRow;
   const node=event.target.closest?.('[data-folder-drop],.item-attachments,.shell');if(!node)return null;
   if(node.matches('.item-attachments')){if(state.screen!=='reader'||!selected())return null;node.dataset.attachDrop='';return node;}
   return node.matches('[data-folder-drop]')?node:document.querySelector('.library')||node;
@@ -607,7 +637,11 @@ document.addEventListener('click', event => {
   const removeRecent = event.target.closest('[data-recent-remove]');
   if (removeRecent) { event.stopPropagation(); runDesktop(() => forgetRecent(removeRecent.dataset.recentRemove))(); return; }
   const recent = event.target.closest('[data-desktop-recent]');
-  if (recent) runDesktop(async () => { await desktopNotes(); await globalThis.appFlushAll?.(); applySnapshot(await window.appApi.openRecent(recent.dataset.desktopRecent)); await refreshPreferences(); })();
+  if (recent) runDesktop(async () => { await desktopNotes(); await globalThis.appFlushAll?.();
+    const key = recent.dataset.desktopRecent, name = desktopPreferences.recents.find(r => (r.key || r.id) === key)?.name; let snapshot;
+    if (state.screen === 'welcome' && name) { state.opening = name; render(); }
+    try { snapshot = await window.appApi.openRecent(key); } finally { if (state.opening) { state.opening = null; if (state.screen === 'welcome') render(); } }
+    applySnapshot(snapshot); await refreshPreferences(); })();
   const tag = event.target.closest('[data-desktop-tag]');
   if (tag) { state.collection=null;state.folder=null;persistTreeState();state.desktopTag = tag.dataset.desktopTag; state.nav = tag.dataset.desktopTag; state.savedSearch = null; state.screen = 'library'; render(); }
   if (event.target.closest('[data-nav]')) { state.collection=null;state.folder=null;state.desktopTag = null;persistTreeState(); render(); }
@@ -662,7 +696,9 @@ runDesktop(async () => {
   // stays, with every recent vault and the reason. The PDF read last there
   // opens again, at its page and view.
   const last=desktopPreferences.recents[0];
-  if(last){try{applySnapshot(await window.appApi.openRecent(last.key||last.id));await refreshPreferences();if(!await globalThis.appReopenLast?.().catch(()=>false))render();return;}catch(error){toast(errorCode(error)==='APP_RECENT_MISSING'?shownError(error):tr("최근 저장소 '{name}'를 열지 못했습니다: {error}",{name:last.name,error:shownError(error)}));}}
+  // While it opens the start screen says so: a vault on a cloud drive or a slow disk can take a while, and the screen
+  // looked stopped.
+  if(last){try{state.opening=last.name;render();let snapshot;try{snapshot=await window.appApi.openRecent(last.key||last.id);}finally{state.opening=null;}applySnapshot(snapshot);await refreshPreferences();if(!await globalThis.appReopenLast?.().catch(()=>false))render();return;}catch(error){toast(errorCode(error)==='APP_RECENT_MISSING'?shownError(error):tr("최근 저장소 '{name}'를 열지 못했습니다: {error}",{name:last.name,error:shownError(error)}));}}
   render();
 })();
 
@@ -1116,7 +1152,8 @@ Object.assign(actions,{
 // The page under the top edge and how far into it, so a full render() (view
 // mode switch, saved annotation) returns to the same place instead of the top.
 function readingPosition(){
- const c=document.querySelector('.original-pages')||document.querySelector('.translated-pages'),s=c&&currentSheet(c);
+ // The pane that is shown: the original where it is, the translation in 번역 view (the original is there, hidden).
+ const panes=[...document.querySelectorAll('.translated-pages')].filter(c=>c.offsetParent),c=panes.find(c=>c.classList.contains('original-pages'))||panes[0],s=c&&currentSheet(c);
  if(!s)return null;
  return {page:s.dataset.page,ratio:Math.max(0,(c.scrollTop-pageTop(c,s))/Math.max(1,s.getBoundingClientRect().height))};
 }
@@ -1325,7 +1362,31 @@ document.addEventListener('wheel',event=>{
 },{passive:false});
 // onlyChanged (after any click): skip a pane whose width, zoom and page count are as last fitted,
 // instead of restyling every page view on each click.
-function fitTranslatedPages(onlyChanged=false){for(const container of document.querySelectorAll('.translated-pages')){const style=getComputedStyle(container),width=container.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight),fitKey=[width,readerZoom,container.childElementCount,container.pdfController?.pagesCount,container.classList.contains('reading-translation')].join('|');if(onlyChanged===true&&container.fitKey===fitKey)continue;container.fitKey=fitKey;if(container.pdfController){container.pdfController.fit(readerZoom);continue;}if(container.classList.contains('reading-translation')){container.style.setProperty('--section-font-size',16*readerZoom+'px');container.style.setProperty('--section-scale',String(readerZoom));const last=container.lastElementChild;if(last)container.style.setProperty('--page-end-space',Math.max(0,container.clientHeight-last.getBoundingClientRect().height)+'px');continue;}for(const sheet of container.querySelectorAll('.translated-sheet,.pdf-source-sheet'))sheet.style.zoom=Math.max(.01,width/parseFloat(sheet.style.width))*(readerZoom||1);const last=container.lastElementChild;if(last)container.style.setProperty('--page-end-space',Math.max(0,container.clientHeight-last.getBoundingClientRect().height)+'px');}}
+// The place being read stays where it is when the panes change width (a sidebar closed, opened or dragged, the split
+// moved, the window resized): the pages are fitted to the new width, so the same scroll offset is another place, and
+// each change moved the reading further away. The place is the one the reader last scrolled to (readingPosition), not
+// one measured between two fits, so a drag of many steps and a width taken and given back end where they began.
+let keptPlace=null,keptUntil=0,keptQueued=false;
+const keptKey=()=>readingKey()+':'+state.mode;
+document.addEventListener('scroll',event=>{
+  if(!event.target.classList?.contains('translated-pages')||keptQueued)return;keptQueued=true;
+  requestAnimationFrame(()=>{keptQueued=false;if(performance.now()<keptUntil||readingRestore||state.screen!=='reader')return;const pos=readingPosition();keptPlace=pos?{key:keptKey(),pos}:null;});
+},true);
+function placeAt(pos){
+  for(const c of document.querySelectorAll('.translated-pages')){
+    if(!c.offsetParent)continue;const s=c.querySelector(`[data-page="${pos.page}"]`),h=s?.getBoundingClientRect().height;if(!h)continue;
+    const target=Math.min(pageTop(c,s)+pos.ratio*h,c.scrollHeight-c.clientHeight);if(Math.abs(c.scrollTop-target)>.5)scrollPairedTo(c,target);
+  }
+}
+function fitTranslatedPages(onlyChanged=false){
+  if(state.screen!=='reader'||readingRestore){fitPages(onlyChanged);return;}
+  if(keptPlace?.key!==keptKey()){const pos=readingPosition();keptPlace=pos?{key:keptKey(),pos}:null;}
+  if(!fitPages(onlyChanged)||!keptPlace)return;
+  const held=keptPlace;keptUntil=performance.now()+400;placeAt(held.pos);
+  requestAnimationFrame(()=>{if(keptPlace===held&&held.key===keptKey()&&!readingRestore)placeAt(held.pos);});
+}
+// Fits every pane's pages to its width; true when a pane's width is not the one it was fitted to last.
+function fitPages(onlyChanged=false){let resized=false;for(const container of document.querySelectorAll('.translated-pages')){const style=getComputedStyle(container),width=container.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight),fitKey=[width,readerZoom,container.childElementCount,container.pdfController?.pagesCount,container.classList.contains('reading-translation')].join('|');if(onlyChanged===true&&container.fitKey===fitKey)continue;container.fitKey=fitKey;if(container.fitWidth!==undefined&&container.fitWidth!==width)resized=true;container.fitWidth=width;if(container.pdfController){container.pdfController.fit(readerZoom);continue;}if(container.classList.contains('reading-translation')){container.style.setProperty('--section-font-size',16*readerZoom+'px');container.style.setProperty('--section-scale',String(readerZoom));const last=container.lastElementChild;if(last)container.style.setProperty('--page-end-space',Math.max(0,container.clientHeight-last.getBoundingClientRect().height)+'px');continue;}for(const sheet of container.querySelectorAll('.translated-sheet,.pdf-source-sheet'))sheet.style.zoom=Math.max(.01,width/parseFloat(sheet.style.width))*(readerZoom||1);const last=container.lastElementChild;if(last)container.style.setProperty('--page-end-space',Math.max(0,container.clientHeight-last.getBoundingClientRect().height)+'px');}return resized;}
 const pdfLayoutObserver=new ResizeObserver(fitTranslatedPages);
 const originalSetSplit=setSplit;setSplit=value=>{originalSetSplit(value);fitTranslatedPages()};
 window.addEventListener('resize',fitTranslatedPages);
@@ -1341,7 +1402,6 @@ document.addEventListener('click',event=>{
   const folder=event.target.closest('[data-folder-select]');if(folder){selectVaultFolder(folder.dataset.folderSelect);return;}
   const file=event.target.closest('[data-tree-file]');if(file)runDesktop(()=>openItemFile(Number(file.dataset.treeFile),file.dataset.attachmentId))();
 });
-document.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.isComposing&&event.target.id==='folder-name'){event.preventDefault();actions['create-folder']();}});
 
 Object.assign(actions,{'edit-bibliography':editBibliography,'save-bibliography':runDesktop(saveBibliography),'attach-pdf':chooseAttachmentRole,'choose-attachment':runDesktop(attachPDF),'new-annotation':runDesktop(newAnnotation),'save-annotation':runDesktop(()=>saveAnnotation(false)),'save-annotation-ask':runDesktop(()=>saveAnnotation(true)),duplicates:runDesktop(showDuplicates),'merge-all-duplicates':confirmMergeAll,'confirm-merge-all':runDesktop(mergeAllDuplicates),'merge-item':()=>modal(tr('기존 자료 항목 선택'),`<select id="merge-source">${papers.filter(p=>p.id!==state.selected).map(p=>`<option value="${p.id}">${esc(p.title)}</option>`).join('')}</select>`,btn(tr('취소'),'close')+btn(tr('병합 검토'),'review-item-merge','primary')),'review-item-merge':()=>reviewMerge([state.selected,Number(document.querySelector('#merge-source').value)]),'confirm-merge':runDesktop(mergeItems)});
 document.addEventListener('click',event=>{
@@ -1355,7 +1415,6 @@ document.addEventListener('change',event=>{if(event.target.id==='attachment-sele
 
 document.addEventListener('submit',event=>{if(event.target.id==='bibliography-form'){event.preventDefault();actions['save-bibliography']();}});
 
-document.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.isComposing&&event.target.matches('#bibliography-form input')){event.preventDefault();actions['save-bibliography']();}});
 
 let fileMoveTarget=null,annotationEditId=null,collectionEditId=null;
 let vaultNotebookTrash=[],notebookPurgeTarget=null;
@@ -1577,7 +1636,7 @@ paths.annotate='M4 4h16v12h-8l-5 4v-4H4z M12 7.5v5 M9.5 10h5';
 // 메모 추가: a sheet with a folded corner and two lines of writing, drawn as large as the writing tools beside it.
 // (The pin, memoPin, stays the mark of a memo that is pinned to a page.)
 paths.memoAdd='M4 4h16v10l-6 6H4z M20 14h-6v6 M8 9h8 M8 13h4';
-function readerStatusControl(paper){return `<div class="reader-status" data-reader-status-paper="${paper.id}" data-status-for="${paper.id}">${activeAttachment(paper)?.file?`<div class="reader-annotate">${translationTool('memo-pin-new',tr('메모 추가'),'memoAdd','data-memo-add aria-pressed="false"')}${translationTool('figure-open',tr('그림 설명'),'figure')}${translationTool('new-annotation',tr('주석 추가'),'annotate')}</div>`:''}<button type="button" class="pill status-pill reader-status-compact" data-status-menu="${paper.id}" data-status="${esc(paper.status)}" aria-haspopup="menu" aria-expanded="false" title="${tr('읽은 쪽에 따라 자동으로 바뀝니다. 눌러서 직접 바꾸기')}" aria-label="${tr('읽기 상태 {status}, 바꾸기',{status:esc(valueLabel(paper.status))})}">${esc(valueLabel(paper.status))}<svg class="status-caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5"/></svg></button></div>`;}
+function readerStatusControl(paper){return `<div class="reader-status" data-reader-status-paper="${paper.id}" data-status-for="${paper.id}">${activeAttachment(paper)?.file?`<div class="reader-annotate">${translationTool('figure-open',tr('그림 설명'),'figure')}${translationTool('new-annotation',tr('주석 추가'),'annotate')}${translationTool('memo-pin-new',tr('메모 추가'),'memoAdd','data-memo-add aria-pressed="false"')}</div>`:''}<button type="button" class="pill status-pill reader-status-compact" data-status-menu="${paper.id}" data-status="${esc(paper.status)}" aria-haspopup="menu" aria-expanded="false" title="${tr('읽은 쪽에 따라 자동으로 바뀝니다. 눌러서 직접 바꾸기')}" aria-label="${tr('읽기 상태 {status}, 바꾸기',{status:esc(valueLabel(paper.status))})}">${esc(valueLabel(paper.status))}<svg class="status-caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5"/></svg></button></div>`;}
 let readerStatusObservers=[];
 function placeReaderStatus(){
   readerStatusObservers.forEach(o=>o.disconnect());readerStatusObservers=[];

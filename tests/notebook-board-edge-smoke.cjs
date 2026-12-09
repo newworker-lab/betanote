@@ -112,9 +112,11 @@ const root = path.resolve(__dirname, '..');
     // 5. At a zoom whose page width is not a whole pixel, the ink far down a long board is drawn where it was written.
     await freshBoard(40000); await p.evaluate(() => { nbSetZoom(1.3); nbChange('필기', () => nb.doc.pages[0].strokes.push({ id: nbId(), tool: 'pen', color: '#dc2626', width: 3, points: [100, 20000, .5, 0, 400, 20000, .5, 9] })); }); await saved();
     await showY(20000); await p.waitForTimeout(400);
-    const drift = await board.evaluate(el => { const c = el.querySelector('.nb-ink'), s = el.getBoundingClientRect().width / 595, k = c.width / el.getBoundingClientRect().width, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let sum = 0, n = 0;
+    // Rows are read at the canvas's own vertical ratio: its width is a whole number of pixels over a page width that is
+    // not, so the horizontal ratio is not the vertical one.
+    const drift = await board.evaluate(el => { const c = el.querySelector('.nb-ink'), s = el.getBoundingClientRect().width / 595, k = c.width / el.getBoundingClientRect().width, ky = c.height / c.getBoundingClientRect().height, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let sum = 0, n = 0;
       for (let y = 0; y < c.height; y++) for (let x = Math.round(150 * s * k); x < Math.round(350 * s * k); x++) if (d[(y * c.width + x) * 4 + 3] > 128) { sum += y; n++; }
-      return { width: el.getBoundingClientRect().width, off: (sum / n / k + parseFloat(c.style.top)) - 20000 * s }; });
+      return { width: el.getBoundingClientRect().width, off: (sum / n / ky + parseFloat(c.style.top)) - 20000 * s }; });
     assert.ok(drift.width % 1 !== 0, `a page width that is not a whole pixel: ${drift.width}`); assert.ok(Math.abs(drift.off) <= 1, `the ink is ${drift.off.toFixed(1)} px from where it was written`);
     await p.evaluate(() => nbSetZoom(1));
 

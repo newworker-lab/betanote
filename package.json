@@ -1,7 +1,7 @@
 {
   "name": "betanote",
   "productName": "BetaNote",
-  "version": "1.1.11",
+  "version": "1.1.12",
   "private": true,
   "license": "AGPL-3.0-only",
   "repository": {
@@ -25,6 +25,8 @@
     "test:escape": "node tests/escape-smoke.cjs",
     "pretest:key-scroll": "npm run build",
     "test:key-scroll": "node tests/key-scroll-smoke.cjs",
+    "pretest:reading-place": "npm run build",
+    "test:reading-place": "node tests/reading-place-smoke.cjs",
     "pretest:textbox": "npm run build",
     "test:textbox": "node tests/textbox-smoke.cjs",
     "pretest:ink": "npm run build",

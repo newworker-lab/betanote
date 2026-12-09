@@ -183,7 +183,7 @@ document.addEventListener('keydown',event=>{
 const PAPER_DRAG='application/x-app-papers',FILE_DRAG='application/x-app-files';
 const paperDrag=event=>Array.from(event.dataTransfer?.types||[]).includes(PAPER_DRAG);
 // A file in the tree stands for its folder (its row is the target).
-const dropTarget=event=>event.target.closest?.('[data-item-collection],[data-tag-drop],[data-folder-drop]')||event.target.closest?.('.vault-file')?.closest('.vault-folder')?.querySelector(':scope>.vault-row[data-folder-drop]');
+const dropTarget=event=>event.target.closest?.('[data-item-collection],[data-tag-drop],[data-folder-drop]')||treeFolderRow(event.target);
 function dragLabel(event,text){const label=document.createElement('div');label.className='paper-drag-label';label.textContent=text;document.body.append(label);event.dataTransfer.setDragImage(label,12,12);setTimeout(()=>label.remove(),0);}
 document.addEventListener('dragstart',event=>{
   const file=event.target.closest?.('.vault-file[data-tree-file]'),row=event.target.closest?.('.paper-item[data-paper]');if(!file&&!row)return;
@@ -293,6 +293,13 @@ function batchBar(){
     +`<span class="batch-group" role="group" aria-label="${tr('서지')}"><button class="secondary small" data-action="batch-autofill" title="${tr('PDF의 DOI·제목으로 빈 서지정보를 채웁니다')}">${tr('자동 채우기')}</button><button class="secondary small" data-action="batch-cite">${tr('인용 복사')}</button>${pick('batch-export',tr('선택 항목 내보내기'),tr('내보내기'),'<option value="ris">RIS</option><option value="bib">BibTeX</option><option value="biblatex">BibLaTeX</option><option value="csl">CSL JSON</option>')}</span>`
     +`<!--batch-ai--></span><span class="batch-end"><button class="secondary small danger" data-action="batch-delete" title="${tr('선택한 자료를 휴지통으로 옮기거나 삭제합니다')}">${tr('삭제…')}</button></span></div>`;
 }
+// More of the list (renderer.js listRows): asked by its button, or by scrolling near it.
+actions['more-rows']=()=>{listShown+=LIST_STEP;refreshLibraryList();};
+let moreRowsAsked=false;
+document.addEventListener('scroll',()=>{
+  if(moreRowsAsked)return;moreRowsAsked=true;
+  requestAnimationFrame(()=>{moreRowsAsked=false;const more=document.querySelector('#paper-list .more-rows');if(more&&more.getBoundingClientRect().top<innerHeight+600)actions['more-rows']();});
+},true);
 function refreshLibraryList(){const list=document.querySelector('#paper-list');if(!list)return;const bar=document.querySelector('.batch-bar'),html=batchBar();if(bar)bar.outerHTML=html||'<span hidden class="batch-bar"></span>';else if(html)list.insertAdjacentHTML('beforebegin',html);list.innerHTML=paperRows();syncSelectAll();}
 // PDFs not yet indexed are read once by the PDF.js worker, one at a time.
 let indexing=null;
@@ -508,10 +515,14 @@ document.addEventListener('change',event=>{const select=event.target.closest('[d
 
 // ---- Reading: last position, view and zoom; outline; back after a jump ----
 const readKey=()=>'app-read-'+targetKey();
+// resumePlace: the place read last, waiting for the pages of a file just opened. resuming: that file is being opened.
+let resumePlace=null,resuming=false;
 // The PDF open last in each vault opens again when the app starts there.
 const lastReadKey=()=>'app-last-read-'+state.storageKey;
 const baseRenderLast=render;
-render=function(){baseRenderLast();if(state.screen==='reader'&&state.storageKey&&state.selected)try{localStorage.setItem(lastReadKey(),JSON.stringify({paperId:state.selected,attachmentId:state.selectedAttachment||null}));}catch{}};
+render=function(){baseRenderLast();if(state.screen==='reader'&&state.storageKey&&state.selected)try{localStorage.setItem(lastReadKey(),JSON.stringify({paperId:state.selected,attachmentId:state.selectedAttachment||null}));
+  // The view (원문 · 번역 · 동시보기) is part of where reading stopped: kept as it changes, with the place as it was.
+  const record=readRecord(readKey());if(record&&record.mode!==state.mode&&['original','translated','dual','notebook'].includes(state.mode)&&!resuming){record.mode=state.mode;localStorage.setItem(readKey(),JSON.stringify(record));}}catch{/* a record of this device only: reading goes on without it */}};
 globalThis.appReopenLast=async()=>{let last=null;try{last=JSON.parse(localStorage.getItem(lastReadKey())||'null');}catch{}if(!last||!papers.some(p=>p.id===last.paperId))return false;await openItemFile(last.paperId,last.attachmentId||undefined);return state.screen==='reader';};
 // The reading record (this device): where to resume, and the furthest page reached out of how many.
 // The furthest page moves the read status forward by itself: past the first page → 읽는 중,
@@ -520,9 +531,15 @@ function readRecord(key){try{return JSON.parse(localStorage.getItem(key)||'null'
 function rememberReading(){
   // A window that only shows the original (원문 새 창) leaves the place read last as the main window set it.
   if(document.body.classList.contains('view-window'))return;
-  const container=document.querySelector('.original-pages'),viewer=container?.pdfViewer,page=viewer?.currentPageNumber;if(!page||state.screen!=='reader')return;
-  const key=readKey(),before=readRecord(key),pages=viewer.pagesCount||before?.pages||0,furthest=Math.max(page,Number(before?.furthest)||0);
-  try{localStorage.setItem(key,JSON.stringify({page,mode:state.mode,zoom:readerZoom,pages,furthest}));}catch{}
+  // Not while the place read last is still being put back: the pages arriving would be taken for the place.
+  if(state.screen!=='reader'||resumePlace||readingRestore||typeof nbResume!=='undefined'&&nbResume)return;
+  // The place under the top edge of the pane that is shown: the page and how far into it. 번역 view has no original
+  // pane, so the page read is the one of the place there.
+  const container=document.querySelector('.original-pages'),viewer=container?.offsetParent?container.pdfViewer:null,at=readingPosition(),page=viewer?.currentPageNumber||Number(at?.page);if(!page)return;
+  const key=readKey(),before=readRecord(key),pages=viewer?.pagesCount||before?.pages||0,furthest=Math.max(page,Number(before?.furthest)||0);
+    try{localStorage.setItem(key,JSON.stringify({page,mode:state.mode,zoom:readerZoom,pages,furthest,...(at?{at:{page:Number(at.page),ratio:Math.round(at.ratio*1000)/1000}}:before?.at?{at:before.at}:{}),
+    // 노트북 view: the notebook's own place beside the original's.
+    ...(state.mode==='notebook'&&typeof nbPlaceNow==='function'&&nbPlaceNow()?{notebook:nbPlaceNow()}:before?.notebook?{notebook:before.notebook}:{})}));}catch{/* a record of this device only: reading goes on without it */}
   readingIndex=null;
   const grew=furthest>(Number(before?.furthest)||0),paper=selected();if(!grew||!paper)return;
   const next=pages>1&&furthest>=pages&&paper.status!=='완독'?'완독':furthest>1&&paper.status==='읽기 전'?'읽는 중':null; // i18n:keep — read-status values
@@ -543,13 +560,22 @@ function progressBadge(paper){
 // Setting 읽기 전 by hand starts the progress over from the page in view.
 document.addEventListener('click',event=>{const choice=event.target.closest('[data-read-status="읽기 전"]');if(!choice)return;const paperId=choice.closest('[data-status-for]')?.dataset.statusFor;if(!paperId)return; // i18n:keep — read-status value
   const prefix='app-read-'+state.storageKey+':'+paperId+':';try{for(let i=localStorage.length-1;i>=0;i--){const key=localStorage.key(i);if(!key?.startsWith(prefix))continue;const r=readRecord(key);if(r){r.furthest=r.page||0;localStorage.setItem(key,JSON.stringify(r));}}}catch{}readingIndex=null;},true);
-let readingTimer;document.addEventListener('scroll',event=>{if(event.target.classList?.contains('original-pages')){clearTimeout(readingTimer);readingTimer=setTimeout(rememberReading,300);}},true);
+let readingTimer;document.addEventListener('scroll',event=>{if(event.target.classList?.contains('translated-pages')||event.target.classList?.contains('nb-pages')){clearTimeout(readingTimer);readingTimer=setTimeout(rememberReading,300);}},true);
 const baseRead=actions.read;
 actions.read=()=>{let saved=null;try{saved=JSON.parse(localStorage.getItem('app-read-'+state.storageKey+':'+state.selected+':'+(state.selectedAttachment||'primary'))||'null');}catch{}
-  if(saved&&Number(saved.zoom)>=.5&&Number(saved.zoom)<=2)readerZoom=Number(saved.zoom);baseRead();if(state.screen!=='reader'||!saved)return;
+  if(saved&&Number(saved.zoom)>=.5&&Number(saved.zoom)<=2)readerZoom=Number(saved.zoom);resuming=true;try{baseRead();}finally{resuming=false;}if(state.screen!=='reader'||!saved)return;
   const container=document.querySelector('.original-pages');if(container&&Number.isInteger(saved.page)&&saved.page>1)container.restorePage=saved.page;
-  if(['translated','dual'].includes(saved.mode))document.querySelector(`[data-mode="${saved.mode}"]`)?.click();};
-document.addEventListener('app-pagerendered',event=>{const container=event.target;if(!container.classList?.contains('original-pages')||!container.restorePage)return;const page=container.restorePage;container.restorePage=null;if(page<=container.pdfViewer.pagesCount)container.pdfViewer.currentPageNumber=page;},true);
+  // The place within the page as well (a file opened again, the app started again): held until the pages have settled.
+  resumePlace=Number.isInteger(saved.at?.page)&&saved.at.ratio>=0&&saved.at.ratio<=1&&(saved.at.page>1||saved.at.ratio>0)?{key:readingKey(),pos:{page:String(saved.at.page),ratio:saved.at.ratio}}:null;if(container&&resumePlace)container.restorePage||=resumePlace.pos.page;
+  // 노트북 view comes back with its notebook at the place read there (notebook.js nbResume, taken when its pages are drawn).
+  if(saved.mode==='notebook'&&typeof nbResume!=='undefined'){const place=saved.notebook;nbResume=place&&typeof place.notebook==='string'&&typeof place.page==='string'&&place.ratio>=0&&place.ratio<=1?{key:state.storageKey+':'+state.selected,place}:null;
+    // Given up after a while (the notebook is gone, or open in a window of its own), so that reading is recorded again.
+    const waiting=nbResume;if(waiting)setTimeout(()=>{if(nbResume===waiting)nbResume=null;},5000);}
+  if(['translated','dual','notebook'].includes(saved.mode))document.querySelector(`[data-mode="${saved.mode}"]`)?.click();};
+// The place waits for the first page drawn in any pane: a view put back by code (번역, 동시보기) builds its panes anew.
+document.addEventListener('app-pagerendered',event=>{const container=event.target;if(!container.classList?.contains('translated-pages'))return;
+  if(container.restorePage&&container.classList.contains('original-pages')){const page=Number(container.restorePage);container.restorePage=null;if(page<=container.pdfViewer.pagesCount)container.pdfViewer.currentPageNumber=page;}
+  const resume=resumePlace;if(!resume)return;resumePlace=null;if(resume.key===readingKey()&&Number(resume.pos.page)<=pageCount(container))restoreReadingPosition(resume.pos);},true);
 document.addEventListener('click',event=>{if(event.target.closest('[data-reader-zoom],[data-reader-fit],[data-mode]'))setTimeout(rememberReading,0);});
 const readerBack=[];
 function jumpFrom(){const viewer=document.querySelector('.original-pages')?.pdfViewer;if(viewer){readerBack.push(viewer.currentPageNumber);if(readerBack.length>50)readerBack.shift();refreshBack();}}

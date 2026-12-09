@@ -5,7 +5,7 @@ const {tr,trIn}=require('./i18n.js');
 function printText(language='ko'){return {sourceAt:trIn(language,'[{page}쪽] {text}'),keptFooter:trIn(language,'원문으로 둔 문단의 번역 · {count}'),continued:trIn(language,'원문 {page} · 계속 {count}'),tooSmall:tr('PDF 페이지가 원문 글자 크기의 두 줄을 담기에도 작습니다. 페이지 크기를 확인하세요.'),unfinished:tr('PDF 연속 페이지의 텍스트 배치를 완료하지 못했습니다. 원문 {page}페이지를 확인하세요.')};}
 // Runs in the isolated Electron print window. Keep this function self-contained:
 // main.cjs serializes it; text always comes from the validated translation cache.
-async function preparePrintDocument(sample,emphasis=(text,label)=>{const m=label&&/^([^:：\n]{1,24}[:：])([\s\S]*)$/.exec(text);return m?[m[1],m[2]]:null;},limits={body:.8,line:.65,tail:{lines:2.5,scale:.72,leading:1.2},hard:.5},text){
+async function preparePrintDocument(sample,emphasis=(text,label)=>{const m=label&&/^([^:：\n]{1,24}[:：])([\s\S]*)$/.exec(text);return m?[m[1],m[2]]:null;},limits={body:.8,line:.65,tail:{lines:2.5,scale:.72,leading:1.2},hard:.5},text,shared){
   text=text||{sourceAt:'[{page}쪽] {text}',keptFooter:'원문으로 둔 문단의 번역 · {count}',continued:'원문 {page} · 계속 {count}',tooSmall:'PDF 페이지가 원문 글자 크기의 두 줄을 담기에도 작습니다. 페이지 크기를 확인하세요.',unfinished:'PDF 연속 페이지의 텍스트 배치를 완료하지 못했습니다. 원문 {page}페이지를 확인하세요.'}; // i18n:keep — printText('ko') for a caller that passes no text (tests/print-text.test.cjs keeps them equal)
   const say=(template,values)=>template.replace(/\{(\w+)\}/g,(whole,name)=>Object.hasOwn(values,name)?String(values[name]):whole);
   await Promise.all(Array.from(document.images).map(image=>image.decode()));
@@ -14,23 +14,12 @@ async function preparePrintDocument(sample,emphasis=(text,label)=>{const m=label
   // Math drawn as graphics in a sentence: cut from this page's own image, in em of its paragraph's type (as on screen:
   // pdf-view.js fillGraphics), or of its own box where it stands in no paragraph.
   const graphicCache=new Map(),pageImage=i=>document.querySelector(`.page[data-source-page="${i}"]>img`);
+  // Which pixels of the page: shared.graphicCrop (pdf-layout.js), the same as on screen. The page's picture is read once.
+  const pagePixels=new Map(),pixelsOf=page=>{if(!pagePixels.has(page)){let found=null;const image=pageImage(page),sheet=image?.parentElement;if(image&&image.naturalWidth&&sheet){const canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;const context=canvas.getContext('2d',{willReadFrequently:true});context.drawImage(image,0,0);try{found={image,pixels:context.getImageData(0,0,canvas.width,canvas.height),k:image.naturalWidth/parseFloat(sheet.style.width)};}catch{/* a picture that cannot be read: the drawing is left out */}}pagePixels.set(page,found);}return pagePixels.get(page);};
   const fillGraphic=span=>{const spec=span.dataset.graphic,[page,x,y,width,height]=spec.split(':').map(Number);let url=graphicCache.get(spec);
-   if(!pageImage(page))return;if(url===undefined){url=null;const image=pageImage(page),sheet=image?.parentElement;if(image&&image.naturalWidth&&sheet){const k=image.naturalWidth/parseFloat(sheet.style.width),pad=height*.4,top=Math.max(0,y-pad),bottom=Math.min(parseFloat(sheet.style.height),y+height+pad),side=Math.min(Math.round(height*k),Math.floor(x*k)),canvas=document.createElement('canvas'),inner=Math.max(1,Math.round(width*k));canvas.width=inner+side+Math.round(height*k);canvas.height=Math.max(1,Math.round((bottom-top)*k));const context=canvas.getContext('2d',{willReadFrequently:true});context.drawImage(image,x*k-side,top*k,canvas.width,(bottom-top)*k,0,0,canvas.width,canvas.height);
-     // As on screen (pdf-view.js fillGraphics): above and below its box the drawing goes on with its own strokes, then
-     // over blank bands of a quarter of its height, and stops before ink that also stands beside the box without being
-     // joined to the line's own letters (a line of text passing by): the canvas holds the box's height more on each side.
-     let from=0,to=canvas.height-1;try{const W=canvas.width,H=canvas.height,data=context.getImageData(0,0,W,H).data,px=(i)=>[data[i],data[i+1],data[i+2]].join(),corners=[side*4,(side+inner-1)*4,((H-1)*W+side)*4,((H-1)*W+side+inner-1)*4].map(px),back=(corners.find(c=>corners.filter(d=>d===c).length>1)||corners[0]).split(',').map(Number),ink=(r,c)=>{const i=(r*W+c)*4;return data[i+3]>200&&Math.abs(data[i]-back[0])+Math.abs(data[i+1]-back[1])+Math.abs(data[i+2]-back[2])>60;},row=r=>{for(let c=side;c<side+inner;c++)if(ink(r,c))return true;return false;},gap=Math.max(2,Math.round(height*k*.25)),b0=Math.max(0,Math.round((y-top)*k)),b1=Math.min(H-1,Math.round((y+height-top)*k)),own=[],sides=[];
-      for(let c=side;c<side+inner;c++)own.push(c);for(let c=0;c<side-2;c++)sides.push(c);for(let c=side+inner+2;c<W;c++)sides.push(c);
-      const joined=(columns,r,before)=>{const out=new Set();let run=[],hit=false;const end=()=>{if(hit)for(const c of run)out.add(c);run=[];hit=false;};
-       columns.forEach((c,i)=>{if(i&&c!==columns[i-1]+1)end();if(!ink(r,c)){end();return;}run.push(c);if(before.has(c)||before.has(c-1)||before.has(c+1))hit=true;});end();return out;};
-      const passing=line=>!line.size||line.size>sides.length*.7;
-      const grow=(edge,step,end)=>{let mine=new Set(own.filter(c=>ink(edge,c))),line=new Set(sides.filter(c=>ink(edge,c))),r=edge+step,at=edge;
-       for(;r!==end&&mine.size;r+=step){mine=joined(own,r,mine);if(!mine.size)break;line=joined(sides,r,line);if((mine.has(side)||mine.has(side+inner-1))&&passing(line)&&sides.some(c=>ink(r,c)))return at;at=r;}
-       let kept=at;
-       for(let blank=0;r!==end;r+=step){const beside=sides.some(c=>ink(r,c)),inked=row(r);line=joined(sides,r,line);if(beside&&passing(line)&&inked)return kept;if(inked){at=r;blank=0;}else{kept=at;if(++blank>gap)break;}}
-       return at;};
-      from=grow(b0,-1,-1);to=grow(b1,1,H);}catch{/* a canvas that cannot be read is printed untrimmed */}
-     const cut=document.createElement('canvas');cut.width=inner;cut.height=Math.max(1,to-from+1);cut.getContext('2d').drawImage(canvas,side,from,inner,cut.height,0,0,cut.width,cut.height);url={src:cut.toDataURL('image/png'),w:width/height,h:cut.height/k/height,pw:width,ph:cut.height/k};}graphicCache.set(spec,url);}
+   if(!pageImage(page))return;if(url===undefined){url=null;const source=pixelsOf(page),found=source&&shared.graphicCrop(source.pixels,{x,y,width,height},source.k,sample);
+    if(found){const cut=document.createElement('canvas');cut.width=found.x1-found.x0+1;cut.height=found.y1-found.y0+1;cut.getContext('2d').drawImage(source.image,found.x0,found.y0,cut.width,cut.height,0,0,cut.width,cut.height);url={src:cut.toDataURL('image/png'),w:cut.width/source.k/height,h:cut.height/source.k/height,pw:cut.width/source.k,ph:cut.height/source.k};}
+    graphicCache.set(spec,url);}
    span.replaceChildren();span.style.cssText='display:inline-block;vertical-align:middle;line-height:0';if(url){const base=parseFloat(span.closest('.block')?.style.getPropertyValue('--type-size')),img=document.createElement('img');img.src=url.src;img.style.cssText=base>0?`display:block;width:${url.pw/base}em;height:${url.ph/base}em`:`display:block;width:${url.w}em;height:${url.h}em`;span.append(img);}};
   for(const span of document.querySelectorAll('.graphic-math'))fillGraphic(span);
   const probe=document.createElement('div');probe.className='block print-measure';probe.style.cssText='position:fixed;left:-100000px;top:0;height:auto;visibility:hidden;overflow:visible';document.body.append(probe);
@@ -71,28 +60,16 @@ async function preparePrintDocument(sample,emphasis=(text,label)=>{const m=label
       // field label is wider than plain text. Continued tails are plain.
       // Marked subscripts and superscripts (<sub>/<sup> in the text) render as
       // real scripts; unbalanced tags are dropped or closed, other text stays text.
-      const rich=(node,text)=>{const stack=[node];for(const piece of String(text??'').split(/(<\/?(?:sub|sup|b|tt|i)>|⟦g:[\d:]+⟧)/)){const graphic=/^⟦g:([\d:]+)⟧$/.exec(piece);if(graphic){const span=document.createElement('span');span.className='graphic-math';span.dataset.graphic=graphic[1];stack.at(-1).append(span);fillGraphic(span);continue;}const tag=/^<(\/?)(sub|sup|b|tt|i)>$/.exec(piece);if(!tag){if(piece)stack.at(-1).append(piece);continue;}if(!tag[1]){if(stack.length<3){const el=document.createElement(tag[2]);stack.at(-1).append(el);stack.push(el);}}else if(stack.length>1&&stack.at(-1).localName===tag[2])stack.pop();}};
+      const graphicSpan=spec=>{const span=document.createElement('span');span.className='graphic-math';span.dataset.graphic=spec;return span;};
+      // A drawing is sized by the paragraph it stands in, so it is filled once its node is in the page (fill does it again
+      // for a list's items, which are set before they are put in).
+      const rich=(node,text)=>{shared.richInto(document,node,text,graphicSpan);if(node.isConnected)node.querySelectorAll('.graphic-math').forEach(fillGraphic);};
       // Places a block leaves open for another block (data-holes, from pdf-layout holeFloats): a gap of
       // clear text, then a box at one edge, top to bottom; the text is set around them, as on screen.
       const openings=node=>{let list;try{list=JSON.parse(node.dataset.holes||'[]');}catch{list=[];}for(const hole of [...list].reverse()){const gap=document.createElement('span'),box=document.createElement('span');gap.style.cssText=`float:left;clear:both;width:0;height:${Number(hole.gap)||0}px`;box.style.cssText=`float:${hole.side==='right'?'right':'left'};clear:left;width:${Number(hole.width)||0}px;height:${Number(hole.height)||0}px`;node.prepend(gap,box);}};
-      // A list (data-list, from pdf-layout's bullet and items): each line starting with a bullet is an
-      // item, its bullet in a box as wide as its hanging indent, set as on screen (pdf-view fillList).
-      const BULLET_ITEM=/^\s*([•◦▪▫●○■□‣⁃▶►▸▹▷➤➢➔])\s+/;
-      const listed=(node,text)=>{
-        let list;try{list=JSON.parse(node.dataset.list||'null');}catch{list=null;}
-        const lines=String(text??'').split('\n').filter(line=>line.trim());if(!list||!lines.some(line=>BULLET_ITEM.test(line)))return false;
-        const spec=Array.isArray(list.items)&&list.items.length===lines.length&&list.items.every((t,i)=>Boolean(t.bullet)===BULLET_ITEM.test(lines[i]))?list.items:null,own=list.hang>0?list.hang:(Number(list.size)||12)*1.4;
-        const box=document.createElement('span');box.className='tl-list';node.append(box);let inner=0;
-        lines.forEach((line,i)=>{
-          const item=document.createElement('span'),mark=BULLET_ITEM.exec(line),at=spec?.[i],hang=at?.hang>0?at.hang:own,dx=at?Math.max(0,Number(at.dx)||0):mark?0:inner;
-          item.className='tl-item';item.style.marginLeft=dx+'px';if(i&&at?.gap>0)item.style.marginTop=Number(at.gap)+'px';
-          if(mark){const bullet=document.createElement('span');bullet.className='tl-bullet';bullet.style.width=hang+'px';bullet.textContent=mark[1];item.style.paddingLeft=hang+'px';item.style.textIndent=-hang+'px';item.append(bullet);rich(item,line.slice(mark[0].length));inner=dx+hang;}
-          else rich(item,line.trim());
-          box.append(item);
-        });
-        return true;
-      };
-      const fill=(node,text,value)=>{const match=value&&value!=='false'&&emphasis(text,value==='true'?'field':value);node.replaceChildren();if(listed(node,text)){}else if(!match)rich(node,text);else{const strong=document.createElement('strong');rich(strong,match[0]);node.append(strong);rich(node,match[1]);}openings(node);};
+      // A translation into its node, a list as a list (data-list, from pdf-layout's bullet and items), the source's
+      // bold head in bold: shared.translationInto and listInto (pdf-layout.js), as on screen.
+      const fill=(node,text,value)=>{const match=value&&value!=='false'?emphasis(text,value==='true'?'field':value):null;let list;try{list=JSON.parse(node.dataset.list||'null');}catch{list=null;}shared.translationInto(document,node,text,match,list,rich);node.querySelectorAll('.graphic-math').forEach(fillGraphic);openings(node);};
       const label=(node,text)=>fill(node,text,node.dataset.label);
       const measure=(box,text)=>{setup(box);if(box.node?.dataset.holes)probe.dataset.holes=box.node.dataset.holes;else delete probe.dataset.holes;if(box.node?.dataset.list)probe.dataset.list=box.node.dataset.list;else delete probe.dataset.list;fill(probe,text,box.emph);return Math.max(probe.getBoundingClientRect().height,probe.scrollHeight);};
       const split=(box,text,space)=>{
@@ -101,7 +78,8 @@ async function preparePrintDocument(sample,emphasis=(text,label)=>{const m=label
         if(total<=space+.1)return {head:text,tail:'',height:total};
         if(space<leading*2-.1)return {head:'',tail:text,height:0};
         // Never cut inside a marked subscript or superscript.
-        const spans=[...text.matchAll(/<(sub|sup)>[\s\S]*?<\/\1>|<\/?(?:sub|sup|b|tt|i)>/g)].map(m=>[m.index,m.index+m[0].length]),cuttable=i=>!spans.some(([a,b])=>i>a&&i<b);
+        // Where the text may be cut: not inside a script, a tag or a drawing's marker (pdf-text.js scriptCut, as on screen).
+        const cuttable=i=>shared.scriptCut(text,i);
         const points=[0];for(const part of new Intl.Segmenter('ko',{granularity:'grapheme'}).segment(text))if(cuttable(part.index+part.segment.length))points.push(part.index+part.segment.length);
         const prefix=limit=>{let low=0,high=points.length-1;while(low<high){const mid=Math.ceil((low+high)/2);if(measure(box,text.slice(0,points[mid]))<=limit+.1)low=mid;else high=mid-1;}return points[low];};
         let end=prefix(space);
@@ -221,4 +199,6 @@ async function preparePrintDocument(sample,emphasis=(text,label)=>{const m=label
   for(const block of document.querySelectorAll('.block'))if(block.textContent&&(block.scrollHeight>block.clientHeight+1||block.scrollWidth>block.clientWidth+1))throw Error(say(text.unfinished,{page:block.parentElement.dataset.sourcePage||block.parentElement.dataset.continuationFor}));
   return adjustments;
 }
+// The script the print window runs is put together where the files can be read (desktop/translation.cjs printScript):
+// pdf-text.js and pdf-layout.js as they are, then this function given pdf-layout's own (shared).
 module.exports={preparePrintDocument,printText};

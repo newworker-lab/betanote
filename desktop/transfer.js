@@ -143,8 +143,8 @@ document.addEventListener('change',event=>{
 // From the file tree: a folder (the papers with a PDF in it or under it) or the files chosen there (their papers) go
 // to another vault, 이동 chosen. A paper goes whole, with its PDFs in other folders too: the dialog says how many.
 function transferFolderFiles(folder,withTrash=false){
-  const under=f=>f===folder||String(f||'').startsWith(folder+'/'),out=[];
-  for(const paper of [...papers,...(withTrash?vaultTrash:[])])for(const a of paper.attachments||[])if((withTrash||!a.trashedAt)&&under(a.folder??String(a.path||'').split('/').slice(0,-1).join('/')))out.push({paperId:paper.id,attachmentId:a.id});
+  const out=[];
+  for(const paper of [...papers,...(withTrash?vaultTrash:[])])for(const a of paper.attachments||[])if((withTrash||!a.trashedAt)&&inFolder(folder,attachmentFolder(a)))out.push({paperId:paper.id,attachmentId:a.id});
   return out;
 }
 function transferFolder(folder){
