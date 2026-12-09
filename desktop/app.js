@@ -106,8 +106,6 @@ function applyPanelWidth(width){const {max}=panelLimits();document.querySelector
 function setPanelWidth(value,persist=true){const {min,max}=panelLimits();state.panelWidth=Math.max(min,Math.min(max,Math.round(value)));applyPanelWidth(state.panelWidth);if(persist)try{localStorage.setItem('app-panel-width',String(state.panelWidth))}catch{}}
 // A window resize re-clamps the width on screen only; it never stores a width the user did not choose.
 window.addEventListener('resize',()=>applyPanelWidth(panelWidth()));
-// How wide this system draws a scrollbar (none where they overlay the content), for the dual view's left document.
-{const probe=document.createElement('div');probe.style.cssText='position:absolute;top:-999px;width:100px;height:100px;overflow:scroll';document.documentElement.append(probe);document.documentElement.style.setProperty('--scrollbar-width',(probe.offsetWidth-probe.clientWidth)+'px');probe.remove();}
 function splitHandle(){return `<div class="split-handle" role="separator" tabindex="0" aria-label="${tr('좌우 문서 크기 조절')}" aria-orientation="vertical" aria-valuemin="20" aria-valuemax="80" aria-valuenow="${state.split}" title="${tr('드래그 또는 방향키로 조절 · 더블클릭으로 반반')}"><span></span></div>`}
 function setSplit(value){state.split=Math.max(20,Math.min(80,Math.round(value)));const shell=document.querySelector('.shell');shell?.style.setProperty('--split-left',state.split+'fr');shell?.style.setProperty('--split-right',(100-state.split)+'fr');document.querySelector('.split-handle')?.setAttribute('aria-valuenow',state.split)}
 // Path on the left, the reader's view switch in the middle, search with the job and vault buttons on the right.
