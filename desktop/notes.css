@@ -174,7 +174,10 @@ body.large .note-box .field-live .cm-editor{font-size:15px}
 /* The question box: attached pictures on top, the text, then attach (+) on the left and send on the right. */
 .note-ai-composer{margin:8px 0 6px;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:6px 8px}
 .note-ai-composer:focus-within{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}
-.note-ai-composer textarea{display:block;width:100%;box-sizing:border-box;border:0;outline:0;background:transparent;resize:none;min-height:2.6em;padding:4px 2px;box-shadow:none}
+.note-ai-composer textarea{display:block;width:100%;box-sizing:border-box;border:0;outline:0;background:transparent;resize:none;min-height:2.6em;max-height:70vh;padding:4px 2px;box-shadow:none}
+/* The box's height is set by the composer's bottom line (notes.js composerEdge): over it the pointer is the up-down arrow and the line is blue. */
+.note-ai-composer.edge-resize,.note-ai-composer.edge-resizing{cursor:ns-resize;border-bottom-color:var(--accent);box-shadow:0 1px 0 0 var(--accent)}
+body.composer-resizing,body.composer-resizing *{cursor:ns-resize!important;user-select:none}
 .note-ai-composer .memo-ai-image-list{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 4px}.note-ai-composer .memo-ai-image-list:empty{display:none}
 .note-ai-composer .rules-image{width:56px;height:56px}
 .note-ai-composer-bar{display:flex;align-items:center;justify-content:space-between}
@@ -213,7 +216,7 @@ body.large .note-box .field-live .cm-editor{font-size:15px}
 /* The AI tab's question is the memo AI's composer (the box, then ⤢ and send under it); it grows with what is written
    (growQuestion; Enter sends, Shift+Enter breaks the line) up to about ten lines. The 연결·모델 chip is under it, on the
    right, as in the memo AI; the question and AI 요약 both go with it. */
-.insight-ask.note-ai-composer{display:block;margin:6px 0}.insight-ask.note-ai-composer textarea{max-height:15em;overflow-y:auto;line-height:1.45}
+.insight-ask.note-ai-composer{display:block;margin:6px 0}.insight-ask.note-ai-composer textarea{overflow-y:auto;line-height:1.45}
 .insight-under .model-chip-row{margin:0 0 2px}.reader-panel .insight-under .note-ai-chip{max-width:100%}
 /* The 요약 tab: AI 요약 · ⓘ, and the chip at the end of the row (on a line of its own when the row is full). */
 .insight-panel .insight-actions{flex-wrap:wrap}.insight-panel .insight-actions .insight-under{margin-left:auto;min-width:0;max-width:100%}.insight-panel .insight-actions .model-chip-row{margin:0}
@@ -235,7 +238,7 @@ body.large .note-box .field-live .cm-editor{font-size:15px}
 .chat-turn.pending .chat-a{color:var(--muted)}
 /* Math in an answer (LaTeX drawn by KaTeX) stays whole; a wide displayed equation scrolls inside the answer. */
 .claim-text .katex{overflow-wrap:normal;white-space:nowrap}.claim-text .katex-display{margin:4px 0;overflow-x:auto;overflow-y:hidden}
-.chat-empty{margin:4px 0;color:var(--muted);font-size:12px;line-height:1.6}.chat-note{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.chat-empty{margin:4px 0;color:var(--muted);font-size:12px;line-height:1.6}
 .chat-compose .insight-ask.note-ai-composer{margin:0 0 4px}
 /* The question box stays at the panel's foot. Held at bottom:0 it stopped the panel's padding short of the edge, and the
    answers showed through that strip under the box and its model chip: it goes down over the padding (its own padding
@@ -247,7 +250,7 @@ body.large .note-box .field-live .cm-editor{font-size:15px}
 /* ⤢ 넓게 쓰기: the same composer and chip in a dialog that can be resized like the wide editor. */
 .insight-question-wide{flex:1;min-height:0;display:flex;flex-direction:column;gap:4px}
 .insight-question-wide .note-ai-composer{flex:1;min-height:0;display:flex;flex-direction:column;margin:0}
-#insight-question-wide{flex:1;min-height:0;font-size:14px;line-height:1.7;padding:8px 6px}
+#insight-question-wide{flex:1;min-height:0;max-height:none;resize:none;font-size:14px;line-height:1.7;padding:8px 6px}
 .insight-question-wide .model-chip-row{margin:0}.insight-question-wide>p{margin:0}
 /* The large view of the conversation (⤢): the turns fill the dialog and scroll, in the reading size of a memo's wide
    editor; the box under them grows with its lines up to a third of the dialog. A turn opened by its own ⤢ is marked
@@ -256,7 +259,7 @@ body.large .note-box .field-live .cm-editor{font-size:15px}
 .insight-chat-wide .chat-q,.insight-chat-wide .chat-a{font-size:15px;line-height:1.7}.insight-chat-wide .chat-q{max-width:80%}
 .insight-chat-wide .chat-a .small{font-size:12px}
 .insight-chat-wide .note-ai-composer{flex:none;display:block;margin:6px 0 0}
-.insight-chat-wide #insight-question-wide{flex:none;min-height:2.6em;max-height:30vh;overflow-y:auto}
+.insight-chat-wide #insight-question-wide{flex:none;min-height:2.6em;max-height:60vh;resize:none;overflow-y:auto}
 .insight-chat-wide [data-chat-wide]{display:none}
 /* The conversation in a window of its own (새 창에서 보기): the same view filling the window; a word for the window over its box. */
 .chat-window .chat-window-view{flex:1;min-height:0}
@@ -272,7 +275,7 @@ body.large .note-box .field-live .cm-editor{font-size:15px}
 #figure-result .figure-answer blockquote{margin:2px 0 6px}
 
 /* Memo order: the sort menu in the head and the drop line while a memo is dragged. */
-.memo-head .memo-sort{height:24px;min-height:0;padding:0 4px;font-size:12px;border-radius:6px;margin-left:auto;max-width:150px}
+
 .memo-card.dragging{opacity:.45}
 .memo-card.drop-before{box-shadow:0 -2px 0 0 var(--accent)}
 .memo-card.drop-after{box-shadow:0 2px 0 0 var(--accent)}
@@ -282,18 +285,39 @@ body.large .note-box .field-live .cm-editor{font-size:15px}
 /* 주석 tab: the figure box and underline switches, then 모아 보기 at the right, together on one line; where the count
    beside them does not fit (a narrow side menu, English), it takes the line above (it keeps at least 96px beside them,
    wrapping by words). Each switch: the icon of what it shows and a track whose knob slides right when it is on. */
-.annot-tab .memo-head{flex-wrap:wrap;row-gap:6px}/* The memo tab's head as the annotation tab's: in a narrow panel the count keeps its line and the order and + go under it. */.memo-tab .memo-head{flex-wrap:wrap;row-gap:6px}.memo-tab .memo-head>span:first-child{flex:1 0 auto;white-space:nowrap}.memo-head-tools{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:0 1 auto;min-width:0;max-width:100%;margin-left:auto}.memo-head-tools .memo-sort{flex:0 1 150px;min-width:0;margin-left:0}
-.annot-tab .memo-head>span:first-child{flex:1 1 96px;min-width:96px;overflow-wrap:anywhere}
-.annot-tools{display:inline-flex;align-items:center;gap:4px;flex:none;margin-left:auto}
-.annot-tools .mark-toggle{display:inline-flex;align-items:center;gap:3px;padding:2px 3px;border-radius:6px;color:var(--muted);flex:none}
-.annot-tools .mark-toggle .icon svg{width:15px;height:15px}
-.mark-switch{position:relative;width:26px;height:15px;border-radius:999px;background:#c9cdd2;transition:background .15s;flex:none}
-body.dark .mark-switch{background:#4e5968}
-.mark-switch>span{position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
-.annot-tools .mark-toggle[aria-pressed="true"]{color:var(--accent)}
-.mark-toggle[aria-pressed="true"] .mark-switch{background:var(--accent)}
-.mark-toggle[aria-pressed="true"] .mark-switch>span{transform:translateX(11px)}
-
+.annot-tab .memo-head{flex-wrap:wrap;row-gap:6px}/* The memo tab's head as the annotation tab's: in a narrow panel the count keeps its line and the order and + go under it. */.memo-tab .memo-head{flex-wrap:wrap;row-gap:6px}.memo-tab .memo-head>h3{flex:1 0 auto;white-space:nowrap}.memo-head-tools{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:0 1 auto;min-width:0;max-width:100%;margin-left:auto}
+.annot-tab .memo-head>h3{flex:1 1 96px;min-width:96px;flex-wrap:wrap;overflow-wrap:anywhere}
+.annot-tools{display:inline-flex;align-items:center;gap:2px;flex:none;margin-left:auto}
+/* The head line's tools of the 요약 · 주석 · 메모 tabs: icons without a frame, as the AI tab's (chat-tools). One that is
+   on (a mark shown on the pages, a form open) is blue. */
+.head-tool.head-tool{display:inline-grid;place-items:center;width:28px;height:28px;padding:0;flex:none;border:0;background:transparent;color:var(--muted);border-radius:6px}
+.head-tool.head-tool:hover:not(:disabled){background:var(--hover);color:var(--ink)}
+.head-tool.head-tool:disabled{opacity:.35;cursor:default}
+.head-tool.head-tool[aria-pressed="true"],.head-tool.head-tool[aria-expanded="true"],.head-tool.head-tool[aria-pressed="true"]:hover:not(:disabled),.head-tool.head-tool[aria-expanded="true"]:hover:not(:disabled){color:var(--accent);background:var(--pale)}
+.head-tool.head-tool.memo-ai-button:not(:disabled){color:var(--accent)}
+/* The AI tool of a tab's head (요약, 태그) is the wide editor's named pill, at the head tools' height. */
+.head-tool.head-tool.ai-pill{padding:0 10px 0 7px;margin-right:2px;background:var(--pale);font-size:12px}
+.head-tool.head-tool.ai-pill:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 18%,var(--surface));color:var(--accent)}
+.head-tool.head-tool.ai-pill .ai-label{font-size:12px}
+.head-tool.head-tool.ai-pill .icon{width:16px;height:16px}
+.head-tool.head-tool .icon{width:18px;height:18px}.head-tool.head-tool .icon svg{width:100%;height:100%}
+/* Every tab's head line begins as 서지's does: its name as a heading (13px, bold), then a small grey count. */
+.memo-head h3,.tag-head h3{margin:0;display:flex;align-items:baseline;gap:6px;min-width:0}
+.memo-head h3 .count,.tag-head h3 .count{font-size:11px;font-weight:400;color:var(--muted)}
+.tag-head{align-items:center}
+.bib-head .row.head-tools,.tag-editor .tag-editor-tools{display:inline-flex;align-items:center;gap:2px;flex:none;flex-wrap:nowrap}
+.memo-head .memo-head-tools{gap:2px}
+.head-menu-wrap{display:inline-flex;flex:none}
+.head-menu[hidden]{display:none}
+.head-menu{position:fixed;z-index:40;display:flex;flex-direction:column;align-items:stretch;gap:2px;min-width:170px;max-width:min(280px,calc(100vw - 16px));padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:0 8px 24px rgba(0,0,0,.16)}
+.head-menu button{display:block;width:100%;min-height:28px;padding:4px 10px;border:0;border-radius:6px;background:transparent;color:var(--ink);font-size:12px;line-height:1.3;text-align:left;white-space:normal}
+.head-menu button:hover{background:var(--hover)}
+.head-menu button[aria-checked="true"]{color:var(--accent);font-weight:700;background:var(--pale)}
+/* 요약 tab: the AI 요약 form (insight.js insightPanel), shown while its icon is on. */
+.insight-panel:empty{display:none}
+.insight-summary-form{margin:6px 0 4px}
+.insight-panel .insight-summary-form+.insight-under{display:flex;justify-content:flex-end;margin:0 0 8px}.insight-panel .insight-summary-form+.insight-under .model-chip-row{margin:0}
+body.dark 
 /* 주석 tab: the memo cards, with the page they belong to in front. */
 .annot-page{display:inline-flex;align-items:center;gap:2px;font-size:11px;white-space:nowrap}
 .annot-page svg{width:13px;height:13px}
@@ -303,3 +327,12 @@ body.dark .mark-switch{background:#4e5968}
 .annot-status{margin:2px 0 0}
 .memo-card.annotation{border-bottom:1px solid var(--line);white-space:normal;padding:6px 10px}
 .memo-card.annotation.open{padding:8px 10px;border-bottom-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
+/* A card's tools that do not fit a narrow panel: under ⋯ at the row's end (notes.js cardActionsLayout). */
+.memo-actions .card-more[hidden],.memo-actions .card-overflow[hidden]{display:none}
+.memo-actions .card-more[aria-expanded="true"]{background:var(--hover);color:var(--ink)}
+.memo-actions .card-more svg{stroke-width:2.6}
+.memo-actions .card-overflow{position:fixed;z-index:40;display:flex;flex-direction:column;align-items:stretch;gap:2px;min-width:150px;max-width:min(260px,calc(100vw - 16px));padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:0 8px 24px rgba(0,0,0,.16);cursor:default}
+.memo-actions .card-overflow .row-more{display:flex;align-items:center;justify-content:flex-start;gap:8px;width:auto;height:auto;min-height:28px;padding:4px 8px;border-radius:6px;font-size:12px;line-height:1.3;text-align:left;white-space:normal}
+.memo-actions .card-overflow .row-more:hover{background:var(--hover)}
+.memo-actions .card-overflow .row-more:not(.memo-ai-button):not(.active){color:var(--ink)}
+.memo-actions .card-overflow .icon{flex:none}

@@ -33,7 +33,7 @@ function activateAttachment(paperId,attachmentId){const paper=papers.find(p=>p.i
 // Attachments: one row per file (a click opens it), "다시 연결" when the file is
 // missing, and the rest in the row's ⋯ menu. Paper-wide actions (merge, trash)
 // live in the ⋯ beside the paper's title, not among its files.
-function itemAttachments(paper){return `<section class="item-attachments"><div class="row between"><h3>${tr('첨부파일')} <span class="count">${paper.attachments.length}</span></h3><button class="secondary small" data-action="attach-pdf">${icon('plus')} ${tr('PDF 첨부')}</button></div><div class="attachment-list">${paper.attachments.map(a=>`<div class="attachment-row ${a.file?'':'missing'}"><button class="attachment-open" data-open-attachment="${esc(a.id)}" data-paper-id="${paper.id}" ${a.file?'':'disabled'} title="${a.file?tr('열기'):tr('파일을 찾을 수 없습니다')}">${icon('book')}<span><span class="attachment-name">${esc(a.name)}</span><small>${attachmentRoles[a.role]||tr('첨부',null,'attachment role')}${a.id===paper.primaryAttachmentId?` · ${tr('대표 원문')}`:''}${a.file?'':` · ${tr('파일 없음')}`}</small></span></button>${a.file?'':`<button class="secondary small" data-relink-attachment="${esc(a.id)}" data-paper-id="${paper.id}">${tr('다시 연결')}</button>`}<button type="button" class="row-more" data-attachment-menu="${esc(a.id)}" data-paper-id="${paper.id}" aria-haspopup="menu" aria-expanded="false" aria-label="${tr('{name} 메뉴',{name:esc(a.name)})}" title="${tr('대표 지정 · 이동·이름 · 제거')}">⋯</button></div>`).join('')}</div></section>`;}
+function itemAttachments(paper){return `<section class="item-attachments"><div class="row between"><h3>${tr('첨부파일')} <span class="count">${paper.attachments.length}</span></h3><button type="button" class="row-more head-tool" data-action="attach-pdf" title="${tr('PDF 첨부')}" aria-label="${tr('PDF 첨부')}">${icon('attach')}</button></div><div class="attachment-list">${paper.attachments.map(a=>`<div class="attachment-row ${a.file?'':'missing'}"><button class="attachment-open" data-open-attachment="${esc(a.id)}" data-paper-id="${paper.id}" ${a.file?'':'disabled'} title="${a.file?tr('열기'):tr('파일을 찾을 수 없습니다')}">${icon('book')}<span><span class="attachment-name">${esc(a.name)}</span><small>${attachmentRoles[a.role]||tr('첨부',null,'attachment role')}${a.id===paper.primaryAttachmentId?` · ${tr('대표 원문')}`:''}${a.file?'':` · ${tr('파일 없음')}`}</small></span></button>${a.file?'':`<button class="secondary small" data-relink-attachment="${esc(a.id)}" data-paper-id="${paper.id}">${tr('다시 연결')}</button>`}<button type="button" class="row-more" data-attachment-menu="${esc(a.id)}" data-paper-id="${paper.id}" aria-haspopup="menu" aria-expanded="false" aria-label="${tr('{name} 메뉴',{name:esc(a.name)})}" title="${tr('대표 지정 · 이동·이름 · 제거')}">⋯</button></div>`).join('')}</div></section>`;}
 function attachmentMenu(paper,a){
   const item=(attrs,label,cls='')=>`<button type="button" role="menuitem" class="${cls}" ${attrs}>${label}</button>`,ids=`data-paper-id="${paper.id}"`;
   return [a.file&&a.id!==paper.primaryAttachmentId&&a.role!=='translated'&&item(`data-set-primary="${esc(a.id)}" ${ids}`,tr('대표 원문으로 지정')),
@@ -124,7 +124,9 @@ new MutationObserver(()=>{
 }).observe(document.body,{childList:true,subtree:true});
 document.addEventListener('scroll',event=>{if(event.target===panelTabsRow)panelTabsScroll=panelTabsRow.scrollLeft;},true);
 document.addEventListener('wheel',event=>{const tabs=event.shiftKey&&event.target.closest?.('.reader-panel .tabs');if(!tabs||tabs.scrollWidth<=tabs.clientWidth)return;event.preventDefault();tabs.scrollLeft+=event.deltaX||event.deltaY;},{passive:false});
-function applyItemSnapshot(snapshot,{paperId=state.selected,attachmentId=state.selectedAttachment,screen=state.screen,tab=state.tab,mode=state.mode}={}){const view={folder:state.folder,collection:state.collection,desktopTag:state.desktopTag,query:state.query,filter:state.filter,nav:state.nav,savedSearch:state.savedSearch};applySnapshot(snapshot);Object.assign(state,view);if(state.savedSearch&&!(typeof savedSearches!=='undefined'&&savedSearches.some(s=>s.id===state.savedSearch)))Object.assign(state,{savedSearch:null,nav:'전체 자료',folder:null,collection:null,desktopTag:null,query:'',filter:'전체',fullText:false});if(state.collection&&!itemCollections.some(c=>c.id===state.collection))state.collection=null;state.selected=papers.some(p=>p.id===paperId)?paperId:state.selected;activateAttachment(state.selected,attachmentId);state.screen=screen;state.tab=tab;state.mode=mode;render();} // i18n:keep — navigation value
+// `draw` redraws less than the whole screen when the caller knows what changed (tags.js applyTagSnapshot); the
+// screen applySnapshot would draw first (the list) is then left out too, so a page being read is not thrown away.
+function applyItemSnapshot(snapshot,{paperId=state.selected,attachmentId=state.selectedAttachment,screen=state.screen,tab=state.tab,mode=state.mode,draw=render}={}){const view={folder:state.folder,collection:state.collection,desktopTag:state.desktopTag,query:state.query,filter:state.filter,nav:state.nav,savedSearch:state.savedSearch};const whole=render;if(draw!==render)render=()=>{};try{applySnapshot(snapshot);}finally{render=whole;}Object.assign(state,view);if(state.savedSearch&&!(typeof savedSearches!=='undefined'&&savedSearches.some(s=>s.id===state.savedSearch)))Object.assign(state,{savedSearch:null,nav:'전체 자료',folder:null,collection:null,desktopTag:null,query:'',filter:'전체',fullText:false});if(state.collection&&!itemCollections.some(c=>c.id===state.collection))state.collection=null;state.selected=papers.some(p=>p.id===paperId)?paperId:state.selected;activateAttachment(state.selected,attachmentId);state.screen=screen;state.tab=tab;state.mode=mode;draw();} // i18n:keep — navigation value
 async function openItemFile(paperId,attachmentId){const storageId=state.storageKey;await desktopNotes();if(state.storageKey!==storageId)return;const paper=papers.find(p=>p.id===paperId);if(!paper)return;state.selected=paperId;activateAttachment(paperId,attachmentId);state.folder=activeAttachment(paper)?.folder||'';state.desktopTag=null;state.collection=null;state.savedSearch=null;showFolderParents(state.folder);persistTreeState();actions.read();}
 function editBibliography(){const p=selected();modal(tr('서지정보 편집'),`<form id="bibliography-form"><div class="row"><button type="button" class="secondary small" data-action="extract-doi">${tr('PDF에서 DOI 찾기')}</button><button type="button" class="secondary small" data-action="lookup-doi">${tr('DOI로 조회')}</button></div><p class="small muted" id="doi-status" role="status"></p>${[['title',tr('제목')],['authors',tr('저자')],['year',tr('연도')],['journal',tr('학술지·학회')],['doi','DOI']].map(([key,label])=>`<div class="field"><label for="bib-${key}">${label}</label><input id="bib-${key}" name="${key}" value="${esc(p[key]||'')}" maxlength="1000" ${key==='title'?'required':''}></div>`).join('')}</form>`,btn(tr('취소'),'close')+btn(tr('저장'),'save-bibliography','primary'));}
 async function saveBibliography(){const form=document.querySelector('#bibliography-form');if(!form.reportValidity())return;const id=state.storageKey,paperId=state.selected,patch=Object.fromEntries(new FormData(form));await desktopNotes();await window.appApi.updatePaper(id,paperId,patch);applyItemSnapshot(await window.appApi.refreshStorage(id));}
@@ -643,7 +645,7 @@ document.addEventListener('click', event => {
     try { snapshot = await window.appApi.openRecent(key); } finally { if (state.opening) { state.opening = null; if (state.screen === 'welcome') render(); } }
     applySnapshot(snapshot); await refreshPreferences(); })();
   const tag = event.target.closest('[data-desktop-tag]');
-  if (tag) { state.collection=null;state.folder=null;persistTreeState();state.desktopTag = tag.dataset.desktopTag; state.nav = tag.dataset.desktopTag; state.savedSearch = null; state.screen = 'library'; render(); }
+  if (tag) { if(!state.desktopTag)tagReturn={folder:state.folder,collection:state.collection,nav:state.nav,savedSearch:state.savedSearch,vault:state.storageKey};state.collection=null;state.folder=null;persistTreeState();state.desktopTag = tag.dataset.desktopTag; state.nav = tag.dataset.desktopTag; state.savedSearch = null; state.screen = 'library'; render(); }
   if (event.target.closest('[data-nav]')) { state.collection=null;state.folder=null;state.desktopTag = null;persistTreeState(); render(); }
   const star = event.target.closest('[data-star]');
   if (star) { const paper = papers.find(p => p.id === Number(star.dataset.star)); if (paper) runDesktop(() => window.appApi.updatePaper(state.storageKey, paper.id, { star: Boolean(paper.star) }))(); }
@@ -823,31 +825,40 @@ async function readyModelGroups(options){
 const connectionLabel=g=>g.id==='gpt-web'?tr('ChatGPT 웹 계정'):g.label;
 const shownGroups=groups=>groups.filter(g=>g.models.length);
 const groupFor=(groups,preferred)=>shownGroups(groups).find(g=>g.id===preferred?.connection)||shownGroups(groups)[0];
-function modelOptions(groups,preferred){
+function modelOptions(groups,preferred,use='translation'){
   const group=groupFor(groups,preferred);if(!group)return '';
-  const chosen=preferred?.connection===group.id&&group.models.some(m=>m.id===preferred.model)?preferred.model:rememberedModel(group);
+  const chosen=preferred?.connection===group.id&&group.models.some(m=>m.id===preferred.model)?preferred.model:rememberedModel(group,use);
   return group.models.map(m=>`<option value="${esc(m.id)}" data-connection="${esc(group.id)}" ${m.id===chosen?'selected':''}>${esc(m.name)}</option>`).join('');
 }
-function rememberedModel(group){const last=desktopPreferences.models?.[group.id]||(group.id==='gpt-web'?preferredGPTModel():'');return group.models.some(m=>m.id===last)?last:group.models[0]?.id;}
+// The model last used is remembered apart for translation and for the AI (questions, memo AI, figure explanations,
+// comparisons, tag suggestions): each has its last connection and, for every connection, its last model. The AI's is
+// kept in the settings (llm.ai) as the translation's is; until the AI has one of its own it starts from the translation's.
+// A model field belongs to the translation when it is the translation dialog's (gpt-model), to the AI otherwise.
+const modelUse=id=>id==='gpt-model'?'translation':'ai';
+function modelMemory(use){const t={connection:desktopPreferences.connection||'gpt-web',models:desktopPreferences.models||{}};if(use!=='ai')return t;const ai=desktopPreferences.ai||{};return {connection:ai.connection||t.connection,models:{...t.models,...(ai.models||{})}};}
+function rememberedModel(group,use='translation'){const last=modelMemory(use).models[group.id]||(group.id==='gpt-web'?preferredGPTModel():'');return group.models.some(m=>m.id===last)?last:group.models[0]?.id;}
 const connectionOptions=(groups,preferred)=>{const group=groupFor(groups,preferred);return shownGroups(groups).map(g=>`<option value="${esc(g.id)}" ${g===group?'selected':''}>${esc(connectionLabel(g))}</option>`).join('');};
 // A connection whose models could not be listed (a key that no longer works) is left out of the chip and its list
 // without a notice; the key is checked where it is saved (설정 › API 연결).
 // 연결·모델 everywhere as in the memo AI: one small chip (model, then connection); a click lists every
 // connection's models. The two lists stay, hidden, as the choice's source (chosenModel, change events);
 // where the text goes is said in the list and the chip's tooltip.
-function modelField(id,groups,preferred){const group=groupFor(groups,preferred),model=group&&(preferred?.connection===group.id&&group.models.some(m=>m.id===preferred.model)?preferred.model:rememberedModel(group)),name=group?.models.find(m=>m.id===model)?.name||tr('모델 선택');
-  return `<div class="model-pair-fields" hidden><select id="${id}-connection" data-llm-connection="${id}" aria-label="${tr('연결',null,'connection')}">${connectionOptions(groups,preferred)}</select><select id="${id}" data-llm-select aria-label="${tr('모델')}">${modelOptions(groups,preferred)}</select></div><div class="model-chip-row"><button type="button" class="note-ai-chip" data-model-chip="${id}" aria-haspopup="menu" aria-expanded="false"><span class="note-ai-chip-model">${esc(name)}</span><span class="note-ai-chip-connection">${group?esc(connectionLabel(group)):''}</span>${typeof icon==='function'?icon('chipDown'):''}</button></div><p class="small muted model-chip-notice" id="${id}-notice" hidden></p>`;}
+function modelField(id,groups,preferred){const use=modelUse(id),group=groupFor(groups,preferred),model=group&&(preferred?.connection===group.id&&group.models.some(m=>m.id===preferred.model)?preferred.model:rememberedModel(group,use)),name=group?.models.find(m=>m.id===model)?.name||tr('모델 선택');
+  return `<div class="model-pair-fields" hidden><select id="${id}-connection" data-llm-connection="${id}" aria-label="${tr('연결',null,'connection')}">${connectionOptions(groups,preferred)}</select><select id="${id}" data-llm-select aria-label="${tr('모델')}">${modelOptions(groups,preferred,use)}</select></div><div class="model-chip-row"><button type="button" class="note-ai-chip" data-model-chip="${id}" aria-haspopup="menu" aria-expanded="false"><span class="note-ai-chip-model">${esc(name)}</span><span class="note-ai-chip-connection">${group?esc(connectionLabel(group)):''}</span>${typeof icon==='function'?icon('chipDown'):''}</button></div><p class="small muted model-chip-notice" id="${id}-notice" hidden></p>`;}
 function chosenModel(id){const option=document.querySelector('#'+id)?.selectedOptions?.[0];return option?{connection:option.dataset.connection,model:option.value}:null;}
 // Re-translation and resume name their model; otherwise the last one used, then the usual ChatGPT choice.
-function preferredChoice(groups,named){
+function preferredChoice(groups,named,use='translation'){
   const offered=c=>c&&groups.some(g=>g.id===c.connection&&g.models.some(m=>m.id===c.model));
   if(offered(named))return named;
-  const connection=desktopPreferences.connection||'gpt-web',last={connection,model:desktopPreferences.models?.[connection]||(connection==='gpt-web'?desktopPreferences.model:'')};
+  const memory=modelMemory(use),connection=memory.connection,last={connection,model:memory.models[connection]||(connection==='gpt-web'?desktopPreferences.model:'')};
   if(offered(last))return last;
   if(groups.some(g=>g.id==='gpt-web'&&g.models.length))return {connection:'gpt-web',model:preferredGPTModel()};
   const first=groups.find(g=>g.models.length);return first&&{connection:first.id,model:first.models[0].id};
 }
-function rememberChoice(choice){desktopPreferences.connection=choice.connection;desktopPreferences.models={...(desktopPreferences.models||{}),[choice.connection]:choice.model};if(choice.connection==='gpt-web')desktopPreferences.model=choice.model;}
+const aiPreferredChoice=groups=>preferredChoice(groups,null,'ai');
+function rememberChoice(choice,use='translation'){
+  if(use==='ai'){const ai=desktopPreferences.ai||{};desktopPreferences.ai={connection:choice.connection,models:{...(ai.models||{}),[choice.connection]:choice.model}};window.appApi.rememberAiModel?.(choice.connection,choice.model)?.catch?.(error=>globalThis.quietError?.('ai-model-remember',error));return;}
+  desktopPreferences.connection=choice.connection;desktopPreferences.models={...(desktopPreferences.models||{}),[choice.connection]:choice.model};if(choice.connection==='gpt-web')desktopPreferences.model=choice.model;}
 const budgetOf=choice=>modelGroupsShown.find(g=>g.id===choice?.connection)?.inputBudget||400000; // insight.cjs BUDGET
 // A Korean particle by the last syllable: 본문을/메모를, 본문이/메모가.
 const josa=(word,withFinal,withoutFinal)=>{const c=word.charCodeAt(word.length-1);return word+(c>=0xac00&&c<=0xd7a3&&(c-0xac00)%28?withFinal:withoutFinal);};
@@ -871,7 +882,7 @@ function showModelNotice(id){
 function refreshModelChoice(id='gpt-model'){
   const select=document.querySelector('#'+id);if(!select)return;const chosen=chosenModel(id),group=modelGroupsShown.find(g=>g.id==='gpt-web');if(group)group.models=gptModels;
   const kept=chosen&&modelGroupsShown.some(g=>g.id===chosen.connection&&g.models.some(m=>m.id===chosen.model));
-  const next=kept?chosen:preferredChoice(modelGroupsShown),connection=document.querySelector('#'+id+'-connection');if(connection)connection.innerHTML=connectionOptions(modelGroupsShown,next);select.innerHTML=modelOptions(modelGroupsShown,next);showModelNotice(id);
+  const next=kept?chosen:preferredChoice(modelGroupsShown,null,modelUse(id)),connection=document.querySelector('#'+id+'-connection');if(connection)connection.innerHTML=connectionOptions(modelGroupsShown,next);select.innerHTML=modelOptions(modelGroupsShown,next,modelUse(id));showModelNotice(id);
 }
 let translationOptions={},progressRecord=null;
 // The 연결·모델 chip's list (see modelField).
@@ -907,7 +918,7 @@ document.addEventListener('keydown',event=>{if(!modelMenu)return;
 // A scroll closes the list only when it moves the chip (the list stays where it opened).
 document.addEventListener('scroll',event=>{if(!modelMenu||modelMenu.el.contains(event.target))return;const box=modelMenu.chip.getBoundingClientRect(),at=modelMenu.at;if(!at||Math.abs(box.top-at.top)>1||Math.abs(box.left-at.left)>1)closeModelMenu();},true);
 // Another connection shows its own models, starting with the one used last with it.
-document.addEventListener('change',event=>{const select=event.target.closest?.('[data-llm-connection]');if(!select)return;const id=select.dataset.llmConnection,models=document.querySelector('#'+id);if(!models)return;models.innerHTML=modelOptions(modelGroupsShown,{connection:select.value});showModelNotice(id);});
+document.addEventListener('change',event=>{const select=event.target.closest?.('[data-llm-connection]');if(!select)return;const id=select.dataset.llmConnection,models=document.querySelector('#'+id);if(!models)return;models.innerHTML=modelOptions(modelGroupsShown,{connection:select.value},modelUse(id));showModelNotice(id);});
 const translationTimings=new Map(),translationPages=new Map(),PICTURES_AHEAD=12; // scanned pages' pictures sent ahead of the model
 let preparingTranslation=false;
 // The translation window as last asked for (force, options), so it can be opened again just so: a resumed translation
@@ -1485,7 +1496,7 @@ let figureSession=null;
 // A question box sends on Enter (Ctrl+Enter too) and breaks the line on Shift+Enter. An Enter that only ends the
 // composition of a Korean, Japanese or Chinese syllable (isComposing, key code 229) is the input method's, not a send.
 function aiSendKey(event){return event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.isComposing&&event.keyCode!==229;}
-function figureComposer(groups){return `<div class="note-ai-composer figure-composer"><textarea id="figure-question" rows="2" aria-label="${tr('그림에 질문')}" placeholder="${tr('이 그림에 질문하기 — 비우고 보내면 축·범례·주요 결과를 설명합니다')}"></textarea><div class="note-ai-composer-bar"><span></span><button type="button" class="composer-icon composer-send" data-action="figure-send" title="${tr('보내기 (Enter · 줄바꿈은 Shift+Enter)')}" aria-label="${tr('설명 요청')}">${icon('composerSend')}</button></div></div><div class="note-ai-under figure-under">${modelField('figure-model',groups,preferredChoice(groups))}</div>`;}
+function figureComposer(groups){return `<div class="note-ai-composer figure-composer"><textarea id="figure-question" rows="2" aria-label="${tr('그림에 질문')}" placeholder="${tr('이 그림에 질문하기 — 비우고 보내면 축·범례·주요 결과를 설명합니다')}"></textarea><div class="note-ai-composer-bar"><span></span><button type="button" class="composer-icon composer-send" data-action="figure-send" title="${tr('보내기 (Enter · 줄바꿈은 Shift+Enter)')}" aria-label="${tr('설명 요청')}">${icon('composerSend')}</button></div></div><div class="note-ai-under figure-under">${modelField('figure-model',groups,aiPreferredChoice(groups))}</div>`;}
 function figureAnswer(text,model,question){
   let body='';try{body=renderMarkdown(text);}catch(error){globalThis.quietError?.('figure-answer',error);}
   const asked=String(question||'').trim();
@@ -1579,7 +1590,7 @@ function setFigureRect(rect){
 }
 async function sendFigure(){
   const session=figureSession;if(!session?.rect||session.busy)return;
-  session.busy=true;session.result=null;const choice=chosenModel('figure-model'),model=choice.model,question=document.querySelector('#figure-question').value;
+  session.busy=true;session.result=null;const choice=chosenModel('figure-model'),model=choice.model,question=document.querySelector('#figure-question').value;rememberChoice(choice,'ai');
   dialog.querySelectorAll('.figure-controls input,.figure-controls button,.figure-controls select,.figure-under button,#figure-question,[data-action="figure-send"],[data-action="figure-save"]').forEach(el=>el.disabled=true);
   document.querySelector('#figure-status').textContent=tr('그림을 분석하고 있습니다…');document.querySelector('#figure-result').textContent='';document.querySelector('#figure-status').scrollIntoView({block:'nearest'});
   try{

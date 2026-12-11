@@ -89,12 +89,22 @@ body.ink-active :is(.app-ink-layer,.nb-page).ink-over-selection{cursor:grab}
 /* Annotations gathered in page order (주석 모아 보기). */
 .annotation-collection{padding-left:34px;max-height:60vh;overflow:auto}
 .annotation-collection li{margin:6px 0;line-height:1.5}
+.annotation-collection li.titled>.annotation-collection-head{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+.annotation-collection-title{flex:1;min-width:0}
+.annotation-collection-title:hover,.annotation-collection-title:focus{border-bottom-color:var(--line)}
+.annotation-collection-body{margin:6px 0 10px}
+.note-collection .annotation-collection-head{align-items:baseline}
+.note-collection-title{font-size:14px}
+.note-collection li{margin:10px 0 16px}
+.annotation-collection-body figure{margin:6px 0}
+.annotation-collection-body figcaption{text-align:left}
+.annotation-collection-body img{display:block;max-width:min(100%,560px);max-height:420px;height:auto;margin:6px 0;border-radius:6px}
 /* The large view (ink.js inkCollectAnnotations): the list fills the dialog and scrolls in it; the corner resizes it. */
 .annotation-collection-dialog .annotation-collection{flex:1;min-height:0;max-height:none;margin:0}
 .annotation-collection-dialog .actions{flex-shrink:0}
-/* Its window: the list alone, as wide as reads well. */
+/* Its window: the list alone, as wide as reads well, in the middle of a wider window (the room left over is the same on both sides). */
 .annotation-window.note-window{display:block;overflow:auto!important}
-.annotation-window .annotation-collection{max-height:none;overflow:visible;max-width:860px}
+.annotation-window .annotation-collection,.annotation-window>p{max-height:none;overflow:visible;max-width:860px;margin-left:auto;margin-right:auto;box-sizing:border-box}
 .annotation-window-note{color:var(--orange)}
 /* Text box edited in place on the page, with a format bar above it. */
 /* The editor is the box itself (its padding, border and fill are set from the box, transparent without one: inkTextLayout);

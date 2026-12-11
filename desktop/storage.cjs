@@ -582,7 +582,7 @@ class Library {
     }
     if(!plan.length)return 0;
     await this.backup(tr('그림 설명을 주석으로 옮기기 전'));
-    await this.transaction(()=>{for(const {key,annotation} of plan){this.data.annotations.push(annotation);if(/-메모$/.test(key))this.data.notes[key]='';else delete this.data.notes[key];for(const s of ['#title','#figure','#pin'])delete this.data.notes[key+s];}}); // i18n:keep — stored memo keys
+    await this.transaction(()=>{for(const {key,annotation} of plan){this.data.annotations.push(annotation);if(/-메모$/.test(key))this.data.notes[key]='';else delete this.data.notes[key];for(const s of ['#title','#figure','#pin','#made'])delete this.data.notes[key+s];}}); // i18n:keep — stored memo keys
     return plan.length;
   }
 

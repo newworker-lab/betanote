@@ -4,8 +4,7 @@
 const insightSections={question:'연구 질문',method:'방법',result:'결과',limitation:'한계',contribution:'기여',explanation:'설명',answer:'답변'}; // i18n:keep — the names in the text sent to the AI (insightText); the screen uses sectionLabel()
 const sectionLabel=key=>({question:tr('연구 질문'),method:tr('방법'),result:tr('결과'),limitation:tr('한계'),contribution:tr('기여'),explanation:tr('설명',null,'section'),answer:tr('답변')})[key];
 const kindLabel=kind=>({summary:tr('AI 요약'),explain:tr('선택 설명'),ask:tr('질문')})[kind]??kind;
-const insightState={results:new Map(),blocks:new Map(),busy:null,selection:null,error:'',open:null,heights:new Map(),thread:new Map(),draft:new Map(),sentMemo:new Map(),threadsOpen:false,chatToEnd:false};
-const INSIGHT_NOTE=tr('AI 탭은 이 논문과 나누는 대화입니다. 질문할 때마다 논문 본문(한 번에 들어가면 전체)과 모든 쪽의 그림(100쪽까지, 그림을 받는 모델에만), 이 대화의 앞선 질문 · 답을 함께 보내므로, 수식 · 그림 · 표를 보고 답하고 앞의 답을 이어서 물을 수 있습니다. 논문에서 찾은 내용에는 근거 쪽이 붙고, 누르면 원문 위치로 갑니다. 논문에 없는 내용은 ‘모델 해석’으로 표시하고 출처를 적습니다. ‘새 대화’는 앞의 맥락 없이 시작하고, ‘지난 대화’에서 예전 대화를 다시 열어 이어 갈 수 있습니다. 남기고 싶은 답은 ‘메모로’를 눌러 메모로 보냅니다(답의 글을 골라 누르면 고른 부분만). 메모 · 주석 · 요약 칸 하나를 두고 묻거나 고치려면 그 카드의 AI 단추(✦)를 쓰세요.');
+const insightState={results:new Map(),blocks:new Map(),busy:null,selection:null,error:'',open:null,heights:new Map(),thread:new Map(),draft:new Map(),sentMemo:new Map(),summaryForm:false,summaryRequest:new Map(),threadsOpen:false,chatToEnd:false};
 const SUMMARY_NOTE=tr('AI 요약은 논문을 연구 질문 · 방법 · 결과 · 한계 · 기여로 나눠 요약합니다. 네 칸이 모두 비어 있으면 받는 즉시 그 칸에 들어가고, 글이 있으면 그대로 두며 아래 AI 요약 기록의 ‘요약 칸에 넣기’로 넣을 수 있습니다. ‘메모로 저장’을 누르면 새 메모가 됩니다. 칸 하나를 두고 묻거나 고치려면 그 칸의 AI 단추(✦)를 쓰세요. 근거 쪽 번호를 누르면 원문 위치로 이동합니다. 논문에 대해 자유롭게 물으려면 AI 탭을 쓰세요.');
 paths.chatHistory='M3 12a9 9 0 1 0 3-6.7 M3 4v5h5 M12 7v5l3 2';
 paths.info='M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 11v5.5 M11.3 7.8a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0';
@@ -21,15 +20,25 @@ function insightLoad(key){const results=insightState.results.get(key);if(!result
 function insightPanel(){
   const key=targetKey();insightLoad(key);
   const busy=insightState.busy?.key===key,blocked=recordsUnreadable();
-  // In the 요약 tab: AI 요약 (into the four parts below), ⓘ and the 연결·모델 chip; its results, the AI 요약 기록, are
-  // listed under the parts by insightResultsPanel.
-  return `<section class="insight-panel" data-insight-key="${esc(key)}"><div class="insight-actions"><button class="secondary small" data-action="ai-summary" ${busy||blocked?'disabled':''}${blocked?` title="${tr('이 자료의 AI 기록 파일을 읽을 수 없어 AI 요청을 보내지 않습니다.')}"`:''}>${tr('AI 요약')}</button><span class="insight-info"><button type="button" class="insight-info-button" data-insight-info aria-label="${tr('AI 결과 안내')}" aria-expanded="false" aria-describedby="insight-info-tip">${icon('info')}</button><span class="insight-info-tip" id="insight-info-tip" role="tooltip">${SUMMARY_NOTE}</span></span><div class="insight-under">${insightChip()}</div></div>${busy?`<p class="insight-status" role="status">${esc(insightState.busy.message)} <button class="secondary small" data-action="ai-cancel">${tr('취소')}</button></p>`:''}${insightState.error?`<p class="insight-status error" role="alert">${esc(insightState.error)}</p>`:''}</section>`;
+  // In the 요약 tab: the AI 요약 icon in the tab's head line (insightSummaryButton) opens this form — what is asked of
+  // the summary (optional), ⓘ, send, and the 연결·모델 chip under it. Nothing is sent until send is pressed. Its
+  // results, the AI 요약 기록, are listed under the parts by insightResultsPanel.
+  const form=insightState.summaryForm&&!busy&&!blocked?`<form class="insight-summary-form note-ai-composer" data-insight-summary><textarea id="insight-summary-request" rows="2" title="${tr('Enter로 보내고 Shift+Enter로 줄을 바꿉니다')}" placeholder="${tr('요청 사항 (선택) · 예: 방법을 자세히, 한계를 중심으로')}" aria-label="${tr('AI 요약 요청 사항')}">${esc(insightState.summaryRequest.get(key)||'')}</textarea><div class="note-ai-composer-bar"><span class="insight-info"><button type="button" class="insight-info-button" data-insight-info aria-label="${tr('AI 결과 안내')}" aria-expanded="false" aria-describedby="insight-info-tip">${icon('info')}</button><span class="insight-info-tip" id="insight-info-tip" role="tooltip">${SUMMARY_NOTE}</span></span><button type="button" class="composer-icon composer-send" data-action="ai-summary" title="${tr('AI 요약 보내기 (Enter)')}" aria-label="${tr('AI 요약 보내기')}">${icon('composerSend')}</button></div></form><div class="insight-under">${insightChip()}</div>`:'';
+  return `<section class="insight-panel" data-insight-key="${esc(key)}">${form}${busy?`<p class="insight-status" role="status">${esc(insightState.busy.message)} <button class="secondary small" data-action="ai-cancel">${tr('취소')}</button></p>`:''}${insightState.error?`<p class="insight-status error" role="alert">${esc(insightState.error)}</p>`:''}</section>`;
 }
+// The AI 요약 icon of the 요약 tab's head line: it opens and closes the form above.
+function insightSummaryButton(){
+  const busy=insightState.busy?.key===targetKey(),blocked=recordsUnreadable(),open=Boolean(insightState.summaryForm)&&!busy&&!blocked;
+  return `<button type="button" class="row-more head-tool memo-ai-button ai-pill" data-action="ai-summary-open" aria-expanded="${open}" aria-pressed="${open}" ${busy||blocked?'disabled':''} title="${blocked?tr('이 자료의 AI 기록 파일을 읽을 수 없어 AI 요청을 보내지 않습니다.'):tr('AI 요약')}" aria-label="${tr('AI 요약')}">${icon('memoAi')}<span class="ai-label">${tr('AI 요약')}</span></button>`;
+}
+document.addEventListener('input',event=>{if(event.target.id==='insight-summary-request')insightState.summaryRequest.set(targetKey(),event.target.value);});
+document.addEventListener('keydown',event=>{if(event.target.id==='insight-summary-request'&&event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();document.querySelector('.insight-summary-form [data-action="ai-summary"]')?.click();}});
+document.addEventListener('submit',event=>{if(event.target.closest?.('[data-insight-summary]'))event.preventDefault();});
 // The 연결·모델 chip (modelField, as the memo AI's): the lists are loaded once quietly when the tab is first drawn, and
 // again (opening the connection settings when there is none) when something is sent. Its choice stays while the panel
 // is drawn again; the wide question's chip (ask-model-wide) and this one show the same choice.
 const offeredChoice=(groups,c)=>c&&groups.some(g=>g.id===c.connection&&g.models.some(m=>m.id===c.model))?c:null;
-const insightChoice=groups=>offeredChoice(groups,insightState.model)||offeredChoice(groups,chosenModel('ask-model'))||preferredChoice(groups);
+const insightChoice=groups=>offeredChoice(groups,insightState.model)||offeredChoice(groups,chosenModel('ask-model'))||aiPreferredChoice(groups);
 function insightChip(){
   // A connection added or taken away in the settings shows the next time the tab is drawn (at most every 15 s).
   if(!(insightState.modelsAt>Date.now()-15000)){insightState.modelsAt=Date.now();modelGroups({onRefresh:refreshInsightChip}).then(list=>{const shown=chip=>JSON.stringify(shownGroups(chip).map(g=>[g.id,g.models.map(m=>m.id)]));if(list.some(g=>g.models.length)&&shown(list)!==shown(modelGroupsShown)){modelGroupsShown=list;refreshInsightChip();}}).catch(error=>globalThis.quietError?.('insight-models',error));}
@@ -47,7 +56,7 @@ document.addEventListener('click',event=>{if(event.target.closest?.('[data-insig
 document.addEventListener('change',event=>{const id=event.target.id;if(id!=='ask-model'&&id!=='ask-model-wide')return;insightState.model=chosenModel(id);if(id==='ask-model-wide')refreshInsightChip();});
 function insightResultsPanel(){
   const all=insightState.results.get(targetKey()),results=all?.filter(r=>r.kind!=='ask');
-  return `<section class="insight-results-panel"><div class="memo-head"><span class="small muted">${results?.length?tr('AI 요약 기록 {n}개',{n:results.length}):tr('AI 요약 기록')}</span></div><div class="insight-results">${results?results.map(insightCard).join('')||`<p class="small muted">${tr('아직 AI 요약이 없습니다. 위의 AI 요약을 누르세요.')}</p>`:insightState.unreadable?.has(targetKey())?`<p class="insight-status error" role="alert">${esc(insightState.unreadable.get(targetKey()))}</p>`:`<p class="small muted">${tr('불러오는 중…')}</p>`}</div></section>`;
+  return `<section class="insight-results-panel"><div class="memo-head"><h3>${tr('AI 요약 기록')}${results?.length?` <span class="count">${results.length}</span>`:''}</h3></div><div class="insight-results">${results?results.map(insightCard).join('')||`<p class="small muted">${tr('아직 AI 요약이 없습니다. 위의 AI 요약 아이콘을 누르세요.')}</p>`:insightState.unreadable?.has(targetKey())?`<p class="insight-status error" role="alert">${esc(insightState.unreadable.get(targetKey()))}</p>`:`<p class="small muted">${tr('불러오는 중…')}</p>`}</div></section>`;
 }
 // Like memos: every result shows as its title and one line until it is chosen; the chosen one opens,
 // with a corner to change its height and ⤢ to read it large.
@@ -74,8 +83,9 @@ function insightBody(r){
 }
 function insightCard(r){
   const open=r.id===insightState.open,title=insightTitle(r),when=new Date(r.createdAt);
-  // The memo cards' order: AI · 넓게 보기 · 새 창 · 휴지통 (a closed card: AI · 넓게 보기 · 휴지통).
-  const tools=`<span class="memo-actions">${open?`<button type="button" class="row-more" data-insight-fold title="${tr('접기 (Esc)')}" aria-label="${tr('{name} 접기',{name:esc(title)})}">${icon('memoFold')}</button>`:''}<button type="button" class="row-more memo-ai-button" data-insight-ai="${esc(r.id)}" title="${tr('AI에게 이어서 묻기')}" aria-label="${tr('{name} AI에게 이어서 묻기',{name:esc(title)})}">${icon('memoAi')}</button><button type="button" class="row-more" data-insight-wide="${esc(r.id)}" title="${tr('넓게 보기')}" aria-label="${tr('{name} 넓게 보기',{name:esc(title)})}">${icon('expand')}</button>${open?`<button type="button" class="row-more" data-insight-window="${esc(r.id)}" title="${tr('새 창에서 보기')}" aria-label="${tr('{name} 새 창에서 보기',{name:esc(title)})}">${icon('newWindow')}</button>`:''}<button type="button" class="row-more" data-ai-remove="${esc(r.id)}" title="${tr('삭제')}" aria-label="${tr('{name} 삭제',{name:esc(title)})}">${icon('trash')}</button></span>`;
+  // The memo cards' order: 접기 · AI · 넓게 보기 · 새 창 · 휴지통; a closed card keeps AI under ⋯ (넓게 보기 · 새 창 · 휴지통 · ⋯).
+  const aiTool=`<button type="button" class="row-more memo-ai-button" data-insight-ai="${esc(r.id)}" title="${tr('AI에게 이어서 묻기')}" aria-label="${tr('{name} AI에게 이어서 묻기',{name:esc(title)})}">${icon('memoAi')}</button>`;
+  const tools=`<span class="memo-actions">${open?`<button type="button" class="row-more" data-insight-fold title="${tr('접기 (Esc)')}" aria-label="${tr('{name} 접기',{name:esc(title)})}">${icon('memoFold')}</button>`:''}${open?aiTool:cardUnder(aiTool)}<button type="button" class="row-more" data-insight-wide="${esc(r.id)}" title="${tr('넓게 보기')}" aria-label="${tr('{name} 넓게 보기',{name:esc(title)})}">${icon('expand')}</button><button type="button" class="row-more" data-insight-window="${esc(r.id)}" title="${tr('새 창에서 보기')}" aria-label="${tr('{name} 새 창에서 보기',{name:esc(title)})}">${icon('newWindow')}</button><button type="button" class="row-more" data-ai-remove="${esc(r.id)}" title="${tr('삭제')}" aria-label="${tr('{name} 삭제',{name:esc(title)})}">${icon('trash')}</button></span>`;
   const head=`<header class="memo-card-head">${open?`<input class="memo-title" data-insight-title="${esc(r.id)}" value="${esc(ownTitle(r))}" placeholder="${esc(insightDefaultTitle(r))}" maxlength="200" aria-label="${tr('AI 결과 제목')}">`:`<strong>${esc(title)}</strong>`}<small class="muted" title="${esc(when.toLocaleString(appI18n.uiLocale()))}">${esc(when.toLocaleDateString(appI18n.uiLocale()))}</small>${tools}</header>`;
   if(open){const h=insightState.heights.get(r.id);return `<article class="insight-card open" data-insight="${esc(r.id)}" tabindex="-1">${head}<div class="note-box resize-only insight-box"><div class="insight-body"${h?` style="height:${h}px;max-height:none"`:''}>${insightBody(r)}</div><button type="button" class="note-grip" data-insight-grip="${esc(r.id)}" data-resize-only title="${tr('끌어서 높이 조절')}" aria-label="${tr('{name} 높이 조절',{name:esc(title)})}">${icon('resize')}</button></div></article>`;}
   const line=insightLine(r);
@@ -83,9 +93,11 @@ function insightCard(r){
 }
 function refreshInsightPanel(){
   const head=document.querySelector('.insight-panel');if(head)head.outerHTML=insightPanel();
+  document.querySelectorAll('[data-action="ai-summary-open"]').forEach(b=>{const had=document.activeElement===b;b.outerHTML=insightSummaryButton();if(had)document.querySelector('[data-action="ai-summary-open"]')?.focus();});
   const list=document.querySelector('.insight-results-panel');if(list)list.outerHTML=insightResultsPanel();
   refreshChatWide();refreshChatWindows();
   const chat=document.querySelector('.insight-chat');if(!chat)return;
+  questionDragged(chat.querySelector('#insight-question'));
   const box=chat.querySelector('#insight-question'),keep=box&&document.activeElement===box&&chat.dataset.insightKey===targetKey()?{start:box.selectionStart,end:box.selectionEnd}:null;
   const scroller=chat.closest('.reader-panel'),top=scroller?.scrollTop,atEnd=scroller&&scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<48;
   chat.outerHTML=insightChat();
@@ -124,16 +136,16 @@ function chatThreadInner(key,s=chatState(key)){
   const pending=asking?`<article class="chat-turn pending"><div class="chat-q">${esc(busy.question)}</div><div class="chat-a"><p class="small" role="status"><span class="chat-progress">${esc(liveStatus(busy))}</span> <button class="secondary small" data-action="ai-cancel">${tr('취소')}</button></p><div class="chat-live">${esc(busy.progress?.preview||'')}</div></div></article>`:'';
   const status=busy&&!asking?`<p class="insight-status" role="status">${esc(busy.message)}${busy.kind?` <button class="secondary small" data-action="ai-cancel">${tr('취소')}</button>`:''}</p>`:'';
   const unreadable=insightState.unreadable?.get(key);
-  const thread=unreadable?`<p class="insight-status error" role="alert">${esc(unreadable)}</p>`:!results?`<p class="small muted">${tr('불러오는 중…')}</p>`:turns.length||pending?turns.map(chatTurn).join(''):`<p class="chat-empty">${tr('이 논문에 무엇이든 물어보세요. 답에는 근거 쪽이 붙고, 이어서 물으면 앞의 대화를 이어받습니다.')}</p><p class="chat-empty chat-note">${INSIGHT_NOTE}</p>`;
+  const thread=unreadable?`<p class="insight-status error" role="alert">${esc(unreadable)}</p>`:!results?`<p class="small muted">${tr('불러오는 중…')}</p>`:turns.length||pending?turns.map(chatTurn).join(''):`<p class="chat-empty">${tr('이 논문에 무엇이든 물어보세요. 답에는 근거 쪽이 붙고, 이어서 물으면 앞의 대화를 이어받습니다.')}</p>`;
   return `${thread}${pending}${status}${insightState.error?`<p class="insight-status error" role="alert">${esc(insightState.error)}</p>`:''}`;
 }
 function insightChat(){
   const key=targetKey(),s=chatState(key),{busy,blocked,threads,current,turns,asking}=s;
-  const head=`<div class="chat-head">${turns.length?`<input class="memo-title chat-title" data-chat-title="${esc(turns[0].id)}" value="${esc(ownTitle(turns[0]))}" placeholder="${esc(oneLine(turns[0].question,60))}" title="${esc(turns[0].question||'')}" maxlength="200" aria-label="${tr('대화 제목')}">`:`<strong class="chat-title">${tr('새 대화')}</strong>`}<span class="chat-tools"><button type="button" class="row-more" data-chat-threads aria-expanded="${insightState.threadsOpen&&threads.length?'true':'false'}" title="${tr('지난 대화')}" aria-label="${tr('지난 대화 {n}개',{n:threads.length})}" ${threads.length?'':'disabled'}>${icon('chatHistory')}</button><button type="button" class="row-more" data-chat-memo="" title="${tr('이 대화를 메모로 보내기')}" aria-label="${tr('이 대화를 메모로 보내기')}" ${turns.length?'':'disabled'}>${icon('memoAdd')}</button><button type="button" class="row-more" data-chat-new title="${tr('새 대화')}" aria-label="${tr('새 대화')}" ${turns.length&&!asking?'':'disabled'}>${icon('plus')}</button><button type="button" class="row-more" data-chat-window title="${tr('새 창에서 보기')}" aria-label="${tr('이 대화 새 창에서 보기')}">${icon('newWindow')}</button></span></div>`;
+  const head=`<div class="chat-head">${turns.length?`<input class="memo-title chat-title" data-chat-title="${esc(turns[0].id)}" value="${esc(ownTitle(turns[0]))}" placeholder="${esc(oneLine(turns[0].question,60))}" title="${esc(turns[0].question||'')}" maxlength="200" aria-label="${tr('대화 제목')}">`:`<strong class="chat-title">${tr('새 대화')}</strong>`}<span class="chat-tools"><button type="button" class="row-more head-tool" data-chat-threads aria-expanded="${insightState.threadsOpen&&threads.length?'true':'false'}" title="${tr('지난 대화')}" aria-label="${tr('지난 대화 {n}개',{n:threads.length})}" ${threads.length?'':'disabled'}>${icon('chatHistory')}</button><button type="button" class="row-more head-tool" data-chat-memo="" title="${tr('이 대화를 메모로 보내기')}" aria-label="${tr('이 대화를 메모로 보내기')}" ${turns.length?'':'disabled'}>${icon('memoAdd')}</button><button type="button" class="row-more head-tool" data-chat-new title="${tr('새 대화')}" aria-label="${tr('새 대화')}" ${turns.length&&!asking?'':'disabled'}>${icon('plus')}</button><button type="button" class="row-more head-tool" data-chat-window title="${tr('새 창에서 보기')}" aria-label="${tr('이 대화 새 창에서 보기')}">${icon('newWindow')}</button></span></div>`;
   const list=insightState.threadsOpen&&threads.length?`<div class="chat-threads" role="list" aria-label="${tr('지난 대화')}">${threads.map(t=>`<button type="button" role="listitem" class="chat-thread-item${t.id===current?' active':''}" data-chat-thread="${esc(t.id)}"><span>${esc(ownTitle(t.turns[0])||oneLine(t.turns[0].question,80))}</span><small class="muted">${esc(new Date(t.last).toLocaleDateString(appI18n.uiLocale()))} · ${tr('질문 {n}개',{n:t.turns.length})}</small></button>`).join('')}</div>`:'';
   const draft=insightState.draft.get(key)||'';
   const compose=`<form class="insight-ask note-ai-composer" data-insight-ask><textarea id="insight-question" rows="2" title="${tr('Enter로 보내고 Shift+Enter로 줄을 바꿉니다. 쪽 번호(예: 3쪽, p. 5)를 적거나 원문 문장을 붙여 넣으면 그 쪽의 본문을 먼저 봅니다')}" placeholder="${turns.length?tr('이어서 묻기 · 앞의 대화를 이어받습니다'):tr('논문 전체에 질문하기 · 쪽 번호나 원문 문장을 넣어도 됩니다')}" aria-label="${tr('이 자료에 질문')}" ${busy?'disabled':''}>${esc(draft)}</textarea><div class="note-ai-composer-bar"><button type="button" class="composer-icon" data-insight-ask-wide title="${tr('넓게 쓰기')}" aria-label="${tr('질문 넓게 쓰기')}" ${busy?'disabled':''}>${icon('expand')}</button><button class="composer-icon composer-send" title="${blocked?tr('이 자료의 AI 기록 파일을 읽을 수 없어 AI 요청을 보내지 않습니다.'):tr('보내기 (Enter · 줄바꿈은 Shift+Enter)')}" aria-label="${tr('질문 보내기')}" ${busy||blocked?'disabled':''}>${icon('composerSend')}</button></div></form><div class="insight-under">${insightChip()}</div>`;
-  if(draft)queueMicrotask(()=>{const box=document.querySelector('#insight-question');if(box)growQuestion(box);});
+  queueMicrotask(()=>{const box=document.querySelector('#insight-question');if(box)growQuestion(box);});
   return `<section class="insight-chat" data-insight-key="${esc(key)}">${head}${list}<div class="chat-thread">${chatThreadInner(key,s)}</div><div class="chat-compose">${compose}</div></section>`;
 }
 // The conversation's end (the newest turn and the box) is in view when the tab opens and after a question or answer.
@@ -293,7 +305,7 @@ async function insightRun(kind,extra={}){
   await insightSend({key,kind,extra,source,pages},choice);
 }
 async function insightSend(pending,choice){
-  const model=choice.model;rememberChoice(choice);insightState.model=choice;
+  const model=choice.model;rememberChoice(choice,'ai');insightState.model=choice;if(pending.kind==='summary')insightState.summaryForm=false;
   if(insightState.busy?.kind&&insightState.busy.key!==pending.key){toast(tr('다른 자료의 AI 요청이 진행 중입니다. 끝나거나 그 자료에서 취소한 뒤 보내세요.'));return;}
   insightState.busy={key:pending.key,kind:pending.kind,...(pending.kind==='ask'?{question:pending.extra.question,thread:pending.extra.thread,message:tr('답변을 쓰는 중…')}:{message:tr('{kind} 요청 중…',{kind:kindLabel(pending.kind)})})};insightState.error='';
   if(pending.kind==='ask'&&(insightState.draft.get(pending.key)||'').trim()===pending.extra.question)insightState.draft.delete(pending.key);
@@ -307,6 +319,7 @@ async function insightSend(pending,choice){
     // An AI summary goes into the four summary parts as soon as it comes when they are all empty (and its paper is
     // still the one open). Parts with writing in them are left as they are: the summary waits in the AI history, where
     // 요약 칸에 넣기 puts it in.
+    if(result.kind==='summary')insightState.summaryRequest.delete(pending.key);
     if(result.kind==='summary'&&targetKey()===pending.key){insightState.busy=null;
       if([0,1,2,3].every(i=>!notes[`${state.selected}-summary-${i}`]?.trim()))await adoptInsight(result.id,'cards');
       else toast(tr('요약 칸에 이미 글이 있어 그대로 두었습니다. 새 요약은 아래 AI 기록의 ‘요약 칸에 넣기’로 넣을 수 있습니다.'),6000);}
@@ -377,7 +390,8 @@ async function adoptInsight(id,into='memo'){
 }
 document.addEventListener('click',event=>{const b=event.target.closest?.('#toast [data-open-memo]');if(!b)return;document.querySelector('#toast')?.classList.remove('show');openMemoKey=b.dataset.openMemo;showPanelTab('메모');}); // i18n:keep — tab value
 Object.assign(actions,{
-  'ai-summary':runDesktop(()=>insightRun('summary')),
+  'ai-summary':runDesktop(()=>{const request=(insightState.summaryRequest.get(targetKey())||'').trim();return insightRun('summary',request?{request}:{});}),
+  'ai-summary-open':()=>{insightState.summaryForm=!insightState.summaryForm;refreshInsightPanel();if(insightState.summaryForm)document.querySelector('#insight-summary-request')?.focus();},
   'ai-cancel':runDesktop(()=>window.appApi.aiCancel())
 });
 // ⤢ 넓게 쓰기 / 크게 보기: the conversation in a large dialog (resizable, its size remembered), with the question box
@@ -398,7 +412,7 @@ async function insightQuestionWide(turnId=null){
   const area=dialog.querySelector('#insight-question-wide');growWide(area);if(!turn&&!area.disabled){area.focus();area.setSelectionRange(area.value.length,area.value.length);}
 }
 // The wide box is as tall as its lines up to a third of the dialog (the stylesheet caps it and scrolls beyond).
-function growWide(area){if(!area)return;area.style.height='auto';area.style.height=area.scrollHeight+'px';}
+function growWide(area){if(!area)return;if(area.closest('.insight-chat-wide')){fitQuestion(area,true);return;}area.style.height='auto';area.style.height=area.scrollHeight+'px';}
 // The large view follows the panel: its conversation is drawn again with the panel's (refreshInsightPanel), kept at its
 // end when it was there (or a question was just sent from it), and its box waits while an answer is written.
 function refreshChatWide(){
@@ -421,7 +435,7 @@ function insightAskWide(){
   runDesktop(()=>chatAsk(question))();
 }
 // The question box is as tall as its lines (the stylesheet caps it and scrolls beyond).
-function growQuestion(box){box.style.height='auto';box.style.height=box.scrollHeight+'px';}
+function growQuestion(box){fitQuestion(box,true);}
 document.addEventListener('input',event=>{
   if(event.target.id==='insight-question')growQuestion(event.target);
   if(event.target.id==='insight-question-wide'){growWide(event.target);const box=document.querySelector('#insight-question');if(box){box.value=event.target.value;growQuestion(box);}}
@@ -506,7 +520,7 @@ function openChatWindow(){
     });
     main.addEventListener('keydown',event=>{if(event.target.matches?.('.chat-window-question')&&aiSendKey(event)){event.preventDefault();chatWindowAsk(view);}});
     child.addEventListener('pagehide',()=>chatWindows.delete(view));
-    main.querySelector('.chat-window-question')?.focus();
+    fitQuestion(main.querySelector('.chat-window-question'));main.querySelector('.chat-window-question')?.focus();
   });
 }
 // Asked in a chat window: on with its conversation (a new one gets its id here), the panel showing it too.
@@ -536,7 +550,8 @@ function refreshChatWindows(){
 // A name typed over a conversation's or a result's title: saved when the field is left (or Enter), shown wherever it is named.
 async function insightRename(field){
   const chat=field.dataset.chatTitle!==undefined,id=chat?field.dataset.chatTitle:field.dataset.insightTitle,where=insightWhere(),list=insightState.results.get(where.key),i=list?list.findIndex(x=>x.id===id):-1;if(i<0)return;
-  const name=field.value.replace(/\s+/g,' ').trim();if(name===ownTitle(list[i]))return;
+  let name=field.value.replace(/\s+/g,' ').trim();if(!ownTitle(list[i])&&name===field.placeholder.replace(/\s+/g,' ').trim())name=''; // the name it already goes by, put in the field to be edited (below) and left as it was
+  if(name===ownTitle(list[i]))return;
   list[i]=await window.appApi.aiRename(where.vault,where.paperId,where.attachmentId,id,name);
   if(where.key!==targetKey())return;
   // The field keeps the cursor when it is still being typed in; the lists and windows that name it are drawn again.
@@ -544,6 +559,10 @@ async function insightRename(field){
   refreshChatWide();refreshChatWindows();
 }
 document.addEventListener('change',event=>{const field=event.target.closest?.('[data-chat-title],[data-insight-title]');if(field)runDesktop(()=>insightRename(field))();});
+// A conversation or result that has no title of its own is named by its question (the field's placeholder): pressed,
+// the field takes that name, selected, so it is changed rather than typed anew; left unchanged, it is empty again.
+document.addEventListener('focusin',event=>{const field=event.target.closest?.('[data-chat-title],[data-insight-title]');if(field&&!field.value&&field.placeholder){field.value=field.placeholder;field.select();}});
+document.addEventListener('focusout',event=>{const field=event.target.closest?.('[data-chat-title],[data-insight-title]');if(field&&field.value.trim()===field.placeholder.trim()){const id=field.dataset.chatTitle??field.dataset.insightTitle,r=insightState.results.get(targetKey())?.find(x=>x.id===id);if(r&&!ownTitle(r))field.value='';}});
 document.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.isComposing&&event.target.matches?.('[data-chat-title],[data-insight-title]')){event.preventDefault();event.target.blur();}});
 // A follow-up taken from the AI panel: saved under the result, shown in the tab and in every open view of it.
 async function insightFollowUp(where,id,text,model){
@@ -602,14 +621,14 @@ async function compareConfirm(){
   toast(tr('선택한 자료의 본문을 읽는 중입니다.'));const items=[];
   for(const id of ids){const item=await blocksFor(id);if(!item){toast(tr('“{title}”에 PDF가 없어 비교할 수 없습니다.',{title:papers.find(p=>p.id===id)?.title}));return;}items.push(item);}
   comparePending=items;const chars=items.map(i=>i.blocks.reduce((n,b)=>n+b.text.length,0));
-  modal(tr('자료 비교'),`<p>${items.map((item,i)=>tr('{title} ({chars}자)',{title:esc(item.title),n:chars[i],chars:chars[i].toLocaleString(appI18n.uiLocale())})).join('<br>')}</p><p class="small muted">${tr('자료마다 최대 {budget}자까지 앞부분부터 보냅니다. 넘는 자료는 결과에 “일부만 처리”로 표시합니다. 각 칸은 자기 자료의 문단만 근거로 달 수 있습니다.',{budget:`<span data-budget-compare="${items.length}"></span>`})}</p><label for="compare-question">${tr('비교 관점 (선택)')}</label><input id="compare-question" placeholder="${tr('예: 실험 설계와 표본 크기')}">${modelField('ai-model',groups,preferredChoice(groups))}`,btn(tr('취소'),'close')+btn(tr('보내기'),'ai-compare-send','primary'));showModelNotice('ai-model');
+  modal(tr('자료 비교'),`<p>${items.map((item,i)=>tr('{title} ({chars}자)',{title:esc(item.title),n:chars[i],chars:chars[i].toLocaleString(appI18n.uiLocale())})).join('<br>')}</p><p class="small muted">${tr('자료마다 최대 {budget}자까지 앞부분부터 보냅니다. 넘는 자료는 결과에 “일부만 처리”로 표시합니다. 각 칸은 자기 자료의 문단만 근거로 달 수 있습니다.',{budget:`<span data-budget-compare="${items.length}"></span>`})}</p><label for="compare-question">${tr('비교 관점 (선택)')}</label><input id="compare-question" placeholder="${tr('예: 실험 설계와 표본 크기')}">${modelField('ai-model',groups,aiPreferredChoice(groups))}`,btn(tr('취소'),'close')+btn(tr('보내기'),'ai-compare-send','primary'));showModelNotice('ai-model');
 }
 function compareTable(r){
   return `<p class="small muted">${esc(r.model)} · ${esc(new Date(r.createdAt).toLocaleString(appI18n.uiLocale()))}${r.question?` · ${tr('관점: {question}',{question:esc(r.question)})}`:''}</p><div class="compare-scroll"><table class="compare-table"><thead><tr><th></th>${r.papers.map(p=>`<th>${esc(p.title)}${p.coverage.partial?`<br><small class="pill amber">${tr('일부만 처리: {done}/{total}쪽',{done:Number(p.coverage.pages?.length)||0,total:Number(p.coverage.totalPages)||0})}</small>`:''}</th>`).join('')}</tr></thead><tbody>${r.rows.map(row=>`<tr><th>${esc(row.aspect)}</th>${row.cells.map(c=>`<td class="${c.unsupported?'unsupported':''}">${c.text?`<span class="basis ${basisClass(c)}">${c.basis==='model'?tr('모델 해석'):tr('원문 진술')}</span> ${esc(c.text)} ${c.evidence.map(e=>`<button class="evidence" data-compare-paper="${esc(c.paperId)}" data-compare-page="${pageNumber(e)}" title="${esc(e.quote)}">p.${pageNumber(e)}</button>`).join('')}`:'—'}${c.unsupported&&c.text?` <span class="pill amber">${tr('근거 부족')}</span>`:''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${r.rejected?.length?`<p class="small muted">${tr('다른 자료나 없는 문단을 가리킨 근거 {n}개는 제외했습니다.',{n:r.rejected.length})}</p>`:''}`;
 }
 Object.assign(actions,{
   'ai-compare':runDesktop(compareConfirm),
-  'ai-compare-send':runDesktop(async()=>{const items=comparePending,choice=chosenModel('ai-model'),model=choice?.model,question=document.querySelector('#compare-question')?.value||'';if(!items||!model)return;rememberChoice(choice);comparePending=null;dialog.close();toast(tr('자료를 비교하는 중입니다.'));
+  'ai-compare-send':runDesktop(async()=>{const items=comparePending,choice=chosenModel('ai-model'),model=choice?.model,question=document.querySelector('#compare-question')?.value||'';if(!items||!model)return;rememberChoice(choice,'ai');comparePending=null;dialog.close();toast(tr('자료를 비교하는 중입니다.'));
     lastComparison=await window.appApi.aiCompare(state.storageKey,model,items,question,choice.connection);modal(tr('자료 비교 결과'),compareTable(lastComparison),btn(tr('메모에 추가'),'compare-adopt')+btn(tr('닫기'),'close','primary'));dialog.classList.add('compare-dialog');}),
   // Adopting writes the table, with pages, into each compared paper's memo.
   'compare-adopt':runDesktop(async()=>{const r=lastComparison;if(!r)return;for(const [i,p] of r.papers.entries()){const lines=r.rows.map(row=>{const c=row.cells[i];return c.text?`• ${row.aspect}: ${c.text}${c.evidence.length?' ['+[...new Set(c.evidence.map(e=>'p.'+e.page))].join(', ')+']':''}`:'';}).filter(Boolean);const others=r.papers.filter((_,j)=>j!==i).map(o=>o.title).join(', ');const key=`${p.paperId}-메모`;notes[key]=(notes[key]?notes[key]+'\n\n':'')+`[${memoLabels().memoLabel('compareHead',resultLanguage(r),{model:r.model,others})}]\n`+lines.join('\n');}await desktopNotes();dialog.close();toast(tr('비교 결과를 각 자료의 메모 끝에 추가했습니다.'));}) // i18n:keep — stored memo key

@@ -110,7 +110,7 @@ function providers() {
     // Removing the key takes the connection away: AI help asks for a connection again.
     await p.locator('[data-action="settings"]').first().click(); await p.locator('[data-api-action="remove"][data-api="claude-api"]').click();
     await p.locator('#api-status-claude-api').filter({ hasText: '키 없음' }).waitFor(); await p.locator('#dialog [data-action="close"]').first().click();
-    await p.locator('[data-tab="요약"]').click(); await p.locator('[data-action="ai-summary"]').click(); await p.locator('#dialog').filter({ hasText: 'LLM 연결' }).waitFor();
+    await p.locator('[data-tab="요약"]').click(); await p.locator('[data-action="ai-summary-open"]').click(); await p.locator('.insight-summary-form [data-action="ai-summary"]').click(); await p.locator('#dialog').filter({ hasText: 'LLM 연결' }).waitFor();
     assert.equal(fake.requests.filter(r => r.path === '/gemini/v1beta/models').length, 1, 'the refused key was never used again');
     console.log('API smoke passed: wrong key refused and not kept, key shown by its last four characters only, key page link, Claude API model list and billing notice, translation with the key, removal takes the connection away, folding settings sections, another OpenAI-compatible provider.');
   } finally { await app.close().catch(() => {}); fake.server.close(); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch(error => console.warn(`임시 폴더를 다 지우지 못했습니다(${error.code}). 테스트 결과와는 무관합니다: ${temp}`)); }

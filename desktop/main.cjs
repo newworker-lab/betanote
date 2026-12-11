@@ -4,7 +4,7 @@ const os = require('node:os');
 const { VaultWatch } = require('./vault-watch.cjs');
 const { watch } = require('node:fs');
 const { ChatGPT } = require('./chatgpt.cjs');
-const { Connections, withGlossary, notConnected, migrateSettings, rememberModel, QUIET_LIMIT } = require('./llm.cjs');
+const { Connections, withGlossary, notConnected, migrateSettings, rememberModel, rememberAiModel, QUIET_LIMIT } = require('./llm.cjs');
 const { readSettingsFile, settingsShape } = require('./settings-file.cjs');
 const { isRawFileError, plainFileError } = require('./file-error.cjs');
 // Settings files set aside at start because they could not be read (settings-file.cjs), told once in the window.
@@ -523,7 +523,7 @@ if(singleInstance)app.whenReady().then(async () => {
   ipcMain.handle('leave-full-screen', event => { if (!allowedSender(event, 'leave-full-screen')) return false; const w = BrowserWindow.fromWebContents(event.sender); if (!w || w.isDestroyed() || !w.isFullScreen()) return false; w.setFullScreen(false); return true; });
   // An error the page itself caught (window.onerror, an unhandled rejection): recorded, at most 30 a minute.
   {let count=0,since=0;register('page-error',(kind,message,stack)=>{const now=Date.now();if(now-since>60000){since=now;count=0;}if(++count>30)return;const error=Error(String(message??'').slice(0,2000));error.stack=typeof stack==='string'?'Error\n'+stack.slice(0,4000):'';record('page',error,String(kind||'').slice(0,40));},false);}
-  register('bootstrap', () => ({ startupNotices:startupNotices.map(startupNotice), recents: recentList(), provider: 'gpt', mode: 'oauth', connection:config.llm.connection, models:config.llm.models, model:config.chatgptModel || '', auth:auth.status(), features:features(config), development }));
+  register('bootstrap', () => ({ startupNotices:startupNotices.map(startupNotice), recents: recentList(), provider: 'gpt', mode: 'oauth', connection:config.llm.connection, models:config.llm.models, ai:config.llm.ai, model:config.chatgptModel || '', auth:auth.status(), features:features(config), development }));
   // A change of language from the settings. Only the fields named change, in what is in effect and in
   // what is stored (so a APP_UI_LANG screen is not stored unless ui itself was chosen). Like every
   // other setting it goes into config first and config is written whole, so a write made meanwhile
@@ -661,7 +661,7 @@ if(singleInstance)app.whenReady().then(async () => {
       const records=await insightsOf(current(id)).list(paperId,attachmentId);
       // A question in an AI tab conversation (thread) takes that conversation's earlier turns from these records.
       const thread=kind==='ask'&&typeof payload.thread==='string'&&/^[-\w]{1,100}$/.test(payload.thread)?payload.thread:null;
-      const input={title:target.paper(paperId).title,blocks:payload.blocks,selection:payload.selection,page:payload.page,question:payload.question,language:aiLanguage(language),...(thread?{history:insight.turnsOf(records,thread)}:{}),
+      const input={title:target.paper(paperId).title,blocks:payload.blocks,selection:payload.selection,page:payload.page,question:payload.question,language:aiLanguage(language),...(kind==='summary'&&typeof payload.request==='string'&&payload.request.trim()?{request:payload.request.trim().slice(0,2000)}:{}),...(thread?{history:insight.turnsOf(records,thread)}:{}),
         // A question's page images go to a model that takes images (a model listed as text-only does not get them).
         ...(kind==='ask'&&listed.vision!==false&&typeof client.imageMessage==='function'&&Array.isArray(payload.pageImages)?{pageImages:payload.pageImages}:{})};
       const result=await aiCall(controller,client,Math.max(client.requestTimeout||0,420000),'insight',(watched,signal)=>(kind==='summary'?insight.summarize:kind==='explain'?insight.explain:insight.ask)(insight.withAiRules(watched,target.data.aiRules),model,input,signal));
@@ -1268,6 +1268,12 @@ if(singleInstance)app.whenReady().then(async () => {
   register('notice-open',async()=>{const file=notice('chromium');await fs.access(file).catch(()=>{throw Error(tr('이 꾸러미에 고지 파일이 없습니다: {file}',{file:path.basename(file)}));});const failed=await shell.openPath(file);if(failed)throw Error(failed);},false);
   register('update-check-now',()=>checkForUpdate({now:true}),false);
   register('update-skip',async()=>{if(!pendingUpdate)return;config={...config,updateSkipped:pendingUpdate.version};pendingUpdate=null;await atomicJson(configFile,config);});
+  // The model the AI was last asked with (a question, the memo AI, a figure, a comparison, tags): its own memory, apart from the translation's.
+  register('ai-model-remember', async (connection, model) => {
+    if (typeof connection !== 'string' || typeof model !== 'string' || !connection || !model || connection.length > 100 || model.length > 200) return;
+    if (config.llm.ai?.connection === connection && config.llm.ai.models?.[connection] === model) return;
+    config = rememberAiModel(config, connection, model); await atomicJson(configFile, config);
+  });
   register('preferences', async values => {
     if (!Object.hasOwn(providers, values.provider) || !['web', 'api', 'local'].includes(values.mode)) throw Error(tr('지원하지 않는 번역 연결입니다.'));
     config.provider = values.provider; config.mode = values.mode; await atomicJson(configFile, config);

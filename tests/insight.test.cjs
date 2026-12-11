@@ -9,6 +9,14 @@ const blocks = [
   { id: 'p4-b1', page: 4, text: 'The sample was limited to graduate students.', section: 'Limitations' }
 ];
 const model = reply => { const calls = []; return { calls, respond: async (m, input, instructions, signal, onDelta, options) => { calls.push({ m, input: JSON.parse(input[0].content), raw: input[0].content, instructions, options }); return typeof reply === 'function' ? reply(calls.at(-1)) : JSON.stringify(reply); } }; };
+test('a summary takes what the researcher asks of it as data, and without a request sends what it always sent', async () => {
+  const reply = { question: [{ text: 'q', basis: 'paper', evidence: ['p1-b1'] }] };
+  const plain = model(reply), asked = model(reply);
+  const a = await summarize(plain, 'm', { title: 'Paper', blocks }), b = await summarize(asked, 'm', { title: 'Paper', blocks, request: '  방법을\n자세히  ' });
+  assert.equal(plain.calls[0].input.request, undefined); assert.equal(a.request, undefined); assert.doesNotMatch(plain.calls[0].instructions, /"request"/);
+  assert.equal(asked.calls[0].input.request, '방법을 자세히'); assert.equal(b.request, '방법을 자세히');
+  assert.ok(asked.calls[0].instructions.startsWith(plain.calls[0].instructions), 'the request only adds a sentence'); assert.match(asked.calls[0].instructions, /"request" is what the researcher asked of this summary/);
+});
 test('summary claims keep only evidence the app sent and flag unsupported paper claims', async () => {
   const auth = model({ question: [{ text: '레이아웃이 읽기 속도에 미치는 영향', basis: 'paper', evidence: ['p1-b1'] }], method: [{ text: '48명 참가자', basis: 'paper', evidence: ['p2-b1', 'p9-b9'] }], result: [{ text: '속도 12% 증가', basis: 'paper', evidence: [] }, { text: '실제 업무에도 적용될 수 있음', basis: 'model', evidence: [] }], limitation: [], contribution: [] });
   const r = await summarize(auth, 'm', { title: 'Paper', blocks });

@@ -108,6 +108,15 @@ const root = path.resolve(__dirname, '..');
     await p.locator('#nb-title').fill('그림 노트'); await p.locator('#dialog [data-action="nb-create"]').click(); await p.locator('.nb-page').first().waitFor();
     await p.evaluate(k => { nbChange('메모 넣기', () => nb.doc.pages[0].items.push({ id: nbId(), type: 'memo', x: 40, y: 40, w: 320, h: 240, key: k, title: '' })); nbRender(); }, key); // i18n:keep — the undo label
     await p.locator('.nb-memo-card').first().click(); await shows(p, '.nb-memo-card.open .field-live', 'notebook card');
+    // 주석 모아 보기: an annotation whose body has a picture (a 그림 설명) shows the picture, loaded, with its words.
+    { await p.evaluate(async body => { const id = state.storageKey, paperId = state.selected, attachmentId = state.selectedAttachment, sourceHash = await window.appApi.originalHash(id, paperId, attachmentId);
+        applyAnnotations(await window.appApi.addAnnotation(id, paperId, attachmentId, { page: 1, title: '모아 보기 제목', quote: '', body, sourceHash })); await actions['collect-annotations'](); }, WITH_TEXT);
+      await p.locator('#dialog[open] .annotation-collection').waitFor(); await p.waitForFunction(() => { const i = document.querySelector('#dialog .annotation-collection img'); return i && i.complete && i.naturalWidth > 0; });
+      assert.match(await p.locator('#dialog .annotation-collection').innerText(), /그림 아래 글/); { const field = p.locator('#dialog .annotation-collection .annotation-collection-title').last(); assert.equal(await field.inputValue(), '모아 보기 제목');
+        // Changed here, the title is saved and the annotation's card in the 주석 tab shows it.
+        const id = await field.getAttribute('data-annot-title'); await field.fill('고친 제목'); await p.keyboard.press('Enter'); await p.waitForFunction(id => itemAnnotations.find(a => a.id === id).title === '고친 제목', id);
+        assert.equal(await p.locator('#dialog[open] .annotation-collection').count(), 1, 'Enter keeps the list open'); /* itemAnnotations takes the title only after the file was written (flushAnnotation) */ } assert.equal(await p.locator('#dialog .annotation-collection .pill').count(), 0, 'an annotation has its title, not a kind label'); assert.doesNotMatch(await p.locator('#dialog .annotation-collection').innerText(), /note-image:/);
+      await photo(p.locator('#dialog'), 'annotation-collection-picture.png'); await p.evaluate(() => dialog.close()); }
     await app.close(); app = null;
     console.log('Memo picture smoke passed: a memo starting with a picture shows it (memo tab open and opened, wide editor, memo window, notebook card, 주석 tab); a picture-only memo opens with the cursor under it and closed untouched is kept as it was; typing and a pasted picture go in under the picture; the picture line shows its source with the cursor on it.');
   } catch (error) { console.error(error); process.exitCode = 1; try { await (await app?.firstWindow())?.screenshot({ path: path.join(os.tmpdir(), `${appName.id}-memo-picture-failure.png`) }); } catch {} }

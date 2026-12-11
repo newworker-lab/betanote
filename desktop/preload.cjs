@@ -124,6 +124,7 @@ contextBridge.exposeInMainWorld('appApi', {
   updatePaper: (id, paperId, patch) => ipcRenderer.invoke('update-paper', id, paperId, patch),
   saveNotes: (id, notes) => ipcRenderer.invoke('save-notes', id, notes),
   preferences: values => ipcRenderer.invoke('preferences', values),
+  rememberAiModel: (connection, model) => ipcRenderer.invoke('ai-model-remember', connection, model),
   featureSet: (name, on) => ipcRenderer.invoke('feature-set', name, on),
   explainFigure: (id,paperId,attachmentId,hash,model,image,context) => ipcRenderer.invoke('figure-explain',id,paperId,attachmentId,hash,model,image,context),
   cancelFigure: () => ipcRenderer.invoke('figure-cancel'),

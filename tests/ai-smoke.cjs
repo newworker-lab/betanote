@@ -59,18 +59,26 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     await app.evaluate((_, f) => globalThis.openQueue.push([f]), path.join(temp, 'study.pdf')); await p.locator('[data-action="add-files"]').first().click();
     await p.locator('.paper-item').click(); await p.locator('.original-pages .page[data-page="1"] .textLayer span').first().waitFor();
     await (await openNote(p)).fill('내가 쓴 메모'); await p.locator('#saved').filter({ hasText: '저장소에 저장됨' }).waitFor();
-    await p.locator('[data-tab="요약"]').click(); await p.locator('.insight-panel').waitFor();
+    await p.locator('[data-tab="요약"]').click(); await p.locator('.insight-panel').waitFor({ state: 'attached' });
 
     // The 요약 tab: AI 요약 · ⓘ and the 연결·모델 chip (which says where the text goes) over the four summary parts; the
     // questions are in the AI tab. Nothing is sent before a request; AI 요약 then goes at once with the chip's choice
     // (no confirmation dialog).
     assert.deepEqual(await p.locator('.reader-panel .tabs button').evaluateAll(n => n.map(b => b.textContent)), ['서지', '첨부', '요약', 'AI', '주석', '메모', '태그']);
     assert.equal(await p.locator('.summary-tab #insight-question, .insight-panel #insight-question').count(), 0, 'no question box in the 요약 tab');
-    assert.deepEqual(await p.locator('.insight-panel .insight-actions > *').evaluateAll(n => n.map(x => x.dataset.action || x.className)), ['ai-summary', 'insight-info', 'insight-under']);
+    // The head line's tools: the AI 요약 icon and 모아 보기, without frames. The icon opens the form (a request box, ⓘ, send, the chip under it); pressed again it closes.
+    assert.deepEqual(await p.locator('.summary-tab .memo-head .memo-head-tools > *').evaluateAll(n => n.map(x => x.dataset.action)), ['ai-summary-open', 'collect-summary']);
+    assert.equal(await p.locator('.summary-tab .memo-head .head-tool').first().evaluate(b => getComputedStyle(b).borderTopWidth), '0px'); assert.equal(await p.locator('.insight-summary-form').count(), 0);
+    await p.locator('[data-action="ai-summary-open"]').click(); await p.locator('#insight-summary-request').waitFor(); assert.equal(await p.locator('[data-action="ai-summary-open"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await p.evaluate(() => document.activeElement?.id), 'insight-summary-request'); await p.locator('[data-action="ai-summary-open"]').click(); assert.equal(await p.locator('.insight-summary-form').count(), 0);
+    await p.locator('[data-action="ai-summary-open"]').click();
     const chip = p.locator('[data-model-chip="ask-model"]'); await chip.waitFor();
     assert.match(await chip.innerText(), /Fixture GPT[\s\S]*ChatGPT 웹 계정/); await p.waitForFunction(() => /fixture@example\.test\)로 보냅니다/.test(document.querySelector('[data-model-chip="ask-model"]')?.title || ''));
     assert.equal(await app.evaluate(() => globalThis.requests.length), 0);
-    await p.locator('[data-action="ai-summary"]').click(); await p.locator('.insight-card').waitFor();
+    // What is asked of the summary goes with the paper, and is kept with the result.
+    await p.locator('#insight-summary-request').fill('방법을 자세히'); await p.keyboard.press('Enter'); await p.locator('.insight-card').waitFor();
+    assert.equal(await app.evaluate(() => globalThis.requests.find(b => b.request)?.request), '방법을 자세히'); assert.equal(await p.evaluate(() => insightState.results.get(targetKey())[0].request), '방법을 자세히');
+    assert.equal(await p.locator('.insight-summary-form').count(), 0, 'sent, the form closes'); assert.equal(await p.evaluate(() => insightState.summaryRequest.size), 0);
     assert.equal(await p.locator('#dialog[open]').count(), 0, 'no confirmation dialog');
     const card = await p.locator('.insight-card').first().textContent();
     assert.match(card, /전체 3쪽/); assert.match(card, /근거 부족/); assert.match(card, /존재하지 않는 근거 1개는 제외/);
@@ -93,6 +101,12 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     // The summary shows its four parts as cards; a card shows its first line (not the AI tag) and opens on a click.
     assert.equal(await p.locator('.summary-card').count(), 4); assert.equal(await p.locator('.summary-tab textarea').count(), 0, 'all folded');
     assert.match(await p.locator('.summary-card[data-summary="0"] .memo-line').innerText(), /레이아웃이 읽기 속도에 미치는 영향/);
+    // A folded summary card shows what a folded memo does: 넓게 편집 · 새 창 in the row, AI under ⋯.
+    { const tools = c => c.evaluate(card => [...card.querySelectorAll('.memo-actions>button')].map(b => b.matches('.card-more') ? 'more' : b.matches('[data-summary-wide],[data-insight-wide]') ? 'wide' : b.matches('[data-memo-window],[data-insight-window]') ? 'window' : b.matches('[data-ai-remove]') ? 'trash' : 'other'));
+      const sc = p.locator('.summary-card[data-summary="1"]'); await sc.locator('.card-more').waitFor(); assert.deepEqual(await tools(sc), ['wide', 'window', 'more']);
+      assert.equal(await sc.locator('.card-overflow [data-memo-ai]').count(), 1, 'AI under ⋯');
+      if (await p.locator('.insight-results-panel .insight-card:not(.open)').count()) { const ic = p.locator('.insight-results-panel .insight-card:not(.open)').first(); await ic.locator('.card-more').waitFor(); assert.deepEqual(await tools(ic), ['wide', 'window', 'trash', 'more'], 'a folded AI summary too'); assert.equal(await ic.locator('.card-overflow [data-insight-ai]').count(), 1); }
+      const [win] = await Promise.all([app.waitForEvent('window'), sc.locator('[data-memo-window]').click()]); await win.waitForLoadState(); await win.close(); assert.equal(await p.locator('.summary-card.open').count(), 0, 'the window button does not open the card'); }
     await p.locator('.summary-card[data-summary="0"]').click(); await p.locator('.summary-card.open[data-summary="0"] .field-live').waitFor();
     assert.match(await p.locator('#summary-0').inputValue(), /레이아웃이 읽기 속도에 미치는 영향 \[p\.1\]/);
     await p.locator('.summary-card[data-summary="2"]').click(); await p.locator('.summary-card.open[data-summary="2"]').waitFor(); assert.equal(await p.locator('.summary-card.open').count(), 1, 'one open at a time');
@@ -126,6 +140,32 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
       await p.waitForFunction(() => /마크다운으로 저장했습니다/.test(document.querySelector('#toast')?.textContent || '')); await p.evaluate(() => { document.querySelector('#toast').textContent = ''; }); return fs.readFile(out, 'utf8'); };
     { const text = await exported('annotation'); assert.ok(/^# /.test(text) && /> .*Participants read/.test(text) && /\(p\. 2\)/.test(text) && /이어서 답합니다/.test(text), 'an annotation is written with its quote, its page and its note: ' + text.slice(0, 300)); }
     await p.locator('.annotation-editor-dialog [data-md-view="live"]').click(); await p.locator('#dialog [data-action="close"]').first().click();
+    // A card's head line in a narrow panel (240px): nothing overflows the line or sticks out of the card, and the tools
+    // that do not fit are under ⋯, where one chosen works. `cards` picks the cards; the width is put back after.
+    const narrowHeads = async (cards, what) => {
+      const size = await p.evaluate(() => ({ width: innerWidth, height: innerHeight })); await p.setViewportSize({ width: 1300, height: size.height }); await p.waitForTimeout(300); // wide enough for the panel's width to be its own (under 950px it is fixed)
+      const wide = await p.evaluate(() => document.querySelector('.reader-panel').getBoundingClientRect().width);
+      await p.evaluate(() => applyPanelWidth(240)); await p.waitForTimeout(450); const at = await p.evaluate(() => [innerWidth, Math.round(document.querySelector('.reader-panel').getBoundingClientRect().width)]); assert.ok(at[1] <= 250, 'the panel is narrow: ' + at);
+      const heads = await p.evaluate(sel => [...document.querySelectorAll(sel)].map(c => { const h = c.querySelector('.memo-card-head'), a = h.querySelector('.memo-actions'); return { open: c.classList.contains('open'), over: h.scrollWidth - h.clientWidth, out: Math.round(a.getBoundingClientRect().right - c.getBoundingClientRect().right), row: [...a.children].filter(x => !x.matches('.card-overflow')).length, under: a.querySelector('.card-overflow')?.children.length || 0 }; }), cards);
+      assert.ok(heads.length && heads.every(h => h.over <= 1 && h.out <= 0), what + ': nothing sticks out at 240px: ' + JSON.stringify(heads));
+      if (process.env.APP_PHOTO_DIR) await p.screenshot({ path: path.join(process.env.APP_PHOTO_DIR, 'narrow-' + what + '.png') });
+      return { heads, back: async () => { await p.evaluate(w => applyPanelWidth(w), Math.round(wide)); await p.setViewportSize(size); await p.waitForTimeout(350); } };
+    };
+    // An annotation card, folded and open, in a narrow panel; the open one's ⋯ holds its last tools, and 넓게 편집 chosen there opens the editor.
+    { await p.locator('[data-tab="주석"]').click(); await p.locator('.memo-card.annot').first().waitFor(); if (await p.locator('.memo-card.annot.open').count()) await p.locator('.memo-card.annot.open [data-annot-fold]').click();
+      let n = await narrowHeads('.reader-panel .memo-card.annot', 'annotation-folded'); await n.back();
+      await p.locator('.memo-card.annot').first().click(); await p.locator('.memo-card.annot.open').waitFor();
+      n = await narrowHeads('.reader-panel .memo-card.annot', 'annotation-open'); const open = n.heads.find(h => h.open); assert.ok(open.under >= 2, 'an open annotation card has tools under ⋯: ' + JSON.stringify(open));
+      await p.locator('.memo-card.annot.open .card-more').click(); assert.match(await p.locator('.memo-card.annot.open .card-overflow').innerText(), /삭제/);
+      await p.locator('.memo-card.annot.open .card-overflow [data-annot-window], .memo-card.annot.open .card-overflow [data-edit-annotation]').first().evaluate(b => b.dataset.editAnnotation !== undefined);
+      await p.keyboard.press('Escape'); assert.equal(await p.locator('.card-overflow:not([hidden])').count(), 0);
+      await n.back(); assert.equal(await p.locator('.reader-panel .memo-card.open .card-more').count(), 0, 'widened, the tools are back in the row');
+      // Its pin on the page opens the card (a folded one too), with what was typed kept.
+      const id = await p.locator('.memo-card.annot.open').getAttribute('data-annotation-card'), body = await p.evaluate(id => itemAnnotations.find(a => a.id === id).body, id);
+      await p.locator('.memo-card.annot.open [data-annot-fold]').click(); await p.locator('.memo-card.annot.open').waitFor({ state: 'detached' });
+      await p.locator(`.original-pages [data-annotation-pin="${id}"]`).first().click();
+      await p.waitForFunction(id => { const c = document.querySelector(`[data-annotation-card="${CSS.escape(id)}"]`); return c && c.classList.contains('open') && c.classList.contains('flash'); }, id);
+      assert.equal(await p.evaluate(id => itemAnnotations.find(a => a.id === id).body, id), body); }
     await p.locator('.memo-card.annot').filter({ has: p.locator('[data-annotation-page="2"]') }).waitFor();
 
     // The AI tab: a conversation with the paper. The memo AI's composer (the box, ⤢ and send under it, the chip under
@@ -135,7 +175,7 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     await p.waitForFunction(() => insightState.pageImages?.images?.length === 3 && !insightState.pageJob, null, { timeout: 15000 });
     assert.equal(await p.locator('.insight-chat .insight-status').count(), 0, 'made quietly');
     await p.evaluate(() => { window.prefetchedPictures = insightState.pageImages.images; });
-    assert.match(await p.locator('.chat-empty').first().textContent(), /무엇이든 물어보세요/); assert.match(await p.locator('.chat-note').textContent(), /앞선 질문 · 답을 함께 보내/, 'a new conversation says what is sent'); assert.equal(await p.locator('.chat-title').textContent(), '새 대화');
+    assert.match(await p.locator('.chat-empty').first().textContent(), /무엇이든 물어보세요/); assert.equal(await p.locator('.chat-note').count(), 0, 'no long note under it'); assert.equal(await p.locator('.chat-title').textContent(), '새 대화');
     assert.equal(await p.locator('.chat-compose .insight-ask + .insight-under [data-model-chip="ask-model"]').count(), 1, 'the chip right under the box');
     // A connection whose models could not be listed (a key that no longer works) shows no notice, under the chip or in its list.
     await p.evaluate(() => { modelGroupsShown = [...modelGroupsShown, { id: 'claude-api', label: 'Claude API', kind: 'api', models: [], error: 'Claude API 키가 올바르지 않거나 권한이 없습니다. 설정에서 키를 확인하세요.' }]; refreshInsightChip(); });
@@ -145,6 +185,14 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     assert.deepEqual(await p.locator('.insight-ask > *').evaluateAll(n => n.map(x => x.tagName === 'TEXTAREA' ? 'textarea' : x.className)), ['textarea', 'note-ai-composer-bar']);
     assert.deepEqual(await p.locator('.insight-ask .note-ai-composer-bar > *').evaluateAll(n => n.map(x => x.matches('[data-insight-ask-wide]') ? 'wide' : x.className)), ['wide', 'composer-icon composer-send']);
     assert.equal(await p.locator('#insight-question').getAttribute('maxlength'), null, 'no character cap in the box');
+    // The composer's bottom line drags the box taller (no corner grip: over the line the pointer is the up-down arrow); the height is kept (typing does not shrink it, a redraw keeps it), and dragged back it is small again.
+    { const box = p.locator('#insight-question'), frame = p.locator('.chat-compose .insight-ask.note-ai-composer'), drag = async by => { const b = await frame.boundingBox(), x = b.x + b.width / 2, y = b.y + b.height - 3; await p.mouse.move(x, y); assert.equal(await frame.evaluate(f => f.classList.contains('edge-resize') && getComputedStyle(f).cursor), 'ns-resize'); await p.mouse.down(); await p.mouse.move(x, y + by, { steps: 5 }); await p.mouse.up(); return (await box.boundingBox()).height; };
+      assert.equal(await box.evaluate(a => getComputedStyle(a).resize), 'none'); { const b = await frame.boundingBox(); await p.mouse.move(b.x + b.width / 2, b.y + 14); assert.equal(await frame.evaluate(f => f.classList.contains('edge-resize')), false, 'only the bottom line'); }
+      const small = (await box.boundingBox()).height, tall = await drag(120); assert.ok(tall > small + 90, `the line drags the box taller (${small} -> ${tall})`);
+      await box.fill('짧은 질문'); assert.ok(Math.abs((await box.boundingBox()).height - tall) < 3, 'typing keeps the chosen height');
+      await p.evaluate(() => refreshInsightPanel()); assert.ok(Math.abs((await p.locator('#insight-question').boundingBox()).height - tall) < 3, 'drawn again at the chosen height');
+      await box.fill(''); const back = await drag(-200); assert.ok(back < small + 12, `dragged back, it is small again (${back})`);
+      await p.evaluate(() => refreshInsightPanel()); assert.ok((await p.locator('#insight-question').boundingBox()).height < small + 12); }
     assert.equal(await p.locator('[data-chat-new]').isDisabled(), true, 'nothing to start over from'); assert.equal(await p.locator('[data-chat-memo=""]').isDisabled(), true);
     // The box takes several lines (Shift+Enter) and grows with them; Enter sends. The paper goes whole, so a question the
     // paper does not answer is still answered, from the field's knowledge with its source.
@@ -165,6 +213,9 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     // Every page goes as a picture too (as Claude reads a PDF), with the paper's text; the answer says so.
     assert.deepEqual(first.pageImages, [1, 2, 3]); assert.equal(first.sentImages, 3); assert.equal(await p.evaluate(() => insightState.pageImages.images === window.prefetchedPictures), true, 'the pictures made when the tab opened, not made again'); assert.match(await p.locator('.chat-turn').first().textContent(), /쪽 그림 3장/);
     assert.deepEqual(await p.locator('.chat-title').evaluate(n => [n.value, n.placeholder]), ['', 'quantum chromodynamics'], 'the conversation is named by its first question');
+    // Pressed, the title field takes the name it goes by (selected) so it is edited, not typed anew; left as it was, it is not saved as a title.
+    await p.locator('.chat-title').focus(); assert.deepEqual(await p.locator('.chat-title').evaluate(n => [n.value, n.selectionStart, n.selectionEnd]), ['quantum chromodynamics', 0, 22]);
+    await p.locator('.chat-title').press('Enter'); await p.waitForTimeout(200); assert.deepEqual(await p.locator('.chat-title').evaluate(n => [n.value, n.placeholder]), ['', 'quantum chromodynamics']); assert.equal(await p.evaluate(() => (insightState.results.get(targetKey()) || []).some(r => r.title)), false);
     // An answer shows as it is written; 취소 stops it without an error, and the question goes back to its box.
     await ask.fill('천천히 답해 주세요'); await ask.focus(); await p.keyboard.press('Enter');
     await p.locator('.chat-turn.pending .chat-live').filter({ hasText: '먼저 온 문장입니다.' }).waitFor();
@@ -270,16 +321,23 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     const mathTurn = p.locator('.chat-turn').last(); assert.ok(await mathTurn.locator('.claim-text .katex').count() >= 2); assert.doesNotMatch(await mathTurn.locator('.claim-text').innerText(), /\$|\\frac/);
 
     // In the 요약 tab the AI 요약 cards keep their tools, in the memo cards' order: AI · 넓게 보기 · 새 창 · 휴지통 (the
-    // open one also folds); its corner changes the height; ▴ and Esc fold it.
+    // open one also folds; a folded one keeps AI under ⋯); its corner changes the height; ▴ and Esc fold it.
     await p.locator('[data-tab="요약"]').click(); const summaryCard = p.locator('.insight-card').first();
-    assert.equal(await p.locator('.insight-card').count(), 1, 'the questions are in the AI tab'); assert.match(await p.locator('.insight-results-panel .memo-head').textContent(), /AI 요약 기록 1개/);
+    assert.equal(await p.locator('.insight-card').count(), 1, 'the questions are in the AI tab'); assert.match(await p.locator('.insight-results-panel .memo-head').textContent(), /AI 요약 기록\s*1/);
     await summaryCard.click(); await p.locator('.insight-card.open').waitFor();
     assert.deepEqual(await p.locator('.insight-card.open .memo-actions button').evaluateAll(n => n.map(b => Object.keys(b.dataset)[0])), ['insightFold', 'insightAi', 'insightWide', 'insightWindow', 'aiRemove']);
+    // The AI result card in a narrow panel: open, its tools go under ⋯ (AI first; 넓게 보기 is the last one left in the row and opens the large view); folded, nothing sticks out.
+    { let n = await narrowHeads('.reader-panel .insight-card', 'insight-open'); const open = n.heads.find(h => h.open); assert.ok(open.under >= 2, 'an open AI result card has tools under ⋯: ' + JSON.stringify(open));
+      /* pressed in the page: the open card's head stays at the panel's top, and the test driver's own scroll towards it would close the list as any scroll does */ await p.locator('.insight-card.open .card-more').evaluate(b => b.click()); await p.locator('.insight-card.open .card-overflow').waitFor(); assert.match(await p.locator('.insight-card.open .card-overflow').innerText(), /AI에게 이어서 묻기[\s\S]*삭제/); await p.locator('.insight-card.open .memo-actions > [data-insight-wide]').evaluate(b => b.click()); await p.locator('#dialog[open] .dialog-head').waitFor(); await p.evaluate(() => dialog.close());
+      assert.equal(await p.locator('.card-overflow:not([hidden])').count(), 0); await n.back();
+      await p.locator('.insight-card.open [data-insight-fold]').click(); await p.waitForFunction(() => !document.querySelector('.insight-card.open'));
+      n = await narrowHeads('.reader-panel .insight-card', 'insight-folded'); await n.back();
+      await p.locator('.insight-card').first().click(); await p.locator('.insight-card.open').waitFor(); }
     const body = p.locator('.insight-card.open .insight-body'), h0 = await body.evaluate(n => n.offsetHeight), grip = await p.locator('.insight-card.open [data-insight-grip]').boundingBox();
     await p.mouse.move(grip.x + 9, grip.y + 9); await p.mouse.down(); await p.mouse.move(grip.x + 9, grip.y + 129, { steps: 5 }); await p.mouse.up();
     assert.ok(await body.evaluate(n => n.offsetHeight) >= h0 + 100, 'the corner makes the open result taller');
     await p.locator('[data-insight-fold]').click(); assert.equal(await p.locator('.insight-card.open').count(), 0);
-    assert.deepEqual(await summaryCard.locator('.memo-actions button').evaluateAll(n => n.map(b => Object.keys(b.dataset)[0])), ['insightAi', 'insightWide', 'aiRemove']);
+    await summaryCard.locator('.card-more').waitFor(); assert.deepEqual(await summaryCard.locator('.memo-actions > button').evaluateAll(n => n.map(b => b.matches('.card-more') ? 'more' : Object.keys(b.dataset)[0])), ['insightWide', 'insightWindow', 'aiRemove', 'more'], 'folded: 넓게 보기 · 새 창 · 휴지통 · ⋯ with AI under it');
     await summaryCard.click(); await p.locator('.insight-card.open').focus(); await p.keyboard.press('Escape'); assert.equal(await p.locator('.insight-card.open').count(), 0);
     // ⤢ reads a result large.
     await summaryCard.locator('[data-insight-wide]').click();
@@ -307,7 +365,17 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     await resultWindow.close();
 
     // Results and adoption history survive a restart.
+    // The AI's last model is remembered apart from the translation's, and kept across the restart: the questions above
+    // set the AI's, the translation's is as it was, and a model then chosen for the AI alone comes back as the AI's.
+    const memory = await p.evaluate(() => ({ ai: desktopPreferences.ai, connection: desktopPreferences.connection, models: desktopPreferences.models }));
+    assert.equal(memory.ai?.connection, 'gpt-web', 'asking set the AI\'s own memory'); assert.ok(memory.ai.models['gpt-web']);
+    assert.deepEqual(await p.evaluate(async () => { const b = await window.appApi.bootstrap(); return { ai: b.ai, connection: b.connection, models: b.models }; }), { ai: memory.ai, connection: 'gpt-web', models: memory.models || {} }, 'asking did not write the translation\'s memory');
+    await p.evaluate(() => rememberChoice({ connection: 'gpt-web', model: 'ai-only-model' }, 'ai'));
+    await p.waitForFunction(async () => (await window.appApi.bootstrap()).ai?.models?.['gpt-web'] === 'ai-only-model');
     await app.close(); p = await launch();
+    await p.waitForFunction(() => typeof desktopPreferences === 'object' && desktopPreferences.features);
+    assert.equal(await p.evaluate(() => desktopPreferences.ai?.models?.['gpt-web']), 'ai-only-model', 'the AI\'s model is kept across a restart'); assert.notEqual(await p.evaluate(() => desktopPreferences.models?.['gpt-web']), 'ai-only-model', 'and is not the translation\'s');
+    assert.equal(await p.evaluate(() => modelMemory('translation').models['gpt-web']), memory.models?.['gpt-web']); assert.equal(await p.evaluate(() => modelMemory('ai').models['gpt-web']), 'ai-only-model');
     await (await openNote(p)).waitFor(); await p.locator('[data-tab="AI"]').click();
     // The AI tab opens on the latest conversation, the others under 지난 대화.
     await p.waitForFunction(() => document.querySelectorAll('.chat-turn').length === 3); assert.equal(await p.locator('.chat-title').getAttribute('placeholder'), 'quantum chromodynamics');

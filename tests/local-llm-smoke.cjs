@@ -103,7 +103,8 @@ function ollama() {
       ChatGPT.prototype.respond = async () => { globalThis.gptCalled = true; throw Error('ChatGPT must not be called'); };
     });
     // The AI tab's 연결·모델 chip (under its question box, as in the memo AI) offers the local model too.
-    await p.locator('[data-tab="요약"]').click(); await p.locator('#ask-model-connection option[value="local"]').waitFor({ state: 'attached' });
+    await p.locator('[data-tab="요약"]').click(); await p.locator('[data-action="ai-summary-open"]').click(); // the chip is in the AI 요약 form
+    await p.locator('#ask-model-connection option[value="local"]').waitFor({ state: 'attached' });
     assert.deepEqual(await p.locator('#ask-model-connection option').evaluateAll(list => list.map(o => o.textContent)), ['ChatGPT 웹 계정', '로컬 모델']);
     assert.equal(await p.locator('#ask-model-connection').inputValue(), 'local');
     assert.equal(await p.locator('#ask-model').inputValue(), 'qwen2.5:14b', 'the last connection and model used are chosen');
@@ -115,7 +116,7 @@ function ollama() {
     assert.match(await p.locator('[data-model-chip="ask-model"]').innerText(), /Fixture GPT[\s\S]*ChatGPT 웹 계정/);
     await pick('ask-model', 'local', 'qwen2.5:14b'); assert.equal(await p.locator('#ask-model').inputValue(), 'qwen2.5:14b'); assert.match(await p.locator('#ask-model-notice').textContent(), /외부로 전송되지 않습니다/);
     // AI 요약 goes with the chip's choice at once.
-    await p.locator('[data-action="ai-summary"]').click(); await p.locator('.insight-card').filter({ hasText: '로컬 요약 결과' }).waitFor();
+    await p.locator('.insight-summary-form [data-action="ai-summary"]').click(); await p.locator('.insight-card').filter({ hasText: '로컬 요약 결과' }).waitFor();
     assert.equal(await app.evaluate(() => globalThis.gptCalled), undefined);
 
     // Figure explanation offers only models that take images.

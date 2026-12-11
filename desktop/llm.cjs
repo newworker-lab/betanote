@@ -91,7 +91,14 @@ function migrateSettings(config) {
   const llm=config.llm&&typeof config.llm==='object'?config.llm:{};
   const models=Object.fromEntries(Object.entries(llm.models&&typeof llm.models==='object'?llm.models:{}).filter(([,model])=>typeof model==='string'));
   if(!(DEFAULT_CONNECTION in models)&&typeof config.chatgptModel==='string')models[DEFAULT_CONNECTION]=config.chatgptModel;
-  return {...config,llm:{...llm,connection:typeof llm.connection==='string'?llm.connection:DEFAULT_CONNECTION,models}};
+  // The AI's own last connection and models (llm.ai), apart from the translation's; absent until the AI has been used.
+  const aiModels=Object.fromEntries(Object.entries(llm.ai?.models&&typeof llm.ai.models==='object'?llm.ai.models:{}).filter(([,model])=>typeof model==='string')),ai=typeof llm.ai?.connection==='string'?{connection:llm.ai.connection,models:aiModels}:undefined;
+  const {ai:_ai,...rest}=llm;
+  return {...config,llm:{...rest,connection:typeof llm.connection==='string'?llm.connection:DEFAULT_CONNECTION,models,...(ai?{ai}:{})}};
+}
+function rememberAiModel(config, connection, model) {
+  const next=migrateSettings(config);next.llm={...next.llm,ai:{connection,models:{...(next.llm.ai?.models||{}),[connection]:model}}};
+  return next;
 }
 function rememberModel(config, connection, model) {
   const next=migrateSettings(config);next.llm={...next.llm,connection,models:{...next.llm.models,[connection]:model}};
@@ -123,4 +130,4 @@ function pause(ms, signal) {
 // An answer being written that sends nothing for this long has stopped (a local model's stream, an AI request).
 const QUIET_LIMIT = 180000;
 
-module.exports={pause,QUIET_LIMIT,DEFAULT_CONNECTION,streamLines,FIGURE_INSTRUCTIONS,figureInstructions,MATH_NOTE,MATH_NOTE_JSON,englishName,answerCode,connectionOf,notConnected,translateBlocks,withGlossary,Connections,migrateSettings,rememberModel};
+module.exports={pause,QUIET_LIMIT,DEFAULT_CONNECTION,streamLines,FIGURE_INSTRUCTIONS,figureInstructions,MATH_NOTE,MATH_NOTE_JSON,englishName,answerCode,connectionOf,notConnected,translateBlocks,withGlossary,Connections,migrateSettings,rememberModel,rememberAiModel};

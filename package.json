@@ -1,7 +1,7 @@
 {
   "name": "betanote",
   "productName": "BetaNote",
-  "version": "1.1.13",
+  "version": "1.1.14",
   "private": true,
   "license": "AGPL-3.0-only",
   "repository": {
@@ -32,7 +32,7 @@
     "pretest:ink": "npm run build",
     "test:ink": "node tests/ink-smoke.cjs && node tests/ink-tools-smoke.cjs && node tests/ink-color-smoke.cjs && node tests/lasso-move-smoke.cjs && node tests/ink-across-smoke.cjs && node tests/ink-clipboard-smoke.cjs && node tests/ink-select-smoke.cjs && node tests/ink-recovery-smoke.cjs",
     "pretest:library": "npm run build",
-    "test:library": "node tests/library-smoke.cjs",
+    "test:library": "node tests/library-smoke.cjs && node tests/tag-edit-smoke.cjs",
     "test:search": "node tests/search-smoke.cjs",
     "pretest:vault-watch": "npm run build",
     "test:vault-watch": "node tests/vault-watch-smoke.cjs",

@@ -607,7 +607,7 @@ async function inkCollectAnnotations(){
   const id=state.storageKey,paperId=state.selected,attachment=activeAttachment(selected()),key=targetKey();
   const view=await window.appApi.inkLoad(id,paperId,attachment?.id,'original').catch(()=>({strokes:[]}));if(key!==targetKey())return;
   const items=[];
-  for(const a of itemAnnotations.filter(a=>a.paperId===paperId&&a.attachmentId===attachment?.id))items.push({page:a.page,quote:a.quote||'',body:a.body||'',text:`${a.quote?`"${a.quote}"`:''}${a.quote&&a.body?' — ':''}${a.body||''}`,kind:'주석'}); // i18n:keep — kind value, shown through inkKindLabel
+  for(const a of itemAnnotations.filter(a=>a.paperId===paperId&&a.attachmentId===attachment?.id))items.push({id:a.id,page:a.page,title:ownAnnotationTitle(a),quote:a.quote||'',body:a.body||'',text:`${a.quote?`"${a.quote}"`:''}${a.quote&&a.body?' — ':''}${a.body||''}`,kind:'주석'}); // i18n:keep — kind value, shown through inkKindLabel
   const marks=new Map();
   for(const s of view.stale?[]:view.strokes){
     if(s.tool==='mark')items.push({page:s.page+1,text:`"${s.quote||''}"`,kind:s.style==='underline'?'밑줄':'강조'}); // i18n:keep — kind values, shown through inkKindLabel
@@ -623,9 +623,10 @@ async function inkCollectAnnotations(){
 }
 // The list itself, for the dialog and for its window. An annotation's own words are read as a memo's are (its marks
 // and its mathematics: an AI explanation kept as an annotation); what is quoted from the paper stays as it is.
+// A body with a picture in it (a 그림 설명) is shown whole, as the memo shows it, so the picture is seen; the rest stay one line.
 function inkCollectionHtml(items){
-  const body=item=>item.kind==='주석'?`${item.quote?esc(`"${item.quote}"`):''}${item.quote&&item.body?' — ':''}${item.body?renderInlineMarkdown(item.body):''}`:esc(item.text); // i18n:keep — the kind value
-  return items.length?`<ol class="annotation-collection">${items.map(item=>`<li><button type="button" class="secondary small" data-annotation-page="${item.page}">${tr('{n}쪽',{n:item.page})}</button> <span class="pill">${inkKindLabel(item.kind)}</span> ${body(item)}</li>`).join('')}</ol>`:`<p>${tr('이 원문에 남긴 주석·강조·페이지 메모가 없습니다.')}</p>`;
+  const body=item=>item.kind==='주석'?`${item.quote?esc(`"${item.quote}"`):''}${item.quote&&item.body?' — ':''}${item.body?(/!\[[^\]]*\]\(/.test(item.body)?`<div class="md annotation-collection-body">${renderNote(item.body).replaceAll(' loading="lazy"','')}</div>`:renderInlineMarkdown(item.body)):''}`:esc(item.text); // i18n:keep — the kind value
+  return items.length?`<ol class="annotation-collection">${items.map(item=>`<li class="${item.kind==='주석'?'titled':''}"><span class="annotation-collection-head"><button type="button" class="secondary small" data-annotation-page="${item.page}">${tr('{n}쪽',{n:item.page})}</button> ${item.kind==='주석'?`<input class="memo-title annotation-collection-title" data-annot-title="${esc(item.id)}" value="${esc(item.title||'')}" placeholder="${tr('제목')}" maxlength="200" aria-label="${tr('주석 제목')}"> `:`<span class="pill">${inkKindLabel(item.kind)}</span> `}</span>${body(item)}</li>`).join('')}</ol>`:`<p>${tr('이 원문에 남긴 주석·강조·페이지 메모가 없습니다.')}</p>`; // i18n:keep — the kind value; an annotation, what the list is of, has its own title there, to read and to change (empty when it was given none), the other kinds their label
 }
 // 새 창에서 보기: the list in a window of its own (renderer.js openViewWindow), for a second screen beside the paper.
 // It is what was collected when it opened; a page's button turns the paper in the app to that page (another paper
@@ -637,6 +638,12 @@ function openAnnotationWindow(){
   openViewWindow(viewWindowName('annotations',where.vault,where.key),`${tr('주석 모아 보기')} · ${title}`,(child,main)=>{
     main.classList.add('note-window','annotation-window');
     main.innerHTML=`<p class="annotation-window-note small" role="status" hidden></p>${inkCollectionHtml(collected.items)}`;
+    // A title changed in this window is saved as one changed in the app is (this document is not the app's: notes.js does not hear it).
+    main.addEventListener('input',event=>{const field=event.target.closest?.('.annotation-collection-title');if(!field)return;
+      if(state.storageKey!==where.vault||targetKey()!==where.key){const note=main.querySelector('.annotation-window-note');note.textContent=tr('이 자료를 앱에서 다시 열어야 합니다.');note.hidden=false;return;}
+      queueAnnotationSave(field.dataset.annotTitle,{title:field.value});inkCollectionTitled(field.dataset.annotTitle,field.value);});
+    main.addEventListener('change',event=>{const field=event.target.closest?.('.annotation-collection-title');if(field)flushAnnotation(field.dataset.annotTitle).catch(()=>{});});
+    main.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.isComposing&&event.target.closest?.('.annotation-collection-title')){event.preventDefault();event.target.blur();}});
     main.addEventListener('click',event=>{
       const button=event.target.closest('[data-annotation-page]');if(!button)return;event.preventDefault();
       const note=main.querySelector('.annotation-window-note'),here=state.storageKey===where.vault&&targetKey()===where.key;
@@ -646,6 +653,18 @@ function openAnnotationWindow(){
   });
 }
 document.addEventListener('click',event=>{if(event.target.closest?.('[data-annotation-window]'))openAnnotationWindow();});
+// A title typed in 주석 모아 보기 (notes.js queues the save, as for any annotation title field): the list that was
+// collected and the annotation's card in the 주석 tab show it at once; leaving the field, or Enter, saves it now.
+function inkCollectionTitled(id,value){
+  const title=value.trim(),item=inkCollected?.items.find(x=>x.id===id);if(item)item.title=title;
+  const a=itemAnnotations.find(x=>x.id===id),card=document.querySelector(`[data-annotation-card="${CSS.escape(id)}"]`);if(!card)return;
+  const name=card.querySelector('.memo-card-head>strong'),field=card.querySelector('[data-annot-title]');
+  if(name){name.textContent=title||tr('{n}쪽',{n:a?.page??''});name.classList.toggle('untitled',!title);}
+  if(field&&field.value!==value)field.value=value;
+}
+document.addEventListener('input',event=>{const field=event.target.closest?.('.annotation-collection-title');if(field)inkCollectionTitled(field.dataset.annotTitle,field.value);});
+document.addEventListener('change',event=>{const field=event.target.closest?.('.annotation-collection-title');if(field)flushAnnotation(field.dataset.annotTitle).catch(()=>{});});
+document.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.isComposing&&event.target.closest?.('.annotation-collection-title')){event.preventDefault();event.stopPropagation();event.target.blur();}},true);
 let inkCollected=null;
 function inkCollectedToNote(){
   if(!inkCollected||inkCollected.key!==targetKey())return;
@@ -1730,7 +1749,7 @@ const MARKS_KEY='app-marks';
 function marksShown(){try{const v=JSON.parse(localStorage.getItem(MARKS_KEY)||'null');return {figureBoxes:v?.figureBoxes===true,annotationUnderlines:v?.annotationUnderlines===true};}catch{return {figureBoxes:false,annotationUnderlines:false};}}
 // An on/off slide switch in the 주석 tab, before 모아 보기 (notes.js): the icon of what it shows (그림 설명, 주석 추가) and a
 // track whose knob slides right when it is on.
-function markToggle(action,label,symbol,which){return `<button type="button" class="mark-toggle" data-action="${action}" aria-pressed="${marksShown()[which]}" aria-label="${label}" title="${label}">${icon(symbol)}<span class="mark-switch" aria-hidden="true"><span></span></span></button>`;}
+function markToggle(action,label,symbol,which){return `<button type="button" class="row-more head-tool mark-toggle" data-action="${action}" aria-pressed="${marksShown()[which]}" aria-label="${label}" title="${label}">${icon(symbol)}</button>`;}
 function toggleMarks(which){
   const next={...marksShown(),[which]:!marksShown()[which]};try{localStorage.setItem(MARKS_KEY,JSON.stringify(next));}catch{}
   for(const [action,key] of [['toggle-figure-boxes','figureBoxes'],['toggle-annotation-underlines','annotationUnderlines']])document.querySelectorAll(`[data-action="${action}"]`).forEach(b=>b.setAttribute('aria-pressed',String(next[key])));
@@ -1852,22 +1871,39 @@ document.addEventListener('click',event=>{
   const key=memoPinArmed.key;inkDisarmMemoPin();inkPlaceMemoPin(place,key);
 },true);
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&memoPinArmed){event.stopPropagation();inkDisarmMemoPin();}},true);
-// Dragging a memo pin moves it on its page; a press without moving opens the memo.
+// Dragging a memo pin moves it: on its page, or onto another page of the same file or notebook (the page under the
+// pointer when it is let go; near the top or bottom edge of the pages the view scrolls). A press without moving opens the memo.
+// While it is dragged a copy follows the pointer over the window: the pin itself is inside its page, which clips it
+// (a notebook page) or may be drawn again as the pages scroll (a source page).
 document.addEventListener('pointerdown',event=>{
   const pin=event.target.closest?.('[data-memo-pin-open]');if(!pin||event.button!==0)return;
-  event.preventDefault();event.stopPropagation();const key=pin.dataset.memoPinOpen,page=pin.closest('.page,.nb-page'),start=[event.clientX,event.clientY],origin=[pin.offsetLeft,pin.offsetTop];let moved=false;
-  pin.setPointerCapture(event.pointerId);
-  const move=e=>{const dx=e.clientX-start[0],dy=e.clientY-start[1];if(!moved&&Math.hypot(dx,dy)<4)return;moved=true;pin.style.left=`${origin[0]+dx}px`;pin.style.top=`${origin[1]+dy}px`;};
-  const up=e=>{pin.removeEventListener('pointermove',move);pin.removeEventListener('pointerup',up);pin.removeEventListener('pointercancel',up);
-    if(!moved){openMemo(key);return;}
-    let place=null;try{place=JSON.parse(notes[key+MEMO_PIN]||'null');}catch{}if(!place||!page)return;
-    const r=page.getBoundingClientRect();place.x=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width));place.y=Math.max(0,Math.min(1,(e.clientY-r.top)/r.height));
-    // On a notebook whiteboard a pin's share down is of the longest board, so it stays put as the board grows (notebook.js).
-    if(page.matches('.nb-page[data-board]')&&typeof nbPinStored==='function')place.y=Math.max(0,Math.min(1,nbPinStored(nbPage(page.dataset.pageId),place.y)));
-    notes[key+MEMO_PIN]=JSON.stringify(place);inkRefreshAnnotationMarks();runDesktop(desktopNotes)();};
-  pin.addEventListener('pointermove',move);pin.addEventListener('pointerup',up);pin.addEventListener('pointercancel',up);
+  event.preventDefault();event.stopPropagation();const key=pin.dataset.memoPinOpen,page=pin.closest('.page,.nb-page'),start=[event.clientX,event.clientY],id=event.pointerId;let moved=false,last=event,roll=0,ghost=null;
+  const pages=page?.matches('.nb-page')?'.notebook-pane .nb-page[data-page-id]':'.original-pages .page[data-page-number]';
+  const box=pin.getBoundingClientRect(),grab=[event.clientX-box.left,event.clientY-box.top];
+  let scroller=page?.parentElement;while(scroller&&scroller!==document.body&&!(/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)&&scroller.scrollHeight>scroller.clientHeight))scroller=scroller.parentElement;if(scroller===document.body)scroller=null;
+  const put=()=>{ghost.style.left=`${last.clientX-grab[0]}px`;ghost.style.top=`${last.clientY-grab[1]}px`;};
+  const edge=()=>{roll=0;if(!moved)return;if(scroller){const r=scroller.getBoundingClientRect(),near=48,by=last.clientY<r.top+near?-(r.top+near-last.clientY)/3:last.clientY>r.bottom-near?(last.clientY-r.bottom+near)/3:0;if(by)scroller.scrollTop+=Math.max(-24,Math.min(24,Math.round(by)));}roll=requestAnimationFrame(edge);};
+  const move=e=>{if(e.pointerId!==id)return;last=e;if(!moved&&Math.hypot(e.clientX-start[0],e.clientY-start[1])<4)return;
+    if(!moved){moved=true;ghost=pin.cloneNode(true);ghost.removeAttribute('data-memo-pin-open');ghost.setAttribute('aria-hidden','true');Object.assign(ghost.style,{position:'fixed',margin:'0',zIndex:'1000',pointerEvents:'none',cursor:'grabbing'});document.body.append(ghost);pin.style.visibility='hidden';document.body.classList.add('memo-pin-dragging');roll=requestAnimationFrame(edge);}
+    put();};
+  const up=e=>{if(e.pointerId!==id)return;window.removeEventListener('pointermove',move,true);window.removeEventListener('pointerup',up,true);window.removeEventListener('pointercancel',up,true);cancelAnimationFrame(roll);
+    if(!moved){if(e.type==='pointerup')openMemo(key);return;}
+    ghost.remove();document.body.classList.remove('memo-pin-dragging');
+    const again=()=>{inkRefreshAnnotationMarks();if(typeof nbRefreshPins==='function')nbRefreshPins();};
+    let place=null;try{place=JSON.parse(notes[key+MEMO_PIN]||'null');}catch{}
+    // Let go over a page of the same kind: the pin goes there. Anywhere else it stays on its own page, at the nearest
+    // place to the pointer; a cancelled drag leaves it where it was.
+    const over=e.type==='pointerup'?document.elementsFromPoint(e.clientX,e.clientY).map(n=>n.closest?.(pages)).find(Boolean):null,to=over||(page?.isConnected?page:null);
+    if(!place||!to||e.type!=='pointerup'||to.matches('.nb-page')&&!nbPage(to.dataset.pageId)){again();return;}
+    const r=to.getBoundingClientRect();place.x=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width));place.y=Math.max(0,Math.min(1,(e.clientY-r.top)/r.height));
+    if(to.matches('.nb-page')){place.pageId=to.dataset.pageId;
+      // On a notebook whiteboard a pin's share down is of the longest board, so it stays put as the board grows (notebook.js).
+      if(to.matches('[data-board]')&&typeof nbPinStored==='function')place.y=Math.max(0,Math.min(1,nbPinStored(nbPage(to.dataset.pageId),place.y)));
+    }else place.page=Number(to.dataset.pageNumber);
+    notes[key+MEMO_PIN]=JSON.stringify(place);refreshMemos();again();runDesktop(desktopNotes)();};
+  window.addEventListener('pointermove',move,true);window.addEventListener('pointerup',up,true);window.addEventListener('pointercancel',up,true);
 },true);
-// Pointer presses are handled above; Enter or Space on a focused pin (a click without a pointer) opens its memo.
+// Pointer presses are handled above; Enter or Space on a focused pin (a click without a pointer) shows its memo's card.
 document.addEventListener('click',event=>{const pin=event.target.closest?.('[data-memo-pin-open]');if(!pin)return;event.preventDefault();event.stopPropagation();if(event.detail===0)openMemo(pin.dataset.memoPinOpen);},true);
 function inkRefreshAnnotationMarks(){for(const container of document.querySelectorAll('.original-pages'))for(const view of inkPageViews(container))inkAnnotationMarks(container,view);}
 document.addEventListener('app-pagerendered',event=>{const container=event.target;if(container.classList?.contains('original-pages')&&event.detail?.pageView)inkAnnotationMarks(container,event.detail.pageView);},true);

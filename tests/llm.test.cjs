@@ -5,7 +5,7 @@ const os=require('node:os');
 const path=require('node:path');
 const {Library}=require('../desktop/storage.cjs');
 const {TranslationJobs,source}=require('../desktop/translation.cjs');
-const {connectionOf,translateBlocks,withGlossary,Connections,migrateSettings,rememberModel}=require('../desktop/llm.cjs');
+const {connectionOf,translateBlocks,withGlossary,Connections,migrateSettings,rememberModel,rememberAiModel}=require('../desktop/llm.cjs');
 const appName = require('../core/app-name.cjs');
 async function fixture(t){const dir=await fs.mkdtemp(path.join(os.tmpdir(),`${appName.id}-llm-`));t.after(()=>fs.rm(dir,{recursive:true,force:true}));await fs.mkdir(path.join(dir,'vault'));const pdf=path.join(dir,'test.pdf');await fs.writeFile(pdf,'%PDF-1.4\nfixture');const library=await Library.open(path.join(dir,'vault'));await library.importFiles([pdf]);const paperId=library.data.papers[0].id;return {library,paperId,hash:(await source(library,paperId)).hash};}
 const pageAt=n=>({width:600,height:800,blocks:[{id:`p${n}-b0`,text:`Page ${n} research.`,x:20,y:20,width:200,height:40,fontSize:12}]});
@@ -48,6 +48,12 @@ test('settings keep the ChatGPT model for older versions and remember a model pe
  assert.deepEqual(migrateSettings(migrated),migrated);
  assert.deepEqual(migrateSettings({recents:[]}).llm,{connection:'gpt-web',models:{}});
  assert.deepEqual(migrateSettings({llm:{connection:'local',models:{local:'gemma',bad:3}}}).llm,{connection:'local',models:{local:'gemma'}});
+ // The AI's last model is kept apart from the translation's: remembering one leaves the other as it was.
+ const both=rememberAiModel(rememberModel({recents:[]},'local','gemma'),'claude','opus');
+ assert.deepEqual(both.llm,{connection:'local',models:{local:'gemma'},ai:{connection:'claude',models:{claude:'opus'}}});
+ assert.deepEqual(rememberModel(both,'gpt-web','gpt-x').llm.ai,{connection:'claude',models:{claude:'opus'}});
+ assert.deepEqual(rememberAiModel(both,'local','llama').llm,{connection:'local',models:{local:'gemma'},ai:{connection:'local',models:{claude:'opus',local:'llama'}}});
+ assert.deepEqual(migrateSettings(both),both); assert.equal(migrateSettings({llm:{ai:{models:{a:'b'}}}}).llm.ai,undefined);
  const local=rememberModel(migrated,'local','gemma');
  assert.deepEqual(local.llm,{connection:'local',models:{'gpt-web':'gpt-mini',local:'gemma'}});assert.equal(local.chatgptModel,'gpt-mini');
  assert.equal(rememberModel(local,'gpt-web','gpt-5').chatgptModel,'gpt-5');

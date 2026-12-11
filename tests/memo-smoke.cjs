@@ -86,7 +86,7 @@ const root = path.resolve(__dirname, '..');
     // 3b. An annotation has the memo's tools: its AI button opens the wide editor with the AI panel.
     // A question's answer is added under the text; a rewrite replaces it; both can be undone and are saved.
     {
-      const annot = p.locator('.memo-card.annot').filter({ hasText: '위치 유지 주석' }); await annot.locator('[data-annot-ai]').click();
+      const annot = p.locator('.memo-card.annot').filter({ hasText: '위치 유지 주석' }); /* folded, AI is under the card's ⋯ */ await annot.locator('.card-more').click(); await annot.locator('.card-overflow [data-annot-ai]').click();
       await p.locator('.annotation-editor-dialog .md-toolbar [data-md="bold"]').waitFor(); await p.locator('.annotation-editor-dialog .note-ai:not([hidden]) #editor-ai-instruction').waitFor();
       assert.equal(await p.locator('.annotation-editor-dialog [data-md-view]').count(), 4, 'the same four views as a memo'); assert.equal(await p.locator('#annotation-edit').count(), 0, 'not the old plain box');
       await p.locator('#editor-ai-instruction').fill('이 주석을 설명해 줘'); await p.locator('[data-editor-ai-send]').click(); await p.locator('[data-editor-ai-take="append"]').click();
@@ -203,7 +203,7 @@ const root = path.resolve(__dirname, '..');
     await p.evaluate(() => getSelection().removeAllRanges());
     await p.locator('[data-tab="요약"]').click(); assert.equal(await p.locator('.summary-card [data-memo-ai]').count(), 4);
     const paperId = key.split('-')[0];
-    await p.locator('.summary-card[data-summary="1"] [data-memo-ai]').click(); assert.equal(await p.locator('[data-memo-ai-mode="edit"]').isDisabled(), true, 'nothing to rewrite yet');
+    /* folded, AI is under ⋯ */ await p.locator('.summary-card[data-summary="1"] .card-more').click(); await p.locator('.summary-card[data-summary="1"] .card-overflow [data-memo-ai]').click(); assert.equal(await p.locator('[data-memo-ai-mode="edit"]').isDisabled(), true, 'nothing to rewrite yet');
     await p.locator('#editor-ai-instruction').fill('이 연구의 방법을 정리해 줘'); await p.locator('[data-editor-ai-send]').click();
     await p.locator('[data-editor-ai-take="append"]').filter({ hasText: '섹션에 추가' }).click();
     await p.waitForFunction(id => notes[`${id}-summary-1`] === '**Q. 이 연구의 방법을 정리해 줘**\n\n다듬은 메모\n\n- 하나', paperId);

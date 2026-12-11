@@ -14,6 +14,8 @@ const TITLE='#title';
 const FIGURE_PLACE='#figure';
 // A memo pinned on the original: {attachmentId,page,x,y}, x and y as fractions of the page.
 const MEMO_PIN='#pin';
+// When the paper's first memo (<id>-메모, whose key carries no time) was made, as a number of milliseconds; the later ones' keys say it.
+const MEMO_MADE='#made';
 // The sparkle of AI memos (markdown.js AI_ICON) for the memo card's "AI로 다듬기".
 paths.memoAi='M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z';
 // The first memo is listed while it has a title or text, or when it is the only one.
@@ -21,7 +23,7 @@ paths.memoAi='M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z M1
 // it has a title or text, or while it is the memo being written: a paper without memos shows none.
 function memoKeysOf(paperId){const first=`${paperId}-메모`,more=Object.keys(notes).filter(k=>k.startsWith(`${paperId}-메모-`)&&!k.includes('#')).sort();return notes[first]?.trim()||notes[first+TITLE]?.trim()||openMemoKey===first?[first,...more]:more;} // i18n:keep — stored memo keys
 const memoMade=key=>{const stamp=key.split('-메모-')[1]; // i18n:keep — stored memo keys
-const t=stamp?parseInt(stamp,36):NaN;return Number.isFinite(t)&&t>1e12?new Date(t):null;};
+const t=stamp?parseInt(stamp,36):Number(notes[key+MEMO_MADE]);return Number.isFinite(t)&&t>1e12?new Date(t):null;};
 // The memo heads and names the app writes (core/memo-labels.cjs): written in the AI answer language, read in any.
 const memoLabels=()=>globalThis.appMemoLabels;
 // The AI answer language as it is now: each window hears a change made in any window.
@@ -68,7 +70,19 @@ function moveMemo(paperId,key,target,after){
   try{localStorage.setItem('app-memo-sort','custom');}catch{}
   refreshMemos();runDesktop(desktopNotes)();
 }
-document.addEventListener('change',event=>{const select=event.target.closest?.('.memo-sort');if(!select)return;try{localStorage.setItem('app-memo-sort',select.value);}catch{}refreshMemos();});
+// The order is chosen from a list under its icon in the head line (fixed, so the panel does not clip it); a choice, a press elsewhere, Esc or a scroll closes it.
+function memoSortClose(){document.querySelectorAll('.head-menu:not([hidden])').forEach(m=>{m.hidden=true;m.parentElement.querySelector('[data-memo-sort-open]')?.setAttribute('aria-expanded','false');});}
+document.addEventListener('click',event=>{
+  const open=event.target.closest?.('[data-memo-sort-open]');
+  if(open){event.preventDefault();event.stopPropagation();const menu=open.parentElement.querySelector('.head-menu'),show=menu.hidden;memoSortClose();
+    if(show){menu.hidden=false;open.setAttribute('aria-expanded','true');const b=open.getBoundingClientRect();menu.style.left=Math.max(8,Math.min(innerWidth-menu.offsetWidth-8,b.right-menu.offsetWidth))+'px';menu.style.top=(b.bottom+4)+'px';menu.querySelector('[aria-checked="true"]')?.focus();}
+    return;}
+  const choice=event.target.closest?.('[data-memo-sort-choice]');
+  if(choice){event.preventDefault();event.stopPropagation();try{localStorage.setItem('app-memo-sort',choice.dataset.memoSortChoice);}catch{}refreshMemos();document.querySelector('[data-memo-sort-open]')?.focus();return;}
+  memoSortClose();
+},true);
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&document.querySelector('.head-menu:not([hidden])')){event.preventDefault();event.stopPropagation();const open=document.querySelector('.head-menu:not([hidden])').parentElement.querySelector('[data-memo-sort-open]');memoSortClose();open?.focus();}},true);
+document.addEventListener('scroll',event=>{if(!event.target.closest?.('.head-menu'))memoSortClose();},true);
 let memoDrag=null;
 document.addEventListener('dragstart',event=>{const card=event.target.closest?.('.memo-tab:not(.summary-tab) .memo-card:not(.open)');if(!card)return;memoDrag=card.dataset.memo;event.dataTransfer.setData('application/x-app-memo',memoDrag);event.dataTransfer.effectAllowed='move';card.classList.add('dragging');});
 const memoDropAt=event=>{const card=event.target.closest?.('.memo-tab:not(.summary-tab) .memo-list .memo-card');if(!card||!memoDrag||card.dataset.memo===memoDrag)return null;const box=card.getBoundingClientRect();return {card,after:event.clientY>box.top+box.height/2};};
@@ -81,7 +95,7 @@ function memoTab(p){
   const keys=memoKeysOf(p.id);if(openMemoKey&&!keys.includes(openMemoKey))openMemoKey=null;
   // The comments mark the tab for views that show something else in its place (the AI tab).
   const sort=memoSortChoice(),sorted=sortMemoKeys(p.id,keys,sort);
-  return `<!--memo-tab--><div class="memo-tab"><div class="memo-head"><span class="small muted">${tr('메모 {n}개',{n:keys.length})}</span><span class="memo-head-tools">${keys.length>1?`<select class="memo-sort" aria-label="${tr('메모 순서')}" title="${tr('메모 순서 — 메모를 끌어서 옮기면 직접 정렬이 됩니다')}">${MEMO_SORTS.map(([id,label])=>`<option value="${id}" ${id===sort?'selected':''}>${label}</option>`).join('')}</select>`:''}<button type="button" class="secondary small memo-new-icon" data-action="memo-new" title="${tr('새 메모')}" aria-label="${tr('새 메모')}">${icon('noteAdd')}</button></span></div><div class="memo-list">${sorted.map(key=>memoCard(key,keys.indexOf(key))).join('')||`<p class="small muted">${tr('메모가 없습니다.')}</p>`}</div></div><!--/memo-tab-->`;
+  return `<!--memo-tab--><div class="memo-tab"><div class="memo-head"><h3>${tr('메모')} <span class="count">${keys.length}</span></h3><span class="memo-head-tools">${keys.length>1?`<span class="head-menu-wrap"><button type="button" class="row-more head-tool memo-sort" data-memo-sort-open aria-haspopup="true" aria-expanded="false" title="${tr('메모 순서 — 메모를 끌어서 옮기면 직접 정렬이 됩니다')}" aria-label="${tr('메모 순서')}: ${esc(MEMO_SORTS.find(([id])=>id===sort)[1])}">${icon('memoSort')}</button><span class="head-menu" role="menu" aria-label="${tr('메모 순서')}" hidden>${MEMO_SORTS.map(([id,label])=>`<button type="button" role="menuitemradio" aria-checked="${id===sort}" data-memo-sort-choice="${id}">${label}</button>`).join('')}</span></span>`:''}${collectButton('collect-memos',tr('메모 모아 보기'))}<button type="button" class="row-more head-tool memo-new-icon" data-action="memo-new" title="${tr('새 메모')}" aria-label="${tr('새 메모')}">${icon('noteAdd')}</button></span></div><div class="memo-list">${sorted.map(key=>memoCard(key,keys.indexOf(key))).join('')||`<p class="small muted">${tr('메모가 없습니다.')}</p>`}</div></div><!--/memo-tab-->`;
 }
 // A memo made from 그림 설명 or AI 설명 shows its kind and a link back to the page it came from.
 // One icon goes to where the memo belongs: its kind's icon (a picture, AI) to the page a 그림 설명 or AI
@@ -92,14 +106,16 @@ function memoSource(key){const kind=sourceKind(notes[key]);if(!kind)return memoP
 function memoPinLink(key){const where=notes[key+MEMO_PIN]&&memoPinWhere(key);return where?`<button type="button" class="memo-source" data-memo-pin-go="${esc(key)}" title="${tr('핀으로 이동 · {place}',{place:esc(where)})}" aria-label="${tr('핀으로 이동, {place}',{place:esc(where)})}">${LINK_ICON}</button>`:'';}
 function memoCard(key,index){
   const open=key===openMemoKey,made=memoMade(key),title=memoTitle(key,index),hasTitle=Boolean(notes[key+TITLE]?.trim());
-  // Every card's tools in one order: AI · 핀 · 넓게 편집 · 새 창 · 휴지통 (a closed card: AI · 넓게 편집 · 휴지통).
+  // Every card's tools in one order: AI · 핀 · 넓게 편집 · 새 창 · 휴지통 (a closed card: 넓게 편집 · 새 창 · 휴지통 in the row, AI and 핀 always under ⋯ — cardUnder).
   const wide=memoWideButton(key,title),trash=`<button type="button" class="row-more" data-memo-delete="${esc(key)}" title="${tr('메모 삭제')}" aria-label="${tr('{name} 삭제',{name:esc(title)})}">${icon('trash')}</button>`;
   if(open)return `<article class="memo-card open" data-memo="${esc(key)}"><header class="memo-card-head">${memoSource(key)}<input class="memo-title" data-note="${esc(key+TITLE)}" value="${esc(notes[key+TITLE]||'')}" placeholder="${esc(title)}" maxlength="200" aria-label="${tr('메모 제목')}"><span class="memo-actions"><button type="button" class="row-more" data-memo-fold title="${tr('접기 (Esc)')}" aria-label="${tr('{name} 접기',{name:esc(title)})}">${icon('memoFold')}</button>${aiButton(key,title)}${memoPinButton(key,title)}${wide}${memoWindowButton(key,title)}${trash}</span></header>${noteBox(key,`id="note" placeholder="${tr('본문 — Markdown과 $수식$을 쓸 수 있습니다')}"`,title,true)}</article>`;
-  const actions=`<span class="memo-actions">${aiButton(key,title)}${wide}${trash}</span>`;
+  const actions=`<span class="memo-actions">${cardUnder(aiButton(key,title)+memoPinButton(key,title))}${wide}${memoWindowButton(key,title)}${trash}</span>`;
   const glance=memoGlance(notes[key]);
   return `<article class="memo-card" data-memo="${esc(key)}" tabindex="0" role="button" draggable="true" aria-label="${tr('{name} 열기 · 끌어서 순서 바꾸기',{name:esc(title)})}"><header class="memo-card-head">${memoSource(key)}<strong class="${hasTitle?'':'untitled'}">${esc(title)}</strong>${made?`<small class="muted">${made.toLocaleDateString(appI18n.uiLocale())}</small>`:''}${actions}</header><div class="memo-glance">${glance.image?`<img class="memo-thumb" src="${esc(noteImageUrl(glance.image))}" alt="" loading="lazy">`:''}<div class="memo-line md">${glance.line?renderNote(glance.line):`<p class="muted">${glance.image?tr('그림'):tr('비어 있음')}</p>`}</div></div></article>`;
 }
 // The AI button in a memo's or 요약 section's title row (질문하기 · 고치기).
+// Tools of a folded card that are kept under its ⋯ whatever the width (cardActionsLayout).
+const cardUnder=html=>html.replaceAll('<button type="button" class="row-more','<button type="button" data-card-under class="row-more');
 const aiButton=(key,label)=>`<button type="button" class="row-more memo-ai-button" data-memo-ai="${esc(key)}" title="${tr('AI에게 묻기 · 고치기')}" aria-label="${tr('{name} AI에게 묻기 또는 고치기',{name:esc(label)})}">${icon('memoAi')}</button>`;
 // The pin button: a memo has one pin, on a source page or a notebook page (a figure memo's pin is its figure's).
 function memoPinWhere(key){let place=null;try{place=JSON.parse(notes[key+MEMO_PIN]||'null');}catch{}if(!place)return '';return place.notebookId?(typeof nbPlaceLabel==='function'?nbPlaceLabel(place):tr('노트북')):tr('원문 {page}쪽',{page:place.page});}
@@ -114,14 +130,15 @@ const SUMMARY_LABELS=[tr('연구 질문'),tr('방법'),tr('결과'),tr('한계')
 let openSummary=null;
 function summaryFields(p){
   const keys=SUMMARY_LABELS.map((_,i)=>`${p.id}-summary-${i}`),written=keys.filter(k=>notes[k]?.trim()).length;
-  return `<div class="memo-tab summary-tab"><div class="memo-head"><span class="small muted">${tr('요약 {written}/{total} 작성',{written,total:keys.length})}</span></div><div class="memo-list">${SUMMARY_LABELS.map((label,i)=>summaryCard(p,label,i)).join('')}</div></div>`;
+  return `<div class="memo-tab summary-tab"><div class="memo-head"><h3>${tr('요약')} <span class="count" title="${tr('요약 {written}/{total} 작성',{written,total:keys.length})}">${written}/${keys.length}</span></h3><span class="memo-head-tools">${typeof insightSummaryButton==='function'?insightSummaryButton():''}${collectButton('collect-summary',tr('요약 모아 보기'))}</span></div><div class="memo-list">${SUMMARY_LABELS.map((label,i)=>summaryCard(p,label,i)).join('')}</div></div>`;
 }
 function summaryCard(p,label,i){
-  const key=`${p.id}-summary-${i}`,wide=`${aiButton(key,label)}<button type="button" class="row-more" data-summary-wide="${i}" title="${tr('넓게 편집')}" aria-label="${tr('{name} 넓게 편집',{name:label})}">${icon('expand')}</button>`;
-  if(openSummary===i)return `<article class="memo-card open summary-card" data-summary="${i}"><header class="memo-card-head"><strong>${label}</strong><span class="memo-actions"><button type="button" class="row-more" data-summary-fold title="${tr('접기 (Esc)')}" aria-label="${tr('{name} 접기',{name:label})}">${icon('memoFold')}</button>${wide}${memoWindowButton(key,label)}</span></header>${noteBox(key,`id="summary-${i}" placeholder="${tr('{name} — Markdown과 $수식$을 쓸 수 있습니다',{name:label})}"`,label,true)}</article>`;
+  const key=`${p.id}-summary-${i}`,ai=aiButton(key,label),wide=`<button type="button" class="row-more" data-summary-wide="${i}" title="${tr('넓게 편집')}" aria-label="${tr('{name} 넓게 편집',{name:label})}">${icon('expand')}</button>`;
+  if(openSummary===i)return `<article class="memo-card open summary-card" data-summary="${i}"><header class="memo-card-head"><strong>${label}</strong><span class="memo-actions"><button type="button" class="row-more" data-summary-fold title="${tr('접기 (Esc)')}" aria-label="${tr('{name} 접기',{name:label})}">${icon('memoFold')}</button>${ai}${wide}${memoWindowButton(key,label)}</span></header>${noteBox(key,`id="summary-${i}" placeholder="${tr('{name} — Markdown과 $수식$을 쓸 수 있습니다',{name:label})}"`,label,true)}</article>`;
+  // Folded, as a memo's card: AI under ⋯, then 넓게 편집 · 새 창.
   // The tag line an adopted AI summary starts with is not the glance.
   const glance=memoGlance(String(notes[key]||'').split('\n').filter(l=>!memoLabels().isAiHead(l)).join('\n'));
-  return `<article class="memo-card summary-card" data-summary="${i}" tabindex="0" role="button" aria-label="${tr('{name} 열기',{name:label})}"><header class="memo-card-head"><strong>${label}</strong><span class="memo-actions">${wide}</span></header><div class="memo-glance"><div class="memo-line md">${glance.line?renderNote(glance.line):`<p class="muted">${tr('비어 있음')}</p>`}</div></div></article>`;
+  return `<article class="memo-card summary-card" data-summary="${i}" tabindex="0" role="button" aria-label="${tr('{name} 열기',{name:label})}"><header class="memo-card-head"><strong>${label}</strong><span class="memo-actions">${cardUnder(ai)}${wide}${memoWindowButton(key,label)}</span></header><div class="memo-glance"><div class="memo-line md">${glance.line?renderNote(glance.line):`<p class="muted">${tr('비어 있음')}</p>`}</div></div></article>`;
 }
 function refreshSummary(){const tab=document.querySelector('.summary-tab'),p=selected();if(tab&&p){tab.outerHTML=summaryFields(p);syncLiveFields();}}
 document.addEventListener('click',event=>{
@@ -133,20 +150,43 @@ document.addEventListener('click',event=>{
 document.addEventListener('keydown',event=>{if(event.key!=='Escape'||dialog.open)return;const card=event.target.closest?.('.summary-card.open');if(!card)return;event.preventDefault();openSummary=null;refreshSummary();card.isConnected||document.querySelector(`.summary-card[data-summary="${card.dataset.summary}"]`)?.focus();});
 function refreshMemos(){const tab=document.querySelector('.memo-tab:not(.summary-tab):not(.annot-tab)'),p=selected();if(tab&&p)tab.outerHTML=memoTab(p);}
 // With no memo yet, a new memo is the first one (<id>-메모); otherwise a memo of its own.
-function newMemo(text='',title=''){const p=selected();if(!p)return null;const key=memoKeysOf(p.id).length?`${p.id}-메모-${Date.now().toString(36)}`:`${p.id}-메모`; // i18n:keep — stored memo keys
-notes[key]=text;if(title)notes[key+TITLE]=title;if(text)noteIndexed(key,text);if(title)noteIndexed(key+TITLE,title);openMemoKey=key;return key;}
+function newMemo(text='',title=''){const p=selected();if(!p)return null;const later=memoKeysOf(p.id).length>0,key=later?`${p.id}-메모-${Date.now().toString(36)}`:`${p.id}-메모`; // i18n:keep — stored memo keys
+notes[key]=text;if(!later)notes[key+MEMO_MADE]=String(Date.now());if(title)notes[key+TITLE]=title;if(text)noteIndexed(key,text);if(title)noteIndexed(key+TITLE,title);openMemoKey=key;return key;}
 Object.assign(actions,{
   'memo-new':runDesktop(async()=>{newMemo();state.tab='메모'; // i18n:keep — tab value
 refreshMemos();syncLiveFields();document.querySelector('.memo-card.open .memo-title')?.focus();await desktopNotes();}),
 });
 // Show a memo in the 메모 tab (from a pin, a notebook embed or an @mention). A memo of another paper
 // (in a project notebook) opens in its own window, so the reader and the notebook stay as they are.
+// A card brought to the top of its list's view, under whatever stays fixed over the list's top (the panel's tabs).
+function showCardTop(card){
+  if(!card)return;scrollWithin(card,{block:'start'});
+  let box=card.parentElement;while(box&&!(/(auto|scroll)/.test(getComputedStyle(box).overflowY)&&box.scrollHeight>box.clientHeight))box=box.parentElement;if(!box)return;
+  const r=card.getBoundingClientRect();let cover=document.elementFromPoint(r.left+Math.min(20,r.width/2),r.top+2);if(!cover||card.contains(cover)||!box.contains(cover))return;
+  while(cover.parentElement&&cover.parentElement!==box&&!cover.parentElement.contains(card))cover=cover.parentElement;
+  box.scrollTop-=cover.getBoundingClientRect().bottom-r.top+8;
+}
+// An opened card keeps its head line in view: opening puts the cursor at the text's end, and a long text would take the
+// view down into the middle of the card. When the whole card does not fit the view, or its head is out of it, the card
+// is shown from its top; a card that fits is only brought into view. now: at once; otherwise after the cursor is placed.
+// at: where the card's top was on screen before it opened (a card pressed open) — the head stays at that very place.
+function keepCardHead(card,now=false,at=null){
+  if(!card)return;
+  const fit=()=>{if(!card.isConnected)return;let box=card.parentElement;while(box&&!(/(auto|scroll)/.test(getComputedStyle(box).overflowY)&&box.scrollHeight>box.clientHeight))box=box.parentElement;
+    if(!box){card.scrollIntoView({block:'nearest'});return;}
+    if(at!==null)box.scrollTop+=card.getBoundingClientRect().top-at;
+    const r=card.getBoundingClientRect(),b=box.getBoundingClientRect(),top=document.elementFromPoint(r.left+Math.min(20,r.width/2),r.top+2);
+    if(r.top>=b.top&&(at!==null?r.top<b.bottom-40:r.bottom<=b.bottom)&&top&&card.contains(top))return;
+    showCardTop(card);};
+  if(now)fit();else requestAnimationFrame(()=>requestAnimationFrame(fit));
+}
+// The card opens with its head line kept in view: a card taller than the list's view is shown from its top (keepCardHead).
 function openMemo(key){
   if(notes[key]===undefined){toast(tr('메모를 찾을 수 없습니다. 지워졌을 수 있습니다.'));return;}
   const paperId=Number(key.split('-')[0]);
   if(paperId!==state.selected){openMemoWindow(key);return;}
   openMemoKey=key;showPanelTab('메모'); // i18n:keep — tab value
-setTimeout(()=>{const card=document.querySelector(`.memo-card[data-memo="${CSS.escape(key)}"]`);card?.scrollIntoView({block:'nearest'});card?.classList.add('flash');setTimeout(()=>card?.classList.remove('flash'),1600);},50);
+setTimeout(()=>{const card=document.querySelector(`.memo-card[data-memo="${CSS.escape(key)}"]`);keepCardHead(card,true);card?.classList.add('flash');setTimeout(()=>card?.classList.remove('flash'),1600);},50);
 }
 // A memo's text set from outside its editors (the memo window, AI): every open editor of it shows
 // the new text, and it is indexed and saved as typing is.
@@ -190,7 +230,7 @@ async function editorAiOpen(ed,selection){
   const groups=await readyModelGroups({onRefresh:()=>editorAiModels(ed)});if(!groups||!ed.root.isConnected||ed.ai)return;
   const {root}=ed,target=aiTargetOf(ed),written=Boolean(target.text().trim()),panel=root.querySelector('.note-ai');
   ed.ai={mode:'ask',selection,sending:null,text:null,images:[]};panel.hidden=false;root.querySelector('[data-editor-ai]')?.setAttribute('aria-expanded','true');root.querySelector('[data-editor-ai]')?.classList.add('active');
-  panel.innerHTML=`<div class="note-ai-model-fields" hidden>${modelField('editor-ai-model',groups,preferredChoice(groups))}</div><div class="note-ai-head"><div class="segmented memo-ai-mode" role="radiogroup" aria-label="${tr('AI 작업')}"><button type="button" role="radio" data-memo-ai-mode="ask">${tr('질문하기')}</button>${target.edit?`<button type="button" role="radio" data-memo-ai-mode="edit" ${written?'':`disabled title="${tr('고칠 내용이 아직 없습니다')}"`}>${target.editLabel}</button>`:''}</div><p class="small muted memo-ai-hint"></p><button type="button" class="row-more" data-editor-ai-close title="${tr('AI 닫기')}" aria-label="${tr('AI 닫기')}">×</button></div><div class="note-ai-composer"><div class="memo-ai-image-list"></div><textarea id="editor-ai-instruction" rows="2" aria-label="${tr('질문')}"></textarea><div class="note-ai-composer-bar"><button type="button" class="composer-icon" data-editor-ai-image-add title="${tr('그림 첨부 (질문 칸에 붙여 넣어도 됩니다)')}" aria-label="${tr('그림 첨부')}">${icon('plus')}</button><input type="file" id="editor-ai-images" accept="image/*" multiple hidden><button type="button" class="composer-icon composer-send" data-editor-ai-send title="${tr('보내기 (Enter · 줄바꿈은 Shift+Enter)')}" aria-label="${tr('보내기')}">${icon('composerSend')}</button></div></div><div class="note-ai-under"><div class="memo-ai-presets"></div><button type="button" class="note-ai-chip" data-editor-ai-chip aria-haspopup="menu" aria-expanded="false"><span class="note-ai-chip-model"></span><span class="note-ai-chip-connection"></span>${icon('chipDown')}</button></div>${selection?`<label class="memo-ai-check"><input type="checkbox" id="editor-ai-selection" checked> ${tr('원문에서 선택한 부분도 보내기')}${selection.page?` (${tr('{n}쪽',{n:selection.page})})`:''}</label><blockquote class="memo-ai-quote small">${esc(selection.text.slice(0,300))}${selection.text.length>300?'…':''}</blockquote>`:''}<div class="note-ai-result" aria-live="polite"></div>`;
+  panel.innerHTML=`<div class="note-ai-model-fields" hidden>${modelField('editor-ai-model',groups,aiPreferredChoice(groups))}</div><div class="note-ai-head"><div class="segmented memo-ai-mode" role="radiogroup" aria-label="${tr('AI 작업')}"><button type="button" role="radio" data-memo-ai-mode="ask">${tr('질문하기')}</button>${target.edit?`<button type="button" role="radio" data-memo-ai-mode="edit" ${written?'':`disabled title="${tr('고칠 내용이 아직 없습니다')}"`}>${target.editLabel}</button>`:''}</div><p class="small muted memo-ai-hint"></p><button type="button" class="row-more" data-editor-ai-close title="${tr('AI 닫기')}" aria-label="${tr('AI 닫기')}">×</button></div><div class="note-ai-composer"><div class="memo-ai-image-list"></div><textarea id="editor-ai-instruction" rows="2" aria-label="${tr('질문')}"></textarea><div class="note-ai-composer-bar"><button type="button" class="composer-icon" data-editor-ai-image-add title="${tr('그림 첨부 (질문 칸에 붙여 넣어도 됩니다)')}" aria-label="${tr('그림 첨부')}">${icon('plus')}</button><input type="file" id="editor-ai-images" accept="image/*" multiple hidden><button type="button" class="composer-icon composer-send" data-editor-ai-send title="${tr('보내기 (Enter · 줄바꿈은 Shift+Enter)')}" aria-label="${tr('보내기')}">${icon('composerSend')}</button></div></div><div class="note-ai-under"><div class="memo-ai-presets"></div><button type="button" class="note-ai-chip" data-editor-ai-chip aria-haspopup="menu" aria-expanded="false"><span class="note-ai-chip-model"></span><span class="note-ai-chip-connection"></span>${icon('chipDown')}</button></div>${selection?`<label class="memo-ai-check"><input type="checkbox" id="editor-ai-selection" checked> ${tr('원문에서 선택한 부분도 보내기')}${selection.page?` (${tr('{n}쪽',{n:selection.page})})`:''}</label><blockquote class="memo-ai-quote small">${esc(selection.text.slice(0,300))}${selection.text.length>300?'…':''}</blockquote>`:''}<div class="note-ai-result" aria-live="polite"></div>`;
   editorAiMode(ed,'ask');
 }
 function editorAiMode(ed,mode){
@@ -199,7 +239,7 @@ function editorAiMode(ed,mode){
   root.querySelectorAll('[data-memo-ai-mode]').forEach(b=>{const on=b.dataset.memoAiMode===mode;b.classList.toggle('active',on);b.setAttribute('aria-checked',String(on));});
   const content=length&&tr('{what} 내용({chars}자)',{what,n:length,chars:length.toLocaleString(appI18n.uiLocale())}),picked=ai.selection&&tr('선택한 원문'),context=content&&picked?tr('{a}과 {b}',{a:content,b:picked}):content||picked||'';
   root.querySelector('.memo-ai-hint').textContent=mode==='ask'?(context?tr('답을 {what} 끝에 추가합니다. 보내는 것: {context}, 열린 논문에서 질문에 맞는 문단. 논문에 없는 내용은 그 분야의 일반 지식으로 답하고 어디서 온 내용인지 밝힙니다.',{what,context}):tr('답을 {what} 끝에 추가합니다. 열린 논문에서 질문에 맞는 문단을 찾아 함께 보냅니다. 논문에 없는 내용은 그 분야의 일반 지식으로 답하고 어디서 온 내용인지 밝힙니다.',{what})):tr('{what} 전체({chars}자)를 요청대로 다시 씁니다. 결과를 보고 바꿀 때만 바뀝니다.',{what,n:length,chars:length.toLocaleString(appI18n.uiLocale())});
-  const area=root.querySelector('#editor-ai-instruction');area.placeholder=mode==='ask'?tr('질문 — 예: 이 개념을 쉽게 설명해 줘'):tr('요청 — 예: 핵심만 세 줄로 정리, 영어로 번역');area.setAttribute('aria-label',mode==='ask'?tr('질문'):tr('요청'));
+  const area=root.querySelector('#editor-ai-instruction');fitQuestion(area);area.placeholder=mode==='ask'?tr('질문 — 예: 이 개념을 쉽게 설명해 줘'):tr('요청 — 예: 핵심만 세 줄로 정리, 영어로 번역');area.setAttribute('aria-label',mode==='ask'?tr('질문'):tr('요청'));
   root.querySelector('.memo-ai-presets').innerHTML=[...(mode==='ask'&&ai.selection?[tr('선택한 부분을 설명해 줘')]:[]),...MEMO_AI_PRESETS[mode]].map(t=>`<button type="button" class="secondary small" data-memo-ai-preset="${t}">${t}</button>`).join('');
   const attach=root.querySelector('[data-editor-ai-image-add]');if(attach)attach.hidden=mode!=='ask';const list=root.querySelector('.memo-ai-image-list');if(list)list.hidden=mode!=='ask';
   editorAiNotice(ed);area.focus();
@@ -250,12 +290,12 @@ function editorAiPick(ed,connection,model){
 // The model lists of the panel, in its own document (a memo window has no app handlers).
 function editorAiModels(ed){
   const select=ed.root.querySelector('#editor-ai-model');if(!select)return;editorAiMenuClose(ed);const chosen=editorAiChoice(ed),group=modelGroupsShown.find(g=>g.id==='gpt-web');if(group)group.models=gptModels;
-  const kept=chosen&&modelGroupsShown.some(g=>g.id===chosen.connection&&g.models.some(m=>m.id===chosen.model)),next=kept?chosen:preferredChoice(modelGroupsShown);
-  const connection=ed.root.querySelector('#editor-ai-model-connection');if(connection)connection.innerHTML=connectionOptions(modelGroupsShown,next);select.innerHTML=modelOptions(modelGroupsShown,next);editorAiNotice(ed);
+  const kept=chosen&&modelGroupsShown.some(g=>g.id===chosen.connection&&g.models.some(m=>m.id===chosen.model)),next=kept?chosen:aiPreferredChoice(modelGroupsShown);
+  const connection=ed.root.querySelector('#editor-ai-model-connection');if(connection)connection.innerHTML=connectionOptions(modelGroupsShown,next);select.innerHTML=modelOptions(modelGroupsShown,next,'ai');editorAiNotice(ed);
 }
 function editorAiChange(ed,event){
   if(!ed.ai)return;const connection=event.target.closest?.('#editor-ai-model-connection');
-  if(connection){const models=ed.root.querySelector('#editor-ai-model');if(models)models.innerHTML=modelOptions(modelGroupsShown,{connection:connection.value});}
+  if(connection){const models=ed.root.querySelector('#editor-ai-model');if(models)models.innerHTML=modelOptions(modelGroupsShown,{connection:connection.value},'ai');}
   if(connection||event.target.closest?.('#editor-ai-model'))editorAiNotice(ed);
   if(event.target.id==='editor-ai-images'){const files=[...event.target.files];event.target.value='';runDesktop(()=>editorAiAddImages(ed,files))();}
 }
@@ -281,7 +321,7 @@ async function editorAiSend(ed){
   if(!instruction){toast(ai.mode==='ask'?tr('AI에게 물을 내용을 입력하세요.'):tr('AI에게 요청할 내용을 입력하세요.'));return;}
   const target=aiTargetOf(ed);if(ai.mode==='edit'&&!target.text().trim()){toast(tr('고칠 내용이 아직 없습니다.'));return;}
   const selection=ai.mode==='ask'&&ai.selection&&root.querySelector('#editor-ai-selection')?.checked?ai.selection:null,images=ai.mode==='ask'?ai.images.slice():[],mode=ai.mode,memo=target.text(),token={};
-  rememberChoice(choice);ai.sending=token;ai.text=null;const out=root.querySelector('.note-ai-result'),send=root.querySelector('[data-editor-ai-send]');send.disabled=true;
+  rememberChoice(choice,'ai');ai.sending=token;ai.text=null;const out=root.querySelector('.note-ai-result'),send=root.querySelector('[data-editor-ai-send]');send.disabled=true;
   out.innerHTML=`<p class="small" role="status">${tr('요청 중…')} <button type="button" class="secondary small" data-editor-ai-cancel>${tr('취소')}</button></p>`;
   // A quick question sent as written is in the screen language; it is answered in the AI answer language when that differs.
   const quick=mode==='ask'&&[tr('선택한 부분을 설명해 줘'),...MEMO_AI_PRESETS.ask].includes(instruction)&&aiLanguageNow!==appI18n.uiLanguage();
@@ -341,9 +381,9 @@ document.addEventListener('click',event=>{const b=event.target.closest('[data-me
 // Deleting the first memo empties it (its key stays for the features that write there).
 function deleteMemo(key){
   const first=!key.includes('-메모-'), // i18n:keep — stored memo keys
-before={text:notes[key],title:notes[key+TITLE],place:notes[key+FIGURE_PLACE],pin:notes[key+MEMO_PIN]};
-  if(first)notes[key]='';else delete notes[key];delete notes[key+TITLE];delete notes[key+FIGURE_PLACE];delete notes[key+MEMO_PIN];noteIndexed(key,notes[key]);noteIndexed(key+TITLE,undefined);if(openMemoKey===key)openMemoKey=null;refreshMemos();inkRefreshAnnotationMarks();runDesktop(desktopNotes)();
-  undoToast(tr('메모를 삭제했습니다.'),()=>{if(before.text!==undefined)notes[key]=before.text;if(before.title!==undefined)notes[key+TITLE]=before.title;if(before.place!==undefined)notes[key+FIGURE_PLACE]=before.place;if(before.pin!==undefined)notes[key+MEMO_PIN]=before.pin;noteIndexed(key,notes[key]);noteIndexed(key+TITLE,notes[key+TITLE]);openMemoKey=key;refreshMemos();inkRefreshAnnotationMarks();runDesktop(desktopNotes)();});
+before={text:notes[key],title:notes[key+TITLE],place:notes[key+FIGURE_PLACE],pin:notes[key+MEMO_PIN],made:notes[key+MEMO_MADE]};
+  if(first)notes[key]='';else delete notes[key];delete notes[key+TITLE];delete notes[key+FIGURE_PLACE];delete notes[key+MEMO_PIN];delete notes[key+MEMO_MADE];noteIndexed(key,notes[key]);noteIndexed(key+TITLE,undefined);if(openMemoKey===key)openMemoKey=null;refreshMemos();inkRefreshAnnotationMarks();runDesktop(desktopNotes)();
+  undoToast(tr('메모를 삭제했습니다.'),()=>{if(before.text!==undefined)notes[key]=before.text;if(before.title!==undefined)notes[key+TITLE]=before.title;if(before.place!==undefined)notes[key+FIGURE_PLACE]=before.place;if(before.pin!==undefined)notes[key+MEMO_PIN]=before.pin;if(before.made!==undefined)notes[key+MEMO_MADE]=before.made;noteIndexed(key,notes[key]);noteIndexed(key+TITLE,notes[key+TITLE]);openMemoKey=key;refreshMemos();inkRefreshAnnotationMarks();runDesktop(desktopNotes)();});
 }
 document.addEventListener('click',event=>{
   const wide=event.target.closest('[data-memo-wide]');if(wide){event.stopPropagation();const key=wide.dataset.memoWide;openMemoKey=key;openNoteEditor(key,memoTitle(key,memoKeysOf(state.selected).indexOf(key)),true);return;}
@@ -351,7 +391,7 @@ document.addEventListener('click',event=>{
   // The fold button, or a click on the open memo's edge or header gap, folds it again.
   const fold=event.target.closest('[data-memo-fold]'),open=event.target.closest('.memo-card.open[data-memo]');
   if(fold||open&&(event.target===open||event.target.classList.contains('memo-card-head'))){event.stopPropagation();openMemoKey=null;refreshMemos();return;}
-  const card=event.target.closest('.memo-card[data-memo]:not(.open)');if(card&&!event.target.closest('a,input,button')){openMemoKey=card.dataset.memo;refreshMemos();syncLiveFields();focusNote();}
+  const card=event.target.closest('.memo-card[data-memo]:not(.open)');if(card&&!event.target.closest('a,input,button')){const at=card.getBoundingClientRect().top;openMemoKey=card.dataset.memo;refreshMemos();syncLiveFields();focusNote();keepCardHead(document.querySelector('.memo-card.open[data-memo]'),false,at);}
 });
 // A new title shows in the card list right away (the input itself keeps its focus).
 document.addEventListener('input',event=>{if(!event.target.matches?.('.memo-title[data-note]'))return;const key=event.target.dataset.note.slice(0,-TITLE.length),heading=document.querySelector('.note-editor-dialog .dialog-head h2');if(heading&&noteEditor?.key===key&&!heading.querySelector('input'))heading.textContent=noteLabel(key);});
@@ -378,6 +418,45 @@ const MD_TOOLS=[
   null,['code',tr('코드'),'M8 8l-4 4 4 4 M16 8l4 4-4 4'],['link',tr('링크 (Ctrl+K)'),'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1'],
   ['math',tr('수식 $…$ (Ctrl+Shift+M)'),'M5 19l4-14 4 14 M6.5 13h5 M15 9l5 6 M20 9l-5 6'],['mathBlock',tr('수식 블록 $$'),'M4 6h16 M4 18h16 M8 9l3 3-3 3 M13 15h3'],['table',tr('표'),'M3 5h18v14H3z M3 10h18 M3 15h18 M9 5v14 M15 5v14'],['rule',tr('구분선'),'M4 12h16'],
 ];
+// An AI question box (the AI tab's, the large view's, an editor's AI panel, a conversation window): its lower right
+// corner drags it taller or shorter, and the height chosen is kept for every question box (app-ai-question-height).
+// A box that grows with what is typed (grow) is as tall as its text, up to ten lines, and never shorter than that height.
+const QUESTION_HEIGHT='app-ai-question-height';
+function questionHeight(){try{const n=Number(localStorage.getItem(QUESTION_HEIGHT));return n>=36&&n<=2000?n:0;}catch{return 0;}}
+// The height fitQuestion gave is kept (fitHeight); any other height the box then has was dragged by its corner (a drag
+// sends the page no pointer events). It is looked at when the box changes size, before it is fitted again, and before
+// its panel is drawn again (a box about to be replaced).
+function questionDragged(area){if(!area||!area.fitHeight&&!area.style.height)return;const now=area.offsetHeight;if(!now||Math.abs(now-(area.fitHeight||0))<3)return;area.fitHeight=now;try{localStorage.setItem(QUESTION_HEIGHT,String(now));}catch{}}
+// The question box is made taller or shorter by its composer's bottom line: the pointer over that line turns into the
+// up-down arrow (and the line blue), and a drag there sets the box's height (the textarea has no corner grip). The
+// height is kept as the corner's was (questionDragged). Each document that shows a composer hears it once: the app's,
+// and a window's when its box is fitted.
+const composerEdged=new WeakSet(),COMPOSER_EDGE=7;
+function composerEdge(doc){
+  if(!doc||composerEdged.has(doc))return;composerEdged.add(doc);
+  const view=doc.defaultView;let drag=null;
+  const at=event=>{const box=event.target.closest?.('.note-ai-composer');if(!box||event.target.closest('button,a,input,select,.note-ai-chip'))return null;
+    const area=box.querySelector('textarea');if(!area||area.disabled||view.getComputedStyle(area).resize!=='none'||view.getComputedStyle(box).flexGrow==='1')return null; // a box that fills its window has no height of its own
+    return event.clientY>=box.getBoundingClientRect().bottom-COMPOSER_EDGE?{box,area}:null;};
+  doc.addEventListener('pointermove',event=>{
+    if(drag){const cap=view.innerHeight*.7,h=Math.max(36,Math.min(cap,drag.from+event.clientY-drag.y));drag.area.style.height=h+'px';drag.area.style.maxHeight='none';event.preventDefault();return;}
+    const hit=at(event);doc.querySelectorAll('.note-ai-composer.edge-resize').forEach(b=>{if(b!==hit?.box)b.classList.remove('edge-resize');});hit?.box.classList.add('edge-resize');
+  });
+  doc.addEventListener('pointerdown',event=>{if(event.button!==0)return;const hit=at(event);if(!hit)return;event.preventDefault();drag={...hit,y:event.clientY,from:hit.area.offsetHeight};hit.box.classList.add('edge-resizing');doc.body.classList.add('composer-resizing');},true);
+  const end=()=>{if(!drag)return;const {box,area}=drag;drag=null;box.classList.remove('edge-resizing');doc.body.classList.remove('composer-resizing');area.style.maxHeight='';
+    if(area.fitHeight){area.fitHeight=0;area.fitHeight=area.offsetHeight;try{localStorage.setItem(QUESTION_HEIGHT,String(area.offsetHeight));}catch{}}};
+  doc.addEventListener('pointerup',end,true);doc.addEventListener('pointercancel',end,true);
+  doc.addEventListener('pointerleave',()=>doc.querySelectorAll('.note-ai-composer.edge-resize').forEach(b=>b.classList.remove('edge-resize')));
+}
+composerEdge(document);
+function fitQuestion(area,grow=false){
+  if(!area)return;questionDragged(area);
+  const own=questionHeight();
+  if(grow){area.style.height='auto';const cap=(parseFloat(getComputedStyle(area).lineHeight)||20)*10;area.style.height=Math.max(own,Math.min(area.scrollHeight,cap))+'px';}else if(own)area.style.height=own+'px';
+  area.fitHeight=area.offsetHeight;
+  composerEdge(area.ownerDocument);
+  if(area.dataset.sizeKept||typeof ResizeObserver!=='function')return;area.dataset.sizeKept='1';new ResizeObserver(()=>{if(area.fitHeight)questionDragged(area);else area.fitHeight=area.offsetHeight;}).observe(area);
+}
 const NOTE_VIEWS=[['live',tr('라이브')],['edit',tr('편집')],['split',tr('나란히')],['preview',tr('미리보기')]];
 const mathHtml=(tex,display)=>{try{return katex.renderToString(tex,{displayMode:display,throwOnError:false,trust:false,strict:'ignore',maxSize:50,maxExpand:500});}catch{return esc(tex);}};
 // A wide editor of a memo or 요약 section: in the app's dialog, or in a memo window (a document of its
@@ -697,19 +776,20 @@ function annotationCard(a,stale){
   // One icon: the kind (그림 설명 · AI 선택 설명 · 주석), which is also the way to its page.
   const page=`<button type="button" class="memo-source annot-page" data-annotation-page="${annotPage(a)}" title="${tr('{kind} · {page}쪽으로 이동',{kind:esc(kind),page:annotPage(a)})}" aria-label="${tr('{kind}, {page}쪽으로 이동',{kind:esc(kind),page:annotPage(a)})}">${glyph||icon('annotate')}</button>`;
   const trash=`<button type="button" class="row-more" data-delete-annotation="${esc(a.id)}" title="${tr('삭제')}" aria-label="${tr('{name} 삭제',{name:esc(title)})}">${icon('trash')}</button>`,wide=`<button type="button" class="row-more" data-edit-annotation="${esc(a.id)}" title="${tr('넓게 편집')}" aria-label="${tr('{name} 넓게 편집',{name:esc(title)})}">${icon('expand')}</button>`,ai=`<button type="button" class="row-more memo-ai-button" data-annot-ai="${esc(a.id)}" title="${tr('AI에게 묻기 · 고치기')}" aria-label="${tr('{name} AI에게 묻기 또는 고치기',{name:esc(title)})}">${icon('memoAi')}</button>`;
+  const win=`<button type="button" class="row-more" data-annot-window="${esc(a.id)}" title="${tr('새 창에서 보기')}" aria-label="${tr('{label} 새 창에서 보기',{label:esc(title)})}">${icon('newWindow')}</button>`;
   const warn=stale?`<span class="pill amber" title="${tr('주석을 단 뒤 원문 파일이 바뀌었습니다')}">${tr('위치 확인 필요')}</span>`:'';
   const made=a.createdAt?new Date(a.createdAt):null,date=made?`<small class="muted" title="${esc(made.toLocaleString(appI18n.uiLocale()))}${a.model?' · '+esc(a.model):''}">${made.toLocaleDateString(appI18n.uiLocale())}</small>`:'';
   const quote=a.quote?`<blockquote class="annot-quote">${esc(a.quote)}</blockquote>`:'';
-  if(open)return `<article class="memo-card annot annotation open" data-annotation-card="${esc(a.id)}"><header class="memo-card-head">${page}<input class="memo-title annot-title" data-annot-title="${esc(a.id)}" value="${esc(ownAnnotationTitle(a))}" placeholder="${tr('{name} — 제목',{name:esc(title)})}" maxlength="200" aria-label="${tr('주석 제목')}">${warn}<span class="memo-actions"><button type="button" class="row-more" data-annot-fold title="${tr('접기 (Esc)')}" aria-label="${tr('{name} 접기',{name:esc(title)})}">${icon('memoFold')}</button>${ai}${wide}<button type="button" class="row-more" data-annot-window="${esc(a.id)}" title="${tr('새 창에서 보기')}" aria-label="${tr('{label} 새 창에서 보기',{label:esc(title)})}">${icon('newWindow')}</button>${trash}</span></header>${quote}<div class="note-box resize-only" data-kn-part="note"><textarea data-annot-body="${esc(a.id)}" placeholder="${tr('본문 — Markdown과 $수식$을 쓸 수 있습니다')}" aria-label="${esc(title)}">${esc(a.body)}</textarea></div><p class="small muted annot-status" role="status" aria-live="polite"></p></article>`;
+  if(open)return `<article class="memo-card annot annotation open" data-annotation-card="${esc(a.id)}"><header class="memo-card-head">${page}<input class="memo-title annot-title" data-annot-title="${esc(a.id)}" value="${esc(ownAnnotationTitle(a))}" placeholder="${tr('{name} — 제목',{name:esc(title)})}" maxlength="200" aria-label="${tr('주석 제목')}">${warn}<span class="memo-actions"><button type="button" class="row-more" data-annot-fold title="${tr('접기 (Esc)')}" aria-label="${tr('{name} 접기',{name:esc(title)})}">${icon('memoFold')}</button>${ai}${wide}${win}${trash}</span></header>${quote}<div class="note-box resize-only" data-kn-part="note"><textarea data-annot-body="${esc(a.id)}" placeholder="${tr('본문 — Markdown과 $수식$을 쓸 수 있습니다')}" aria-label="${esc(title)}">${esc(a.body)}</textarea></div><p class="small muted annot-status" role="status" aria-live="polite"></p></article>`;
   const glance=memoGlance(a.body),line=glance.line?renderNote(glance.line):'';
-  return `<article class="memo-card annot annotation" data-annotation-card="${esc(a.id)}" tabindex="0" role="button" aria-label="${tr('{name} 열기',{name:esc(title)})}"${a.quote?` title="“${esc(a.quote.slice(0,300))}”"`:''}><header class="memo-card-head">${page}<strong class="${ownAnnotationTitle(a)?'':'untitled'}">${esc(title)}</strong>${warn}${date}<span class="memo-actions">${ai}${wide}${trash}</span></header><div class="memo-glance">${glance.image?`<img class="memo-thumb" src="${esc(noteImageUrl(glance.image))}" alt="" loading="lazy">`:''}<div class="memo-line md">${line||`<p class="muted">${glance.image?tr('그림'):tr('비어 있음')}</p>`}</div></div></article>`;
+  return `<article class="memo-card annot annotation" data-annotation-card="${esc(a.id)}" tabindex="0" role="button" aria-label="${tr('{name} 열기',{name:esc(title)})}"${a.quote?` title="“${esc(a.quote.slice(0,300))}”"`:''}><header class="memo-card-head">${page}<strong class="${ownAnnotationTitle(a)?'':'untitled'}">${esc(title)}</strong>${warn}${date}<span class="memo-actions">${cardUnder(ai)}${wide}${win}${trash}</span></header><div class="memo-glance">${glance.image?`<img class="memo-thumb" src="${esc(noteImageUrl(glance.image))}" alt="" loading="lazy">`:''}<div class="memo-line md">${line||`<p class="muted">${glance.image?tr('그림'):tr('비어 있음')}</p>`}</div></div></article>`;
 }
 annotationsPanel=function(paper){
   const attachment=activeAttachment(paper),hash=annotationHashes.get(targetKey());
   const list=itemAnnotations.filter(a=>a.paperId===paper.id&&a.attachmentId===attachment?.id).sort((a,b)=>a.page-b.page||String(a.createdAt).localeCompare(String(b.createdAt)));
   if(openAnnotationId&&!list.some(a=>a.id===openAnnotationId))openAnnotationId=null;
   const counts=['figure','explain'].map(k=>[k,list.filter(a=>a.kind===k).length]).filter(([,n])=>n).map(([k,n])=>`${ANNOT_KINDS[k][0]} ${n}`).join(' · ');
-  return `<div class="memo-tab annot-tab"><div class="memo-head"><span class="small muted" title="${tr('본문의 자리에 연결된 기록: 주석, 그림 설명, AI 선택 설명')}">${tr('주석 {n}개',{n:list.length})}${counts?` <span class="annot-counts">(${counts})</span>`:''}</span><span class="annot-tools">${markToggle('toggle-figure-boxes',tr('그림 영역 상자 표시'),'figure','figureBoxes')}${markToggle('toggle-annotation-underlines',tr('주석 밑줄 표시'),'annotate','annotationUnderlines')}<button class="secondary small" data-action="collect-annotations" title="${tr('이 자료의 주석을 메모 하나에 모읍니다')}">${tr('모아 보기')}</button></span></div><div class="memo-list">${list.length?list.map(a=>annotationCard(a,hash&&hash!==a.sourceHash)).join(''):`<p class="small muted">${tr('주석이 없습니다. 원문에서 글을 골라 <strong>주석 추가</strong>를 누르거나, 그림 설명·AI 선택 설명을 하면 여기에 남습니다.')}</p>`}</div></div>`;
+  return `<div class="memo-tab annot-tab"><div class="memo-head"><h3 title="${tr('본문의 자리에 연결된 기록: 주석, 그림 설명, AI 선택 설명')}">${tr('주석')} <span class="count">${list.length}${counts?` <span class="annot-counts">(${counts})</span>`:''}</span></h3><span class="annot-tools">${markToggle('toggle-figure-boxes',tr('그림 영역 상자 표시'),'figure','figureBoxes')}${markToggle('toggle-annotation-underlines',tr('주석 밑줄 표시'),'annotate','annotationUnderlines')}${collectButton('collect-annotations',tr('주석 모아 보기'))}</span></div><div class="memo-list">${list.length?list.map(a=>annotationCard(a,hash&&hash!==a.sourceHash)).join(''):`<p class="small muted">${tr('주석이 없습니다. 원문에서 글을 골라 <strong>주석 추가</strong>를 누르거나, 그림 설명·AI 선택 설명을 하면 여기에 남습니다.')}</p>`}</div></div>`;
 };
 function refreshAnnotations(){const tab=document.querySelector('.annot-tab'),p=selected();if(tab&&p)tab.outerHTML=annotationsPanel(p);}
 function annotationStatus(id,text){const node=document.querySelector(`[data-annotation-card="${CSS.escape(id)}"] .annot-status`);if(node)node.textContent=text;}
@@ -733,9 +813,10 @@ document.addEventListener('input',event=>{
 });
 document.addEventListener('focusout',event=>{const field=event.target.closest?.('[data-annotation-card]');if(field&&annotationSaves.has(field.dataset.annotationCard)&&!field.contains(event.relatedTarget))flushAnnotation(field.dataset.annotationCard).catch(()=>{});});
 function openAnnotation(id){
+  const was=id&&document.querySelector(`[data-annotation-card="${CSS.escape(id)}"]`),at=was?was.getBoundingClientRect().top:null;
   if(openAnnotationId&&openAnnotationId!==id)flushAnnotation(openAnnotationId).catch(()=>{});
   openAnnotationId=id;refreshAnnotations();
-  if(id)requestAnimationFrame(()=>{const card=document.querySelector(`[data-annotation-card="${CSS.escape(id)}"]`);card?.scrollIntoView({block:'nearest'});syncLiveFields();const area=card?.querySelector('[data-annot-body]');const editor=area&&fieldEditorOf(area);if(editor)editor.focusEnd();else area?.focus();});
+  if(id)requestAnimationFrame(()=>{const card=document.querySelector(`[data-annotation-card="${CSS.escape(id)}"]`);syncLiveFields();const area=card?.querySelector('[data-annot-body]');const editor=area&&fieldEditorOf(area);if(editor)editor.focusEnd();else area?.focus();keepCardHead(card,false,at);});
 }
 document.addEventListener('click',event=>{
   if(event.target.closest('[data-annot-fold]')){event.stopPropagation();openAnnotation(null);return;}
@@ -828,5 +909,89 @@ document.addEventListener('click',event=>{
 // Another way into an annotation (a pin on the page, a new 그림 설명) opens its card in the 주석 tab.
 // {focus:true} (a 그림 설명 just saved): the cursor at its end, ready to type (under its picture, not on it).
 globalThis.appShowAnnotation=(id,{focus=false}={})=>{openAnnotationId=id;showPanelTab('주석'); // i18n:keep — tab value
-requestAnimationFrame(()=>{const card=document.querySelector(`[data-annotation-card="${CSS.escape(id)}"]`);card?.scrollIntoView({block:'nearest'});card?.classList.add('flash');setTimeout(()=>card?.classList.remove('flash'),1600);
+requestAnimationFrame(()=>{const card=document.querySelector(`[data-annotation-card="${CSS.escape(id)}"]`);if(focus)card?.scrollIntoView({block:'nearest'});else keepCardHead(card,true);card?.classList.add('flash');setTimeout(()=>card?.classList.remove('flash'),1600);
   if(focus){syncLiveFields();const area=card?.querySelector('[data-annot-body]');fieldEditorOf(area)?.focusEnd();}});};
+// A card's tools (a memo's, an annotation's, an AI result's: .memo-actions) in a panel too narrow for them: the ones
+// that do not fit, from the last, go under a ⋯ button at the row's end, each with its name beside its icon. Fits when
+// the head line does not overflow and a folded card's title keeps some width. Laid out again when the panel is drawn or resized.
+paths.cardMore='M6 12h.01 M12 12h.01 M18 12h.01';
+const CARD_TITLE_MIN=32; // a folded card's title gives way to its tools without end; an open card's title box has a least width of its own (notes.css) and overflows the line
+// Which card's list the person has open, by the card (its memo, annotation or AI result), not by the element: a panel
+// drawn again makes new cards, and the new card's list opens as the old one's was.
+let cardOpenKey=null;
+const cardKeyOf=actions=>{const c=actions.closest('[data-memo],[data-annotation-card],[data-insight],[data-summary]');return c?(c.dataset.memo||c.dataset.annotationCard||c.dataset.insight||'summary-'+c.dataset.summary):null;};
+function cardListPlace(more,panel){const b=more.getBoundingClientRect(),w=panel.offsetWidth,h=panel.offsetHeight;panel.style.left=Math.max(8,Math.min(innerWidth-w-8,b.right-w))+'px';panel.style.top=(b.bottom+4+h>innerHeight-8?Math.max(8,b.top-4-h):b.bottom+4)+'px';}
+// Which tool gives way first as the line gets narrower: AI, 핀, 휴지통, 새 창, 접기 — 넓게 편집(넓게 보기) is the last one left.
+const cardRank=item=>item.matches('.memo-ai-button')?0:item.matches('[data-memo-pin]')?1:item.matches('[data-memo-window],[data-annot-window],[data-insight-window]')?3:item.matches('[data-memo-fold],[data-annot-fold],[data-insight-fold]')?4:item.matches('[data-memo-wide],[data-edit-annotation],[data-insight-wide],[data-summary-wide]')?5:2;
+function cardActionsLayout(actions){
+  const head=actions.closest('.memo-card-head,.annotation-head');if(!head||!head.clientWidth)return;
+  let more=actions.querySelector(':scope>.card-more'),panel=actions.querySelector(':scope>.card-overflow');
+  const title=head.querySelector(':scope>strong'),tight=()=>head.scrollWidth>head.clientWidth+1||title&&title.getBoundingClientRect().width<CARD_TITLE_MIN;
+  // Everything back in the row first, in the order it was written; ⋯ and its list are there only while something is under them.
+  const wasOpen=Boolean(panel&&!panel.hidden)||cardOpenKey!==null&&cardOpenKey===cardKeyOf(actions); // an open list stays open through a new layout, while it holds something
+  const items=[...actions.children,...(panel?panel.children:[])].filter(c=>c!==more&&c!==panel);
+  items.forEach((item,i)=>{if(item.dataset.cardOrder===undefined)item.dataset.cardOrder=i;});
+  items.sort((x,y)=>x.dataset.cardOrder-y.dataset.cardOrder);
+  for(const item of items){item.querySelector(':scope>.card-overflow-label')?.remove();actions.append(item);}
+  more?.remove();panel?.remove();
+  const kept=items.filter(item=>item.dataset.cardUnder!==undefined);
+  if(!kept.length&&!tight())return;
+  actions.insertAdjacentHTML('beforeend',`<button type="button" class="row-more card-more" aria-haspopup="true" aria-expanded="false" title="${tr('더 보기')}" aria-label="${tr('더 보기')}">${icon('cardMore')}</button><span class="card-overflow" role="group" aria-label="${tr('더 보기')}" hidden></span>`);
+  more=actions.querySelector(':scope>.card-more');panel=actions.querySelector(':scope>.card-overflow');
+  const under=item=>{item.insertAdjacentHTML('beforeend',`<span class="card-overflow-label">${esc((item.title||item.getAttribute('aria-label')||'').split(' — ')[0])}</span>`);panel.insertBefore(item,[...panel.children].find(c=>Number(c.dataset.cardOrder)>Number(item.dataset.cardOrder))||null);};
+  kept.forEach(under);
+  const rest=items.filter(item=>!kept.includes(item)).sort((x,y)=>cardRank(x)-cardRank(y)||y.dataset.cardOrder-x.dataset.cardOrder);
+  while(rest.length&&tight())under(rest.shift());
+  if(!panel.children.length){more.remove();panel.remove();return;}
+  if(wasOpen){panel.hidden=false;more.setAttribute('aria-expanded','true');cardListPlace(more,panel);}
+}
+function cardActionsClose(){cardOpenKey=null;document.querySelectorAll('.card-overflow:not([hidden])').forEach(panel=>{panel.hidden=true;panel.parentElement.querySelector(':scope>.card-more')?.setAttribute('aria-expanded','false');});}
+{
+  let queued=false,laying=false;
+  const scan=()=>{queued=false;laying=true;try{for(const actions of document.querySelectorAll('#app .memo-actions'))if(!actions.closest('.nb-memo-card'))cardActionsLayout(actions);}finally{watch.takeRecords();laying=false;}};
+  const ask=()=>{if(queued||laying)return;queued=true;requestAnimationFrame(scan);};
+  const watch=new MutationObserver(ask);
+  const app=document.querySelector('#app');
+  if(app){watch.observe(app,{childList:true,subtree:true});new ResizeObserver(ask).observe(app);window.addEventListener('resize',ask);window.addEventListener('app-panel-resized',ask);ask();}
+  // The panel's width changes without the window's (the divider, a sidebar folding): the panels are watched as they appear.
+  const sized=new WeakSet(),panels=new ResizeObserver(ask);
+  new MutationObserver(()=>{for(const p of document.querySelectorAll('.reader-panel,.detail,#notes-panel'))if(!sized.has(p)){sized.add(p);panels.observe(p);}}).observe(document.documentElement,{childList:true,subtree:true});
+}
+// ⋯ opens its list under itself (fixed, so the card and the panel do not clip it); a choice, a press elsewhere, Esc or a scroll closes it.
+document.addEventListener('click',event=>{
+  const more=event.target.closest?.('.card-more');
+  if(more){event.preventDefault();event.stopPropagation();const panel=more.parentElement.querySelector(':scope>.card-overflow'),open=panel.hidden;cardActionsClose();
+    if(open){panel.hidden=false;more.setAttribute('aria-expanded','true');cardListPlace(more,panel);cardOpenKey=cardKeyOf(more.parentElement);}
+    return;}
+  if(cardOpenKey!==null||document.querySelector('.card-overflow:not([hidden])'))setTimeout(cardActionsClose,0); // cardOpenKey: the choice may have drawn the cards again already, and the new card would open its list as the old one's was
+},true);
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&document.querySelector('.card-overflow:not([hidden])')){event.preventDefault();event.stopPropagation();const more=document.querySelector('.card-overflow:not([hidden])').parentElement.querySelector(':scope>.card-more');cardActionsClose();more?.focus();}},true);
+document.addEventListener('scroll',event=>{if(!event.target.closest?.('.card-overflow'))cardActionsClose();},true);
+
+// 모아 보기: everything of one tab read in one large view (요약: its four parts; 메모: the paper's memos in the tab's order;
+// 주석: ink.js inkCollectAnnotations). One icon in each tab's head line opens it; the view is the annotations' large
+// view (sized, 새 창에서 보기 in its title row), and is for reading — what is written is changed in its card.
+paths.collect='M4.5 9h9a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 3 19.5v-9A1.5 1.5 0 0 1 4.5 9z M6 9V7.5A1.5 1.5 0 0 1 7.5 6h9A1.5 1.5 0 0 1 18 7.5v9a1.5 1.5 0 0 1-1.5 1.5H15 M9 6V4.5A1.5 1.5 0 0 1 10.5 3h9A1.5 1.5 0 0 1 21 4.5v9a1.5 1.5 0 0 1-1.5 1.5H18 M9 12.2v5.6 M6.2 15h5.6';
+paths.memoSort='M4 7h10 M4 12h7 M4 17h4 M17.5 5v14 M14.5 16l3 3 3-3';
+function collectButton(action,label){return `<button type="button" class="row-more head-tool collect-icon" data-action="${action}" title="${esc(label)}" aria-label="${esc(label)}">${icon('collect')}</button>`;}
+function noteCollectionHtml(items,empty){
+  return items.length?`<ol class="annotation-collection note-collection">${items.map(item=>`<li class="titled"><span class="annotation-collection-head"><strong class="note-collection-title">${esc(item.title)}</strong>${item.date?`<small class="muted">${esc(item.date)}</small>`:''}</span><div class="md annotation-collection-body">${item.body.trim()?renderNote(item.body).replaceAll(' loading="lazy"',''):`<p class="muted">${tr('비어 있음')}</p>`}</div></li>`).join('')}</ol>`:`<p>${esc(empty)}</p>`;
+}
+let noteCollected=null;
+function openNoteCollection(kind){
+  const p=selected();if(!p)return;
+  const memos=kind==='memos',keys=memos?memoKeysOf(p.id):[]; // i18n:keep — no Korean here; the kinds are 'memos' and 'summary'
+  const items=memos?sortMemoKeys(p.id,keys,memoSortChoice()).map(key=>({title:memoTitle(key,keys.indexOf(key)),date:memoMade(key)?.toLocaleDateString(appI18n.uiLocale())||'',body:notes[key]||''}))
+    :SUMMARY_LABELS.map((label,i)=>({title:label,date:'',body:String(notes[`${p.id}-summary-${i}`]||'').split('\n').filter(l=>!memoLabels().isAiHead(l)).join('\n')}));
+  const title=memos?tr('메모 모아 보기'):tr('요약 모아 보기'),html=noteCollectionHtml(items,tr('메모가 없습니다.'));
+  noteCollected={kind,title,html,vault:state.storageKey,paperId:p.id,paper:p.title||''};
+  modal(title,html,btn(tr('닫기'),'close','primary'));
+  sizedDialog(['annotation-collection-dialog'],'app-annotations-wide-size');
+  dialogHeadTool('data-note-collection-window',tr('새 창에서 보기'),tr('{name} 새 창에서 보기',{name:title}));
+}
+document.addEventListener('click',event=>{
+  if(!event.target.closest?.('[data-note-collection-window]')||!noteCollected)return;const c=noteCollected;
+  if(dialog.open&&dialog.querySelector('.note-collection'))dialog.close();
+  openViewWindow(viewWindowName('collection-'+c.kind,c.vault,String(c.paperId)),`${c.title} · ${c.paper}`,(child,main)=>{main.classList.add('note-window','annotation-window');main.innerHTML=c.html;});
+});
+Object.assign(actions,{'collect-memos':()=>openNoteCollection('memos'),'collect-summary':()=>openNoteCollection('summary')});

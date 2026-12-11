@@ -495,7 +495,7 @@ const readSettings = async profile => JSON.parse(await fs.readFile(path.join(pro
         applyAnnotations(await window.appApi.addAnnotation(id, paperId, attachmentId, { page: 1, quote: 'A research paper', body: 'A note on the opening line.', sourceHash }));
       });
       await p.evaluate(() => actions['collect-annotations']()); await p.locator('#dialog[open] .annotation-collection').waitFor();
-      const collected = await dialogShown(); noKorean(collected, 'collected annotations'); assert.match(collected, /p\. 1\s+Annotation\s+"A research paper"/);
+      const collected = await dialogShown(); noKorean(collected, 'collected annotations'); assert.match(collected, /p\. 1\s+"A research paper"/);
       await p.evaluate(() => dialog.close());
       // A notebook: the empty pane, the new notebook dialog, the pane with a page, its menus and the memo picker.
       await p.locator('.reader-view-modes [data-mode="notebook"]').click(); await p.locator('.notebook-pane [data-action="nb-new"]').first().waitFor();
@@ -595,7 +595,7 @@ const readSettings = async profile => JSON.parse(await fs.readFile(path.join(pro
       const aiFile = path.join(folder, appName.vaultDir, 'ai', await p.evaluate(() => state.selectedAttachment) + '.json');
       const record = (id, createdAt) => `    {\n      "id": "${id}",\n      "createdAt": "${createdAt}",\n      "connection": "gpt-web",\n      "model": "fixture-model",\n      "kind": "ask",\n      "question": "Q ${id}",\n      "sections": { "answer": [{ "text": "An answer", "basis": "paper", "evidence": [] }] },\n      "coverage": {},\n      "rejected": [],\n      "adoptions": []\n    }`;
       const conflicted = (ours, theirs) => `{\n  "version": 1,\n  "results": [\n<<<<<<< HEAD:.${nameFirst.id}/ai/x.json\n${ours}\n=======\n${theirs}\n>>>>>>> 716c02e:.${appName.id}/ai/x.json\n  ]\n}\n`;
-      const openSummary = async () => { await p.evaluate(() => { const key = targetKey(); insightState.results.delete(key); insightState.loading?.delete(key); insightState.unreadable?.delete(key); document.querySelector('#toast').textContent = ''; }); await p.locator('.reader-panel [data-tab="메모"]').click(); await p.locator('.reader-panel [data-tab="요약"]').click(); await p.locator('.insight-panel').waitFor(); };
+      const openSummary = async () => { await p.evaluate(() => { const key = targetKey(); insightState.results.delete(key); insightState.loading?.delete(key); insightState.unreadable?.delete(key); document.querySelector('#toast').textContent = ''; }); await p.locator('.reader-panel [data-tab="메모"]').click(); await p.locator('.reader-panel [data-tab="요약"]').click(); await p.locator('.insight-panel').waitFor({ state: 'attached' }); };
       const openChat = async () => { await p.locator('.reader-panel [data-tab="AI"]').click(); await p.locator('.insight-chat').waitFor(); };
       await fs.mkdir(path.dirname(aiFile), { recursive: true }); await fs.writeFile(aiFile, conflicted(record('aaaa', '2026-10-29T01:00:00.000Z'), record('bbbb', '2026-11-10T01:00:00.000Z')));
       // (Both are questions: the AI tab shows the latest as its conversation, the other under 지난 대화.)
@@ -612,11 +612,11 @@ const readSettings = async profile => JSON.parse(await fs.readFile(path.join(pro
       assert.match(unreadable, new RegExp('cannot be read \\(git merge conflict markers are left in it\\): ' + RegExp.escape(appName.vaultDir) + '/ai/[-a-z0-9]+\\.json')); assert.ok(!unreadable.includes(folder), 'no folder of the computer');
       assert.equal(await p.evaluate(() => document.querySelector('#toast').textContent), '', 'no notice');
       // Nothing is sent while the records cannot be read: the buttons say why, and the main process refuses before the model.
-      assert.equal(await p.locator('[data-action="ai-summary"]').isDisabled(), true);
+      assert.equal(await p.locator('[data-action="ai-summary-open"]').isDisabled(), true);
       await openChat(); noKorean(await shown('.insight-chat'), 'AI conversation, records that cannot be read'); await p.locator('.insight-chat .insight-status.error').waitFor();
       assert.equal(await p.locator('#insight-question').isEnabled(), true, 'the question box still works'); assert.equal(await p.locator('.insight-chat .composer-send').isDisabled(), true);
       await p.locator('.reader-panel [data-tab="요약"]').click();
-      assert.match(await p.locator('[data-action="ai-summary"]').getAttribute('title'), /cannot be read, so no AI request is sent/);
+      assert.match(await p.locator('[data-action="ai-summary-open"]').getAttribute('title'), /cannot be read, so no AI request is sent/);
       const calls = await app.evaluate(() => globalThis.aiCalls);
       assert.match(await p.evaluate(async () => { const hash = await window.appApi.originalHash(state.storageKey, state.selected, state.selectedAttachment); return window.appApi.aiRun(state.storageKey, state.selected, state.selectedAttachment, 'ask', 'fixture-model', { connection: 'gpt-web', sourceHash: hash, question: 'q', blocks: [{ id: 'p1-b1', page: 1, text: 'A research paper connects ideas.' }] }).then(() => 'sent', error => error.message); }), /⟦APP_AI_RECORDS_UNREADABLE⟧/);
       assert.equal(await app.evaluate(() => globalThis.aiCalls), calls, 'the model was not asked');
@@ -624,8 +624,9 @@ const readSettings = async profile => JSON.parse(await fs.readFile(path.join(pro
       noKorean(await shown('.insight-panel, .insight-results-panel'), 'AI panel, no results');
       // An AI summary, sent with the tab's 연결·모델 chip, then its card closed and open (sources, a model's reading, one
       // without a source).
-      await p.locator('[data-model-chip="ask-model"]').waitFor(); assert.match(await p.locator('[data-model-chip="ask-model"]').innerText(), /ChatGPT web account/);
-      await p.locator('[data-action="ai-summary"]').click(); await p.locator('.insight-card').waitFor();
+      await p.locator('[data-action="ai-summary-open"]').click(); await p.locator('[data-model-chip="ask-model"]').waitFor(); assert.match(await p.locator('[data-model-chip="ask-model"]').innerText(), /ChatGPT web account/);
+      noKorean(await p.locator('.insight-summary-form').evaluate(f => [f.querySelector('textarea').placeholder, f.querySelector('textarea').title, f.querySelector('[data-action="ai-summary"]').title].join(' ')), 'AI summary form');
+      await p.locator('.insight-summary-form [data-action="ai-summary"]').click(); await p.locator('.insight-card').waitFor();
       noKorean(await shown('.insight-results-panel'), 'AI records, a summary');
       await p.locator('.insight-card').first().click(); await p.locator('.insight-card.open').waitFor();
       const card = await shown('.insight-results-panel'); noKorean(card, 'AI records, the summary open');
@@ -639,7 +640,7 @@ const readSettings = async profile => JSON.parse(await fs.readFile(path.join(pro
       await p.locator('[data-chat-threads]').click(); await p.locator('.chat-threads').waitFor(); noKorean(await shown('.insight-chat'), 'AI conversation, past conversations');
       await p.locator('.chat-turn [data-chat-memo]').click(); await p.locator('#toast').filter({ hasText: 'Sent to a new memo.' }).waitFor();
       await p.locator('.chat-turn [data-chat-memo]').click(); await p.locator('.chat-memo-menu').waitFor(); noKorean(await shown('.chat-memo-menu'), 'memo menu'); await p.keyboard.press('Escape');
-      await p.locator('.reader-panel [data-tab="요약"]').click(); await p.locator('.insight-panel').waitFor();
+      await p.locator('.reader-panel [data-tab="요약"]').click(); await p.locator('.insight-panel').waitFor({ state: 'attached' });
       // What the app writes into a memo is in the language of the result it comes from (here English, then Japanese);
       // a head written in any language, and the Korean ones written before, show as chips named in the screen language.
       await p.evaluate(() => window.appApi.setLanguage({ ai: 'ja' })); await p.waitForFunction(() => aiLanguageNow === 'ja');
@@ -649,7 +650,7 @@ const readSettings = async profile => JSON.parse(await fs.readFile(path.join(pro
       const adopted = () => p.evaluate(() => notes[`${state.selected}-summary-0`] || '');
       assert.match(await adopted(), /^\[AI summary · fixture-model · [A-Z][a-z]{2} \d{1,2}, \d{4}\]\n/, 'an English result keeps an English head after the change');
       const before = (await results()).length;
-      await p.locator('[data-action="ai-summary"]').click();
+      await p.locator('[data-action="ai-summary-open"]').click(); await p.locator('.insight-summary-form [data-action="ai-summary"]').click();
       await p.waitForFunction(n => insightState.results.get(targetKey()).length > n, before);
       const japanese = (await results()).find(r => r.kind === 'summary'); assert.equal(japanese.language, 'ja');
       assert.doesNotMatch(await adopted(), /AI 要約/, 'parts with writing are not filled by themselves');

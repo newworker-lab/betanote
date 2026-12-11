@@ -232,12 +232,11 @@ async function samplePdf(file, texts) { const doc = await PDFDocument.create(), 
     await p.locator('#tag-search').fill('생물'); await p.locator('#tag-search').press('Enter'); await p.locator('.library h1').filter({ hasText: '미생물' }).waitFor();
     assert.equal(await p.locator('#tag-search').inputValue(), '생물', 'the search stays after choosing');
     await p.locator('#tag-search').press('Escape'); assert.equal(await p.locator('[data-tag-row]:visible').count(), newTags.length + 1);
-    // Colour from the ⋯ menu or a right-click: a palette, any #RRGGBB, colours in use, none.
+    // Colour from the ⋯ menu or a right-click: a palette, any colour from the wheel, colours in use, none.
     await p.locator('[data-tag-row="미생물"]').hover(); await p.locator('[data-tag-menu="미생물"]').click(); await p.locator('.tag-color-menu [data-set-tag-color="#30a46c"]').click();
     await p.locator('#notes-panel .tag-chip[data-color="#30a46c"]').filter({ hasText: '미생물' }).waitFor();
     await p.locator('[data-tag-row="발효"]').click({ button: 'right' }); await p.locator('.tag-color-menu').waitFor(); await p.keyboard.press('Escape'); assert.equal(await p.locator('.tag-color-menu').count(), 0);
-    await p.locator('[data-tag-row="발효"]').click({ button: 'right' }); await p.locator('.tag-color-hex').fill('zzz'); await p.locator('.tag-color-hex').press('Enter');
-    await p.locator('.tag-color-hex[aria-invalid="true"]').waitFor(); await p.locator('.tag-color-hex').fill('ff0'); await p.locator('[data-apply-tag-hex]').click();
+    await p.locator('[data-tag-row="발효"]').click({ button: 'right' }); assert.equal(await p.locator('.tag-color-menu .tag-color-hex').count(), 0, 'any other colour comes from the wheel, as in the writing tools'); await p.locator('.tag-color-menu [data-tag-color-wheel]').evaluate((n, c) => { n.value = c; n.dispatchEvent(new Event('input', { bubbles: true })); n.dispatchEvent(new Event('change', { bubbles: true })); }, '#ffff00');
     await p.locator('[data-tag-row="발효"] .tag-icon[data-color="#ffff00"]').waitFor();
     // A pale colour still gets readable chip text in both themes.
     // (a list-row chip of that tag, as the list draws it)
@@ -245,12 +244,13 @@ async function samplePdf(file, texts) { const doc = await PDFDocument.create(), 
     const lum = hex => { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
     const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + .05) / (y + .05); };
     assert.ok(ratio(ink.light, '#ffffd6') >= 4.5 && ratio(ink.dark, '#63631b') >= 4.5, JSON.stringify(ink)); assert.equal(ink.shown, 'rgb(' + [1, 3, 5].map(i => parseInt(ink.light.slice(i, i + 2), 16)).join(', ') + ')');
-    await p.locator('[data-tag-row="통계"]').click({ button: 'right' }); await p.locator('.tag-menu-label').filter({ hasText: '사용 중인 색' }).waitFor();
-    // The palette: two rows of five, brown 9th and grey last; a colour from outside it stays in the row of colours in use.
-    const [palette, inUse] = await p.evaluate(() => [...document.querySelectorAll('.tag-color-menu .tag-menu-colors')].map(row => [...row.querySelectorAll('.tag-swatch')].map(b => [b.dataset.color, b.getAttribute('aria-label'), b.title])));
-    assert.equal(palette.length, 10); assert.deepEqual(palette[8], ['#ad7f58', '갈색', '갈색']); assert.equal(palette[9][0], '#8b8d98');
-    assert.deepEqual(palette.slice(5, 10).map(([c]) => c), ['#0588f0', '#8e4ec6', '#d6409f', '#ad7f58', '#8b8d98']);
-    assert.ok(inUse.some(([c]) => c === '#ffff00') && !inUse.some(([c]) => c === '#ad7f58'), JSON.stringify(inUse));
+    await p.locator('[data-tag-row="통계"]').click({ button: 'right' }); await p.locator('.tag-color-menu.ink-text-pop').waitFor();
+    // The menu is the writing tools' colour panel. The palette: two rows of five, brown 9th and grey last; a colour from
+    // outside it sits in the last row, before the colour wheel.
+    const [rowOne, rowTwo, inUse] = await p.evaluate(() => [...document.querySelectorAll('.tag-color-menu .ink-text-row')].map(row => [...row.querySelectorAll('[data-set-tag-color]')].map(b => [b.dataset.setTagColor, b.getAttribute('aria-label')]))), palette = [...rowOne, ...rowTwo];
+    assert.equal(palette.length, 10); assert.deepEqual(palette[8], ['#ad7f58', '갈색']); assert.equal(palette[9][0], '#8b8d98');
+    assert.deepEqual(rowTwo.map(([c]) => c), ['#0588f0', '#8e4ec6', '#d6409f', '#ad7f58', '#8b8d98']);
+    assert.ok(inUse.some(([c]) => c === '#ffff00') && !inUse.some(([c]) => c === '#ad7f58'), JSON.stringify(inUse)); assert.equal(await p.locator('.tag-color-menu .ink-text-row').last().locator('[data-tag-color-wheel]').count(), 1);
     await p.locator('.tag-color-menu [data-set-tag-color="#ffff00"]').click();
     await p.locator('[data-tag-row="통계"] .tag-icon[data-color="#ffff00"]').waitFor();
     // Rename follows the tag being viewed; a name that exists merges after confirming.
@@ -268,7 +268,12 @@ async function samplePdf(file, texts) { const doc = await PDFDocument.create(), 
     assert.ok((await p.evaluate(() => papers.find(x => x.title === 'Research methods').tags)).includes('통계'));
     // + makes a tag with no papers yet; dragging a paper onto it gives it the tag.
     if (await p.locator('[data-action="batch-clear"]').count()) await p.locator('[data-action="batch-clear"]').click();
-    await p.locator('[data-action="new-tag"]').click(); await p.locator('#new-tag-name').fill('빈 태그'); await p.locator('#dialog [data-new-tag-color="#0588f0"]').click(); await p.locator('#new-tag-name').press('Enter');
+    await p.locator('[data-action="new-tag"]').click(); await p.locator('#new-tag-name').fill('빈 태그');
+    // Its colours are the same panel: two palette rows, the wheel, 색 없음 (chosen at first), no code box.
+    assert.deepEqual(await p.locator('#dialog .new-tag-colors .ink-text-row').evaluateAll(rows => rows.map(r => r.querySelectorAll('[data-new-tag-color]').length)).then(r => r.slice(0, 2)), [5, 5]); assert.equal(await p.locator('#dialog .tag-color-hex').count(), 0); assert.equal(await p.locator('#dialog .ink-text-custom [data-new-tag-wheel]').count(), 1);
+    assert.equal(await p.locator('#dialog .tag-menu-clear').getAttribute('aria-pressed'), 'true');
+    await p.locator('#dialog [data-new-tag-wheel]').evaluate(n => { n.value = '#123456'; n.dispatchEvent(new Event('change', { bubbles: true })); }); assert.equal(await p.locator('#dialog [data-new-tag-color="#123456"]').getAttribute('aria-pressed'), 'true', 'a colour from the wheel joins the last row, chosen');
+    await p.locator('#dialog [data-new-tag-color="#0588f0"]').click(); assert.equal(await p.locator('#dialog [data-new-tag-color="#0588f0"]').getAttribute('aria-pressed'), 'true'); assert.equal(await p.locator('#dialog .tag-menu-clear').getAttribute('aria-pressed'), 'false'); await p.locator('#new-tag-name').press('Enter');
     await p.waitForFunction(() => document.querySelector('[data-tag-row="빈 태그"] .count')?.textContent === '0');
     await p.locator('[data-action="new-tag"]').click(); await p.locator('#new-tag-name').fill(' 빈 태그 '); await p.locator('[data-action="create-tag"]').click(); await p.locator('#toast').filter({ hasText: '이미 있는 태그입니다: 빈 태그' }).waitFor(); await p.locator('#dialog [data-action="close"]').last().click();
     await p.locator('[data-nav="전체 자료"]').click();
