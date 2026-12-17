@@ -624,8 +624,18 @@ class Library {
     const relativeFolder=this.relative(folder===undefined?'papers':folder);
     if(folder===undefined||internal){try{await fs.mkdir(path.join(this.root,relativeFolder));}catch(error){if(error.code!=='EEXIST')throw error;}}
     const destination=await this.directory(relativeFolder,internal),results=[];
-    // Each file is saved on its own, so earlier ones stay recorded if a later one fails;
-    // a failure undoes only what that file added (no whole-library copy per file).
+    // A failure undoes only what that file added (no whole-library copy per file), so earlier ones stay recorded.
+    // The library file is written after every 20 files or 1.5 seconds, not after each one: each write is the whole
+    // file, and one per PDF made a large import slower with every file. If that write fails, the files since the
+    // last write are undone together. A crash in between leaves at most those PDFs unrecorded in the folder, where
+    // the next scan finds them.
+    const unsaved=[];let savedAt=Date.now();
+    const flush=async()=>{
+      if(!unsaved.length)return;
+      try{await this.save();}
+      catch(error){for(const item of unsaved.reverse()){item.undo();if(item.created)await fs.rm(item.target,{force:true});results[item.at]={name:item.name,ok:false,error:error.message};}}
+      unsaved.length=0;savedAt=Date.now();
+    };
     for(const file of files){let target,created=false,undo=()=>{};
       try{
         if(!/\.pdf$/i.test(file))throw Error(tr('PDF 파일만 추가할 수 있습니다.'));await pdfFile(file);
@@ -641,9 +651,11 @@ class Library {
         const hash=crypto.createHash('sha256').update(await fs.readFile(internalSource?file:target)).digest('hex');
         if(paper){const owner=paper,primary=owner.primaryAttachmentId;attachment={id:crypto.randomUUID(),path:relative,name,role,sourceHash:hash,cacheOwnerId:paper.id};attachment.cacheKey=attachment.id;paper.attachments.push(attachment);if(!paper.primaryAttachmentId)paper.primaryAttachmentId=attachment.id;const added=attachment;undo=()=>{owner.attachments=owner.attachments.filter(a=>a!==added);owner.primaryAttachmentId=primary;};}
         else {paper=this.newPaper(name,relative,hash);this.data.papers.push(paper);attachment=paper.attachments[0];const added=paper;undo=()=>{this.data.papers=this.data.papers.filter(p=>p!==added);};}
-        await this.save();results.push({name,ok:true,paperId:paper.id,attachmentId:attachment.id});
+        results.push({name,ok:true,paperId:paper.id,attachmentId:attachment.id});unsaved.push({undo,created,target,name,at:results.length-1});
+        if(unsaved.length>=20||Date.now()-savedAt>1500)await flush();
       }catch(error){undo();if(created)await fs.rm(target,{force:true});results.push({name:path.basename(file),ok:false,error:error.code==='EEXIST'?tr('같은 이름의 파일이 있습니다. 기존 파일을 유지합니다.'):error.message,...(error.code==='EEXIST'?{code:'APP_NAME_TAKEN'}:{})});}
     }
+    await flush();
     return results;
   }
   // RIS, BibTeX or CSL JSON. An entry may name its PDFs (RIS L1, BibTeX file): with attachmentsFrom

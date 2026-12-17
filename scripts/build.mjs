@@ -36,7 +36,8 @@ await copyFile(new URL('desktop/style.css', root), new URL('dist/desktop.css', r
 // KaTeX typesets the math in notes (script, styles and its fonts, all served from the app).
 await mkdir(new URL('dist/katex/',root),{recursive:true});
 for(const file of ['katex.min.js','katex.min.css'])await copyFile(new URL('node_modules/katex/dist/'+file,root),new URL('dist/katex/'+file,root));
-await cp(new URL('node_modules/katex/dist/fonts/',root),new URL('dist/katex/fonts/',root),{recursive:true});
+// Only the woff2 fonts: the style sheet names woff2 first and this Chromium never asks for the .woff or .ttf after it.
+{const {readdir,rm}=await import('node:fs/promises');await rm(new URL('dist/katex/fonts/',root),{recursive:true,force:true});await mkdir(new URL('dist/katex/fonts/',root),{recursive:true});for(const file of await readdir(new URL('node_modules/katex/dist/fonts/',root)))if(file.endsWith('.woff2'))await copyFile(new URL('node_modules/katex/dist/fonts/'+file,root),new URL('dist/katex/fonts/'+file,root));}
 console.log('Built dist/: local desktop renderer with the reviewed UI.');
 
 // The app's name for the screen: the name file's values, then the module that makes what is named after it
@@ -55,7 +56,8 @@ const layout=createRequire(import.meta.url)('../core/pdf-layout.js');
 await writeFile(new URL('dist/typography.css',root),layout.typographyCss());
 if (!process.argv.includes('--ui-only')) {
 await mkdir(new URL('dist/pdfjs/',root),{recursive:true});
-for(const file of ['pdf.mjs','pdf.worker.mjs'])await copyFile(new URL('node_modules/pdfjs-dist/build/'+file,root),new URL('dist/pdfjs/'+file,root));
+// PDF.js and its worker: the minified builds, under the names the app loads (about 1.4 MB less to read and parse).
+for(const file of ['pdf','pdf.worker'])await copyFile(new URL('node_modules/pdfjs-dist/build/'+file+'.min.mjs',root),new URL('dist/pdfjs/'+file+'.mjs',root));
 // The viewer's text layer orders its spans for screen readers by comparing
 // their boxes, reading both boxes again on every comparison (about 30,000
 // layout reads a page). Each box is read once instead; the order is the

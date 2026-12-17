@@ -213,11 +213,20 @@ document.addEventListener('click',event=>{
   const key=ai.dataset.memoAi,selection=memoAiSelection||readerSelection();memoAiSelection=null;openNoteEditor(key,noteLabel(key),undefined,{selection});
 },true);
 function memoAiShow(key){const i=summaryIndex(key);if(i!==null){openSummary=i;refreshSummary();}else{openMemoKey=key;refreshMemos();}}
+// After an AI result went in, the memo or annotation is shown from its top: the editors it is open in (the wide editor,
+// its window) and its card in the panel. Left where they were scrolled, they showed the middle of the longer text
+// (the old end, when the reader had been at the bottom to add to it).
+function aiTakenTop(editors,cardSelector){
+  for(const ed of editors){const root=ed?.root;if(!root?.isConnected)continue;const view=root.ownerDocument.defaultView;
+    view.requestAnimationFrame(()=>{for(const box of root.querySelectorAll('*'))if(box.scrollTop>0&&!box.closest('.note-ai'))box.scrollTop=0;});}
+  requestAnimationFrame(()=>{const card=document.querySelector(cardSelector);if(card&&card.offsetParent)showCardTop(card);});
+}
 // The result goes in: added below what is written, or in its place; one undo puts the text back.
 function memoAiTake(key,label,text,append){
   if(notes[key]===undefined&&summaryIndex(key)===null){toast(tr('메모를 찾을 수 없습니다. 지워졌을 수 있습니다.'));return false;}
   const before=notes[key]||'';
   setNote(key,append&&before.trim()?`${before.replace(/\s+$/,'')}\n\n${text}`:text);memoAiShow(key);
+  {const i=summaryIndex(key);aiTakenTop([noteEditor,...noteWindows].filter(ed=>ed?.key===key),i!==null?`.summary-tab [data-summary="${i}"]`:`.memo-card[data-memo="${CSS.escape(key)}"]`);}
   undoToast(append?tr('AI 결과를 {name}에 추가했습니다.',{name:label}):tr('AI 결과로 {name}을(를) 바꿨습니다.',{name:label}),()=>{if(notes[key]===undefined&&summaryIndex(key)===null)return;setNote(key,before);memoAiShow(key);});
   return true;
 }
@@ -853,6 +862,7 @@ function annotationAiTarget(id,ed){
     take:(text,append)=>{
       if(!find()){toast(tr('주석을 찾을 수 없습니다. 지워졌을 수 있습니다.'));return false;}
       const before=body();setAnnotationBody(id,append&&before.trim()?`${before.replace(/\s+$/,'')}\n\n${text}`:text);
+      aiTakenTop([annotationEditor?.id===id?annotationEditor.ed:null,annotationWindows.get(id)],`[data-annotation-card="${CSS.escape(id)}"]`);
       undoToast(append?tr('AI 결과를 주석에 추가했습니다.'):tr('AI 결과로 주석을 바꿨습니다.'),()=>{if(find())setAnnotationBody(id,before);});
       return true;
     }};

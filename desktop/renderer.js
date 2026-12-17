@@ -124,9 +124,10 @@ new MutationObserver(()=>{
 }).observe(document.body,{childList:true,subtree:true});
 document.addEventListener('scroll',event=>{if(event.target===panelTabsRow)panelTabsScroll=panelTabsRow.scrollLeft;},true);
 document.addEventListener('wheel',event=>{const tabs=event.shiftKey&&event.target.closest?.('.reader-panel .tabs');if(!tabs||tabs.scrollWidth<=tabs.clientWidth)return;event.preventDefault();tabs.scrollLeft+=event.deltaX||event.deltaY;},{passive:false});
-// `draw` redraws less than the whole screen when the caller knows what changed (tags.js applyTagSnapshot); the
-// screen applySnapshot would draw first (the list) is then left out too, so a page being read is not thrown away.
-function applyItemSnapshot(snapshot,{paperId=state.selected,attachmentId=state.selectedAttachment,screen=state.screen,tab=state.tab,mode=state.mode,draw=render}={}){const view={folder:state.folder,collection:state.collection,desktopTag:state.desktopTag,query:state.query,filter:state.filter,nav:state.nav,savedSearch:state.savedSearch};const whole=render;if(draw!==render)render=()=>{};try{applySnapshot(snapshot);}finally{render=whole;}Object.assign(state,view);if(state.savedSearch&&!(typeof savedSearches!=='undefined'&&savedSearches.some(s=>s.id===state.savedSearch)))Object.assign(state,{savedSearch:null,nav:'전체 자료',folder:null,collection:null,desktopTag:null,query:'',filter:'전체',fullText:false});if(state.collection&&!itemCollections.some(c=>c.id===state.collection))state.collection=null;state.selected=papers.some(p=>p.id===paperId)?paperId:state.selected;activateAttachment(state.selected,attachmentId);state.screen=screen;state.tab=tab;state.mode=mode;draw();} // i18n:keep — navigation value
+// applySnapshot alone draws the list screen; here the screen is drawn once, after the view is put back, so a page
+// being read is not thrown away and drawn again. `draw` redraws less than the whole screen when the caller knows
+// what changed (tags.js applyTagSnapshot).
+function applyItemSnapshot(snapshot,{paperId=state.selected,attachmentId=state.selectedAttachment,screen=state.screen,tab=state.tab,mode=state.mode,draw=render}={}){const view={folder:state.folder,collection:state.collection,desktopTag:state.desktopTag,query:state.query,filter:state.filter,nav:state.nav,savedSearch:state.savedSearch};const whole=render;render=()=>{};try{applySnapshot(snapshot);}finally{render=whole;}Object.assign(state,view);if(state.savedSearch&&!(typeof savedSearches!=='undefined'&&savedSearches.some(s=>s.id===state.savedSearch)))Object.assign(state,{savedSearch:null,nav:'전체 자료',folder:null,collection:null,desktopTag:null,query:'',filter:'전체',fullText:false});if(state.collection&&!itemCollections.some(c=>c.id===state.collection))state.collection=null;state.selected=papers.some(p=>p.id===paperId)?paperId:state.selected;activateAttachment(state.selected,attachmentId);state.screen=screen;state.tab=tab;state.mode=mode;draw();} // i18n:keep — navigation value
 async function openItemFile(paperId,attachmentId){const storageId=state.storageKey;await desktopNotes();if(state.storageKey!==storageId)return;const paper=papers.find(p=>p.id===paperId);if(!paper)return;state.selected=paperId;activateAttachment(paperId,attachmentId);state.folder=activeAttachment(paper)?.folder||'';state.desktopTag=null;state.collection=null;state.savedSearch=null;showFolderParents(state.folder);persistTreeState();actions.read();}
 function editBibliography(){const p=selected();modal(tr('서지정보 편집'),`<form id="bibliography-form"><div class="row"><button type="button" class="secondary small" data-action="extract-doi">${tr('PDF에서 DOI 찾기')}</button><button type="button" class="secondary small" data-action="lookup-doi">${tr('DOI로 조회')}</button></div><p class="small muted" id="doi-status" role="status"></p>${[['title',tr('제목')],['authors',tr('저자')],['year',tr('연도')],['journal',tr('학술지·학회')],['doi','DOI']].map(([key,label])=>`<div class="field"><label for="bib-${key}">${label}</label><input id="bib-${key}" name="${key}" value="${esc(p[key]||'')}" maxlength="1000" ${key==='title'?'required':''}></div>`).join('')}</form>`,btn(tr('취소'),'close')+btn(tr('저장'),'save-bibliography','primary'));}
 async function saveBibliography(){const form=document.querySelector('#bibliography-form');if(!form.reportValidity())return;const id=state.storageKey,paperId=state.selected,patch=Object.fromEntries(new FormData(form));await desktopNotes();await window.appApi.updatePaper(id,paperId,patch);applyItemSnapshot(await window.appApi.refreshStorage(id));}
@@ -227,7 +228,7 @@ function vaultTree(){
   const children=new Map();for(const folder of vaultFolders){const parent=parentFolder(folder);if(!children.has(parent))children.set(parent,[]);children.get(parent).push(folder);}
   const files=new Map();for(const paper of availablePapers())for(const attachment of paper.attachments.filter(a=>a.file)){if(!files.has(attachment.folder))files.set(attachment.folder,[]);files.get(attachment.folder).push({...paper,attachmentId:attachment.id,fileName:attachment.fileName});}
   function branch(folder,depth){const expanded=expandedFolders.has(folder),name=folder?folder.split('/').pop():state.name;
-    return `<div class="vault-folder"><div class="vault-row ${state.folder===folder?'selected':''}" style="--depth:${depth}" data-folder-drop="${esc(folder)}"><button class="folder-caret" data-folder-toggle="${esc(folder)}" aria-label="${expanded?tr('{name} 접기',{name:esc(name)}):tr('{name} 펼치기',{name:esc(name)})}" aria-expanded="${expanded}"><span class="section-caret" aria-hidden="true"></span></button><button class="folder-name" data-folder-select="${esc(folder)}" title="${esc(folder||name)}" aria-pressed="${state.folder===folder}">${icon(folder?'folder':'vault')}<span>${esc(name)}</span></button>${folder?`<button type="button" class="row-more folder-more" data-folder-menu="${esc(folder)}" aria-haspopup="menu" aria-expanded="false" aria-label="${tr('{name} 폴더 메뉴',{name:esc(name)})}" title="${tr('이름 바꾸기 · 새 하위 폴더')}">⋯</button>`:''}</div>${expanded?`<div class="vault-children">${(children.get(folder)||[]).map(child=>branch(child,depth+1)).join('')}${(files.get(folder)||[]).sort((a,b)=>a.fileName.localeCompare(b.fileName,'ko',{numeric:true})).map(p=>`<button class="vault-file ${p.id===state.selected&&p.attachmentId===state.selectedAttachment?'selected':''}" draggable="true" data-attachment-id="${esc(p.attachmentId)}" data-tree-file="${p.id}" style="--depth:${depth+1}" title="${esc(p.fileName)}" aria-current="${p.id===state.selected&&p.attachmentId===state.selectedAttachment?'true':'false'}">${icon('book')}<span>${esc(p.fileName)}</span></button>`).join('')}</div>`:''}</div>`;
+    return `<div class="vault-folder"><div class="vault-row ${state.folder===folder?'selected':''}" style="--depth:${depth}" data-folder-drop="${esc(folder)}"><button class="folder-caret" data-folder-toggle="${esc(folder)}" aria-label="${expanded?tr('{name} 접기',{name:esc(name)}):tr('{name} 펼치기',{name:esc(name)})}" aria-expanded="${expanded}"><span class="section-caret" aria-hidden="true"></span></button><button class="folder-name" data-folder-select="${esc(folder)}" title="${esc(folder||name)}" aria-pressed="${state.folder===folder}">${icon(folder?'folder':'vault')}<span>${esc(name)}</span></button>${folder?`<button type="button" class="row-more folder-more" data-folder-menu="${esc(folder)}" aria-haspopup="menu" aria-expanded="false" aria-label="${tr('{name} 폴더 메뉴',{name:esc(name)})}" title="${tr('이름 바꾸기 · 새 하위 폴더')}">⋯</button>`:''}</div>${expanded?`<div class="vault-children">${(children.get(folder)||[]).map(child=>branch(child,depth+1)).join('')}${(files.get(folder)||[]).sort((a,b)=>koOrder(a.fileName,b.fileName)).map(p=>`<button class="vault-file ${p.id===state.selected&&p.attachmentId===state.selectedAttachment?'selected':''}" draggable="true" data-attachment-id="${esc(p.attachmentId)}" data-tree-file="${p.id}" style="--depth:${depth+1}" title="${esc(p.fileName)}" aria-current="${p.id===state.selected&&p.attachmentId===state.selectedAttachment?'true':'false'}">${icon('book')}<span>${esc(p.fileName)}</span></button>`).join('')}</div>`:''}</div>`;
   }
   return `<nav class="vault-tree" aria-label="${tr('저장소 파일')}">${branch('',0)}</nav>`;
 }
@@ -287,8 +288,9 @@ document.addEventListener('pointerdown',event=>{
 document.addEventListener('keydown',event=>{const sash=event.target.closest?.('.view-sash');if(!sash||!['ArrowUp','ArrowDown'].includes(event.key))return;event.preventDefault();resizeViews(sashStart(sash),event.key==='ArrowDown'?16:-16);});
 document.addEventListener('dblclick',event=>{const sash=event.target.closest?.('.view-sash');if(!sash)return;for(const view of sidebarViews)try{localStorage.removeItem('app-view-weight-'+view.id);}catch{}refreshVaultSidebar();});
 function filtered() {
+  if(drawingList&&drawnList)return drawnList;
   let list=availablePapers().filter(p=>(state.folder===null||!state.folder||p.attachments.some(a=>a.folder===state.folder||a.folder.startsWith(state.folder+'/')))&&(state.folder!==null||state.collection||state.desktopTag||state.savedSearch||state.nav!=='즐겨찾기'||p.star)&&(!state.collection||p.collectionIds.includes(state.collection))&&(!state.desktopTag||p.tags.includes(state.desktopTag))&&(state.filter==='전체'||(state.filter==='번역 있음'?hasTranslation(p):p.status===state.filter))&&(!state.query||matchesQuery(p,state.query))); // i18n:keep — navigation, filter and read-status values
-  if(state.sort==='year')list.sort((a,b)=>b.year-a.year);if(state.sort==='title')list.sort((a,b)=>a.title.localeCompare(b.title,'ko',{numeric:true}));return list; // 논문 2 before 논문 10, as the folders are
+  if(state.sort==='year')list.sort((a,b)=>b.year-a.year);if(state.sort==='title')list.sort((a,b)=>koOrder(a.title,b.title));if(drawingList)drawnList=list;return list; // 논문 2 before 논문 10, as the folders are
 };
 // Only the exceptions are marked: no PDF at all, or PDFs that can no longer be found.
 const fileFlag=p=>!p.attachments.length?`<span class="pill file-flag" title="${tr('PDF 없이 서지정보만 있는 항목')}">${tr('서지만')}</span> `:p.attachments.some(a=>a.file)?'':`<span class="pill amber file-flag" title="${tr('첨부한 PDF를 찾을 수 없습니다(옮겨졌거나 지워짐)')}">${tr('파일 없음')}</span> `;
@@ -1302,8 +1304,9 @@ function updatePageNav(){
 }
 // Every pane goes to the same page (the panes of the dual view move together).
 function goToPage(page){
- // Going to a page (the page box, a page reference) ends a view switch's return to the last place.
- readingRestore=null;
+ // Going to a page (the page box, a page reference) ends a view switch's return to the last place, and is the
+ // place to keep from now on even right after a zoom (keptUntil).
+ readingRestore=null;keptUntil=0;
  const containers=[...document.querySelectorAll('.translated-pages')],primary=containers.find(c=>c.classList.contains('original-pages'))||containers[0];if(!primary)return;
  page=Math.max(1,Math.min(pageCount(primary)||1,Math.round(page)||1));
  for(const c of containers){const sheet=c.querySelector(`[data-page="${page}"]`);if(sheet)scrollPairedTo(c,pageTop(c,sheet));}
@@ -1324,8 +1327,15 @@ function bindPairedScroll(container){
 function pairedScroll(container){
   const expected=pairedScrollTargets.get(container);pairedScrollTargets.delete(container);
   if(expected!==undefined&&Math.abs(container.scrollTop-expected)<1)return;
-  if(state.mode!=='dual')return;
-  const other=document.querySelector(container.classList.contains('original-pages')?'.translated-pane .translated-pages':'.original-pages');if(!other)return;
+  // Where the wheel's glide put the pane (pairedGlideStep): its scroll events come a frame or two later, each for a
+  // place both panes were already set to. The first event from anywhere else ends this.
+  const glided=pairedGlideSet.get(container);if(glided!==undefined){if(Math.abs(container.scrollTop-glided)<1)return;pairedGlideSet.delete(container);}
+  pairPane(container);
+}
+const pairedOther=container=>state.mode==='dual'?document.querySelector(container.classList.contains('original-pages')?'.translated-pane .translated-pages':'.original-pages'):null;
+// The other pane is put where this one is.
+function pairPane(container){
+  const other=pairedOther(container);if(!other)return;
   const top=container.getBoundingClientRect().top,sheets=[...container.querySelectorAll('[data-page]')],sheet=sheets.find(s=>s.getBoundingClientRect().bottom>top+2);if(!sheet)return;
   const target=[...other.querySelectorAll('[data-page]')].find(s=>s.dataset.page===sheet.dataset.page);if(!target)return;
   // Match the source page first. In flowing text, use the nearest paragraph's
@@ -1361,15 +1371,47 @@ document.addEventListener('click',event=>{
 // pointer within the zoom buttons' range; Shift, with or without Ctrl,
 // scrolls sideways. Several wheel events in one frame are fitted once.
 let wheelZoom=null;
+// Dual view: the wheel moves both panes in the same frame. Left to the browser, the pane under the pointer scrolls at
+// once and the other is set a frame later from its scroll event, so the two slide against each other while moving.
+// Here the wheel's distance is taken up over a few frames (a mouse wheel's step glides, as the browser's own does; a
+// trackpad's small steps are followed as they come) and each frame sets this pane and, from it, the other.
+// The scroll bar, the keyboard and touch scroll as before (the other pane follows from the scroll event).
+let pairedGlide=null;
+const pairedGlideSet=new WeakMap();
+const GLIDE_MS=55;
+// Either pane was moved by something else since the glide last set them (a page jump, the scroll bar, a script).
+const glideMoved=g=>!g.pane.isConnected||Math.abs(g.pane.scrollTop-g.set)>2||g.other?.isConnected&&Math.abs(g.other.scrollTop-g.otherSet)>2;
+function pairedWheel(event,pane){
+ if(!event.deltaY||Math.abs(event.deltaX)>Math.abs(event.deltaY)||!pairedOther(pane))return false;
+ // A box that scrolls by itself inside the page (a note being written) keeps its own wheel.
+ for(let n=event.target;n&&n!==pane;n=n.parentElement)if(n.scrollHeight>n.clientHeight+1&&/auto|scroll/.test(getComputedStyle(n).overflowY))return false;
+ event.preventDefault();
+ const delta=event.deltaY*(event.deltaMode===1?40:event.deltaMode===2?pane.clientHeight:1);
+ // A glide that something else moved meanwhile starts again from where the pane is.
+ if(pairedGlide?.pane!==pane||glideMoved(pairedGlide)){if(pairedGlide?.frame)cancelAnimationFrame(pairedGlide.frame);pairedGlide={pane,at:pane.scrollTop,to:pane.scrollTop,set:pane.scrollTop,time:performance.now()};}
+ const g=pairedGlide;g.to=Math.max(0,Math.min(pane.scrollHeight-pane.clientHeight,g.to+delta));g.direct=Math.abs(delta)<50;
+ g.frame||=requestAnimationFrame(pairedGlideStep);
+ return true;
+}
+function pairedGlideStep(now){
+ const g=pairedGlide;if(!g)return;g.frame=0;
+ if(glideMoved(g)){pairedGlide=null;return;}
+ const left=g.to-g.at,dt=Math.max(1,Math.min(50,now-g.time));g.time=now;
+ g.at=g.direct||Math.abs(left)<1?g.to:g.at+left*(1-Math.exp(-dt/GLIDE_MS));
+ g.pane.scrollTop=g.at;g.set=g.pane.scrollTop;pairedGlideSet.set(g.pane,g.set);pairPane(g.pane);g.other=pairedOther(g.pane);g.otherSet=g.other?.scrollTop;if(g.other)pairedGlideSet.set(g.other,g.otherSet);
+ if(g.at!==g.to&&Math.abs(g.set-g.at)<2)g.frame=requestAnimationFrame(pairedGlideStep);else pairedGlide=null;
+}
 document.addEventListener('wheel',event=>{
  if(state.screen!=='reader')return;const pane=event.target.closest?.('.translated-pages');if(!pane)return;
  if(event.shiftKey){event.preventDefault();pane.scrollLeft+=event.deltaX||event.deltaY;return;}
- if(!event.ctrlKey&&!event.metaKey)return;event.preventDefault();
+ if(!event.ctrlKey&&!event.metaKey){pairedWheel(event,pane);return;}event.preventDefault();
  const next=Math.max(.5,Math.min(2,readerZoom*Math.exp(-event.deltaY*(event.deltaMode===1?.05:.002))));if(next===readerZoom)return;
  const box=pane.getBoundingClientRect(),x=event.clientX-box.left,y=event.clientY-box.top;
  wheelZoom||={pane,x,y,fx:(pane.scrollLeft+x)/pane.scrollWidth,fy:(pane.scrollTop+y)/pane.scrollHeight};readerZoom=next;
  if(wheelZoom.queued)return;wheelZoom.queued=true;
- requestAnimationFrame(()=>{const at=wheelZoom;wheelZoom=null;fitTranslatedPages();requestAnimationFrame(()=>{if(!at.pane.isConnected)return;at.pane.scrollLeft=at.fx*at.pane.scrollWidth-at.x;at.pane.scrollTop=at.fy*at.pane.scrollHeight-at.y;});});
+ requestAnimationFrame(()=>{const at=wheelZoom;wheelZoom=null;fitTranslatedPages();requestAnimationFrame(()=>{if(!at.pane.isConnected)return;at.pane.scrollLeft=at.fx*at.pane.scrollWidth-at.x;at.pane.scrollTop=at.fy*at.pane.scrollHeight-at.y;
+  // The place under the pointer is now the place being read: the next fit keeps this one, not the one before the zoom.
+  const pos=readingPosition();keptPlace=pos?{key:keptKey(),pos}:null;});});
 },{passive:false});
 // onlyChanged (after any click): skip a pane whose width, zoom and page count are as last fitted,
 // instead of restyling every page view on each click.
@@ -1396,8 +1438,10 @@ function fitTranslatedPages(onlyChanged=false){
   const held=keptPlace;keptUntil=performance.now()+400;placeAt(held.pos);
   requestAnimationFrame(()=>{if(keptPlace===held&&held.key===keptKey()&&!readingRestore)placeAt(held.pos);});
 }
-// Fits every pane's pages to its width; true when a pane's width is not the one it was fitted to last.
-function fitPages(onlyChanged=false){let resized=false;for(const container of document.querySelectorAll('.translated-pages')){const style=getComputedStyle(container),width=container.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight),fitKey=[width,readerZoom,container.childElementCount,container.pdfController?.pagesCount,container.classList.contains('reading-translation')].join('|');if(onlyChanged===true&&container.fitKey===fitKey)continue;container.fitKey=fitKey;if(container.fitWidth!==undefined&&container.fitWidth!==width)resized=true;container.fitWidth=width;if(container.pdfController){container.pdfController.fit(readerZoom);continue;}if(container.classList.contains('reading-translation')){container.style.setProperty('--section-font-size',16*readerZoom+'px');container.style.setProperty('--section-scale',String(readerZoom));const last=container.lastElementChild;if(last)container.style.setProperty('--page-end-space',Math.max(0,container.clientHeight-last.getBoundingClientRect().height)+'px');continue;}for(const sheet of container.querySelectorAll('.translated-sheet,.pdf-source-sheet'))sheet.style.zoom=Math.max(.01,width/parseFloat(sheet.style.width))*(readerZoom||1);const last=container.lastElementChild;if(last)container.style.setProperty('--page-end-space',Math.max(0,container.clientHeight-last.getBoundingClientRect().height)+'px');}return resized;}
+// Fits every pane's pages to its width; true when a pane's width or the zoom is not the one it was fitted to last
+// (the place being read is then put back: left to the viewer, each change of zoom moved it by part of a page, and a
+// few of them ended on another page).
+function fitPages(onlyChanged=false){let resized=false;for(const container of document.querySelectorAll('.translated-pages')){const style=getComputedStyle(container),width=container.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight),fitKey=[width,readerZoom,container.childElementCount,container.pdfController?.pagesCount,container.classList.contains('reading-translation')].join('|');if(onlyChanged===true&&container.fitKey===fitKey)continue;container.fitKey=fitKey;if(container.fitWidth!==undefined&&container.fitWidth!==width||container.fitZoom!==undefined&&container.fitZoom!==readerZoom)resized=true;container.fitWidth=width;container.fitZoom=readerZoom;if(container.pdfController){container.pdfController.fit(readerZoom);continue;}if(container.classList.contains('reading-translation')){container.style.setProperty('--section-font-size',16*readerZoom+'px');container.style.setProperty('--section-scale',String(readerZoom));const last=container.lastElementChild;if(last)container.style.setProperty('--page-end-space',Math.max(0,container.clientHeight-last.getBoundingClientRect().height)+'px');continue;}for(const sheet of container.querySelectorAll('.translated-sheet,.pdf-source-sheet'))sheet.style.zoom=Math.max(.01,width/parseFloat(sheet.style.width))*(readerZoom||1);const last=container.lastElementChild;if(last)container.style.setProperty('--page-end-space',Math.max(0,container.clientHeight-last.getBoundingClientRect().height)+'px');}return resized;}
 const pdfLayoutObserver=new ResizeObserver(fitTranslatedPages);
 const originalSetSplit=setSplit;setSplit=value=>{originalSetSplit(value);fitTranslatedPages()};
 window.addEventListener('resize',fitTranslatedPages);

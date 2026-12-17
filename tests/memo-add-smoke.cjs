@@ -63,6 +63,8 @@ const root = path.resolve(__dirname, '..');
     assert.ok(await p.evaluate(k => memoMade(k) instanceof Date && Math.abs(memoMade(k) - Date.now()) < 120000, key), 'the new memo knows when it was made');
     await p.locator('.memo-card.open [data-memo-fold]').click(); await p.locator(`.memo-card[data-memo="${key}"]:not(.open) .memo-card-head small`).waitFor();
     // A folded card keeps 넓게 편집 · 새 창 · 휴지통 · ⋯ in its head line; AI and 핀 are under ⋯ whatever the width.
+    // (the panel a little wider than it starts, so the line has room for them whatever the day's date takes)
+    await p.evaluate(() => { document.querySelector('.shell').style.setProperty('--panel-width', '420px'); }); await p.waitForTimeout(300);
     await p.waitForFunction(k => !!document.querySelector(`.memo-card[data-memo="${CSS.escape(k)}"] .card-more`), key);
     assert.deepEqual(await p.evaluate(k => { const a = document.querySelector(`.memo-card[data-memo="${CSS.escape(k)}"] .memo-actions`), name = b => Object.keys(b.dataset).find(d => /^memo/.test(d)) || b.className.replace('row-more ', ''); return { row: [...a.querySelectorAll(':scope > button')].map(name), under: [...a.querySelectorAll('.card-overflow > button')].map(name) }; }, key), { row: ['memoWide', 'memoWindow', 'memoDelete', 'card-more'], under: ['memoAi', 'memoPin'] });
     // The pin dragged down to the pages' lower edge: the pages scroll, and let go over page 2 the pin is there.

@@ -91,6 +91,16 @@ const root = path.resolve(__dirname, '..');
         await same(`${w}×${h} 새 메모 만들어 넣기`); await p.keyboard.press('Escape');
       });
     }
+    // A page far from the view holds no ink pixels (its canvas is one pixel); scrolled to, its ink is drawn again.
+    await p.evaluate(() => { const first = nb.doc.pages.find(pg => !pg.board), size = { width: first.width, height: first.height, template: first.template };
+      const strokes = () => [{ id: nbId(), tool: 'pen', color: '#1f2937', width: 3, points: Array.from({ length: 30 }, (_, k) => [60 + k * 10, 80 + k * 4, .5, k * 8]).flat() }];
+      first.strokes.push(...strokes()); for (let i = 0; i < 12; i++) nb.doc.pages.push({ ...JSON.parse(JSON.stringify(first)), ...size, id: nbId(), strokes: strokes(), items: [] }); nbSave(); nbRender(); document.querySelector('.nb-pages').scrollTop = 0; });
+    await p.waitForTimeout(600);
+    const inkOf = () => p.evaluate(() => [...document.querySelectorAll('.nb-page:not([data-board])')].map(el => { const c = el.querySelector('.nb-ink'); if (c.width <= 1) return 'off'; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return 'ink'; return 'blank'; }));
+    let ink = await inkOf(); assert.equal(ink[0], 'ink', JSON.stringify(ink)); assert.equal(ink.at(-1), 'off', 'the last page, far below, holds no pixels: ' + JSON.stringify(ink)); assert.ok(ink.filter(v => v === 'off').length >= 6, JSON.stringify(ink));
+    await p.evaluate(() => { const list = document.querySelector('.nb-pages'); list.scrollTop = list.scrollHeight; }); await p.waitForFunction(() => { const c = [...document.querySelectorAll('.nb-page:not([data-board]) .nb-ink')].at(-1); return c.width > 1; });
+    ink = await inkOf(); assert.equal(ink.at(-1), 'ink', 'scrolled to, it is drawn: ' + JSON.stringify(ink)); assert.equal(ink[0], 'off', 'and the first page gave its pixels up');
+    await p.evaluate(() => { document.querySelector('.nb-pages').scrollTop = 0; }); await p.waitForFunction(() => document.querySelector('.nb-page:not([data-board]) .nb-ink').width > 1); assert.equal((await inkOf())[0], 'ink', 'back at the top, the first page is drawn again');
     await app.close(); app = null;
     console.log('Notebook scroll smoke passed: +, 페이지 추가, a growing whiteboard, End/PageDown, a pin and a new memo card scroll only the notebook pane, at 2000×1060 and 1300×900.');
   } catch (error) { console.error(error); process.exitCode = 1; try { await (await app?.firstWindow())?.screenshot({ path: path.join(os.tmpdir(), `${appName.id}-nb-scroll-failure.png`) }); } catch {} }

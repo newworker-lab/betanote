@@ -265,6 +265,11 @@ const openNote = async p => { await p.locator('#note, .memo-card[data-memo], .me
     await p.locator('.chat-turn').last().locator('[data-chat-memo]').click(); await p.locator('#toast').filter({ hasText: '새 메모로 보냈습니다' }).waitFor();
     assert.equal(await memoCount(), memos0 + 1); let sent = await lastMemo();
     assert.equal(sent.title, 'Q. reading speed'); assert.match(sent.text, /^\[AI 질문 · fixture-model · [^\]]+\]\n\*\*Q\.\*\* reading speed\n• 12% 빨라졌습니다\. \[p\.3\]$/);
+    // 메모 보기 on that notice: the memo tab shows the memo from its head, wherever the panel was scrolled for the conversation.
+    { const text = sent.text; await p.evaluate(([k, long]) => { setNote(k, long); const panel = document.querySelector('#notes-panel'); panel.scrollTop = panel.scrollHeight; }, [sent.key, Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join('\n\n')]);
+      await p.locator('#toast [data-open-memo]').click(); await p.locator(`.memo-card.open[data-memo="${sent.key}"]`).waitFor();
+      await p.waitForFunction(k => { const card = document.querySelector(`.memo-card[data-memo="${k}"]`).getBoundingClientRect(), panel = document.querySelector('#notes-panel').getBoundingClientRect(); return card.top >= panel.top - 1 && card.top < panel.top + 200; }, sent.key).catch(() => assert.fail('메모 보기 does not show the memo from its head'));
+      await p.evaluate(([k, text]) => { setNote(k, text); showPanelTab('AI'); }, [sent.key, text]); await p.locator('.chat-turn').first().waitFor(); }
     // Part of an answer selected: only that part goes; this conversation's memo is offered too, and the part is added there.
     await p.evaluate(() => { const li = document.querySelector('.chat-turn .chat-a li .claim-text'), node = [...li.childNodes].find(n => n.nodeType === 3 && /양자/.test(n.textContent)), range = document.createRange(); range.selectNodeContents(node); getSelection().removeAllRanges(); getSelection().addRange(range); });
     await p.locator('.chat-turn').first().locator('[data-chat-memo]').click(); await p.locator('.chat-memo-menu').waitFor();

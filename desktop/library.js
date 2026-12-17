@@ -113,7 +113,7 @@ paths.collections='M12 3l9 5-9 5-9-5z M3 13l9 5 9-5';
 let savedSearches=[],fullTextResults=null,fullTextTimer,fullTextQuery='';const batchSelection=new Set(),treeSelection=new Set();let batchAnchor=null,treeAnchor=null,pendingMove=null;
 const baseApplySnapshot=applySnapshot;
 applySnapshot=function(snapshot){savedSearches=snapshot.savedSearches||[];const other=state.storageKey!==snapshot.id;if(other){batchSelection.clear();treeSelection.clear();fullTextResults=null;contentSearchParts.clear();}baseApplySnapshot(snapshot);loadContentParts();};
-function collectionChildren(parentId){return itemCollections.filter(c=>(c.parentId||null)===parentId).sort((a,b)=>a.name.localeCompare(b.name,'ko',{numeric:true}));}
+function collectionChildren(parentId){return itemCollections.filter(c=>(c.parentId||null)===parentId).sort((a,b)=>koOrder(a.name,b.name));}
 function collectionDescendants(id){const out=new Set([id]);let added=true;while(added){added=false;for(const c of itemCollections)if(c.parentId&&out.has(c.parentId)&&!out.has(c.id)){out.add(c.id);added=true;}}return out;}
 function collectionPath(id){const names=[],seen=new Set();for(let c=itemCollections.find(x=>x.id===id);c&&!seen.has(c);c=itemCollections.find(x=>x.id===c.parentId)){seen.add(c);names.unshift(c.name);}return names.join(' / ');}
 function collectionTree(parentId=null,depth=0){return collectionChildren(parentId).map(c=>`<button class="nav-btn collection-node ${state.collection===c.id?'active':''}" data-item-collection="${esc(c.id)}" style="--depth:${depth}" title="${esc(collectionPath(c.id))}">${icon('collections')}${esc(c.name)}</button>${collectionTree(c.id,depth+1)}`).join('');}
@@ -302,7 +302,8 @@ document.addEventListener('scroll',()=>{
   if(moreRowsAsked)return;moreRowsAsked=true;
   requestAnimationFrame(()=>{moreRowsAsked=false;const more=document.querySelector('#paper-list .more-rows');if(more&&more.getBoundingClientRect().top<innerHeight+600)actions['more-rows']();});
 },true);
-function refreshLibraryList(){const list=document.querySelector('#paper-list');if(!list)return;const bar=document.querySelector('.batch-bar'),html=batchBar();if(bar)bar.outerHTML=html||'<span hidden class="batch-bar"></span>';else if(html)list.insertAdjacentHTML('beforebegin',html);list.innerHTML=paperRows();syncSelectAll();}
+function refreshLibraryList(){drawOnce(refreshLibraryListNow);}
+function refreshLibraryListNow(){const list=document.querySelector('#paper-list');if(!list)return;const bar=document.querySelector('.batch-bar'),html=batchBar();if(bar)bar.outerHTML=html||'<span hidden class="batch-bar"></span>';else if(html)list.insertAdjacentHTML('beforebegin',html);list.innerHTML=paperRows();syncSelectAll();}
 // PDFs not yet indexed are read once by the PDF.js worker, one at a time.
 let indexing=null;
 async function indexFullText(id){
@@ -494,7 +495,7 @@ Object.assign(actions,{
   'new-collection':()=>{modal(tr('새 컬렉션'),`<label for="collection-name">${tr('이름')}</label><input id="collection-name" maxlength="100"><label for="collection-parent">${tr('위치')}</label><select id="collection-parent"><option value="">${tr('최상위')}</option>${itemCollections.map(c=>`<option value="${esc(c.id)}" ${c.id===state.collection?'selected':''}>${esc(collectionPath(c.id))}</option>`).join('')}</select>`,btn(tr('취소'),'close')+btn(tr('만들기'),'create-collection','primary'));document.querySelector('#collection-name').focus();},
   'create-collection':runDesktop(async()=>{const name=document.querySelector('#collection-name').value.trim(),parent=document.querySelector('#collection-parent')?.value||null;if(!name)return;const id=state.storageKey;await desktopNotes();applyItemSnapshot(await window.appApi.createCollection(id,name,parent));}),
   'batch-tag':()=>{modal(tr('태그 일괄 추가'),`<label for="batch-tags">${tr('태그 (쉼표로 구분)')}</label><input id="batch-tags" maxlength="600">`,btn(tr('취소'),'close')+btn(tr('추가'),'confirm-batch-tag','primary'));document.querySelector('#batch-tags').focus();},
-  'confirm-batch-tag':runDesktop(async()=>{const tags=document.querySelector('#batch-tags').value.split(',').map(t=>t.trim()).filter(Boolean);if(!tags.length)return;const id=state.storageKey,ids=[...batchSelection];await desktopNotes();applyItemSnapshot(await window.appApi.batchUpdate(id,ids,{addTags:tags}),{screen:'library'});toast(tr('{n}개 자료에 태그를 추가했습니다.',{n:ids.length}));}),
+  'confirm-batch-tag':runDesktop(async()=>{const tags=document.querySelector('#batch-tags').value.split(',').map(t=>t.trim()).filter(Boolean);if(!tags.length)return;const id=state.storageKey,ids=[...batchSelection];await desktopNotes();applyTagSnapshot(await window.appApi.batchUpdate(id,ids,{addTags:tags}));toast(tr('{n}개 자료에 태그를 추가했습니다.',{n:ids.length}));}),
   'batch-cite':runDesktop(()=>citeDialog([...batchSelection])),
   'batch-autofill':runDesktop(()=>autofillByHand([...batchSelection].filter(id=>papers.some(p=>p.id===id)))),
   'batch-clear':()=>{batchSelection.clear();refreshLibraryList();},

@@ -91,3 +91,20 @@ test('brackets and parentheses inside mathematics already in dollar signs are le
   assert.equal(normalizeMath(raw`$a( b \mid c )$ and ( \sigma_0 ) and \( \beta \)`), raw`$a( b \mid c )$ and $\sigma_0$ and $\beta$`);
   assert.equal(normalizeMath(raw`costs \$5 where ( \alpha ) is \$6`), raw`costs \$5 where $\alpha$ is \$6`);
 });
+
+test('a displayed formula does not draw the mark that ends its sentence, inside it or right after it', () => {
+  const { normalizeMath, renderMarkdown, renderInlineMarkdown } = require('../desktop/markdown.js'), raw = String.raw;
+  const shown = html => html.replace(/<annotation[\s\S]*?<\/annotation>/g, '').replace(/<[^>]+>/g, '');
+  assert.equal(normalizeMath('a $$x=1$$. b'), 'a $$x=1$$ b');
+  assert.equal(normalizeMath(raw`a \[ x \]. b`), 'a $$x$$ b');
+  assert.equal(normalizeMath('a $$x$$, b'), 'a $$x$$ b');
+  for (const kept of ['$$x$$...', '`$$x$$`. a', '$x$. a', '```\n$$x$$.\n```', 'plain. text']) assert.equal(normalizeMath(kept), kept);
+  assert.equal(shown(renderInlineMarkdown('so $$x=y$$.')), 'so x=y');
+  for (const inside of [raw`$$x = y.$$`, raw`$$x = y\,.$$`, raw`$$x = y \quad ,$$`]) assert.equal(shown(renderInlineMarkdown(inside)), 'x=y');
+  assert.equal(shown(renderInlineMarkdown(raw`$$x = 1.5$$`)), 'x=1.5');
+  assert.equal(shown(renderInlineMarkdown(raw`$x=y.$ and $z$.`)), 'x=y. and z.');
+  assert.doesNotMatch(renderInlineMarkdown(raw`$$\left. \frac{a}{b} \right.$$`), /katex-error/);
+  // A line that is "$$...$$." is one formula: the paragraphs after it are not taken into it.
+  const html = renderMarkdown('first\n\n$$x=1$$.\n\nnext paragraph');
+  assert.match(html, /<p>next paragraph<\/p>/); assert.doesNotMatch(html, /katex-error/); assert.equal((html.match(/class="md-math"/g) || []).length, 1);
+});

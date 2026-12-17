@@ -636,14 +636,23 @@ export async function paint(container,record,id,paperId,onVisible=()=>{},onPaint
   // seconds on a long document), it took the pane back to the first page from wherever it had been scrolled to.
   if(!container.dataset.initialPage){container.dataset.initialPage=String(record.startPage||1);controller.viewer.currentPageNumber=record.startPage||1;}
   const valid=()=>!controller.disposed&&container.isConnected&&container.paintGeneration===generation;
-  async function draw(pageView,index){
-    const page=record.pages[index];if(!valid()||!page||!pageView.canvas)return;
-    const stamp=JSON.stringify(page.blocks.map(b=>b.translation));
+  const layers=controller.layers||=new Map(),KEPT_LAYERS=80;
+  const stampOf=page=>JSON.stringify(page.blocks.map(b=>b.translation));
+  // ahead: the layer of a page the viewer has not drawn yet is made beforehand (buildAhead) and kept for when it is.
+  async function draw(pageView,index,ahead=false){
+    const page=record.pages[index];if(!valid()||!page||!ahead&&!pageView.canvas)return;
+    const stamp=stampOf(page);if(ahead&&(pageView.canvas||layers.get(index)?.dataset.stamp===stamp))return;
     const old=pageView.div.querySelector('.translation-layer');if(old?.dataset.stamp===stamp&&old.dataset.ready==='true'){old.style.transform=`scale(${pageView.viewport.width/page.width})`;return;}
     const ticket=pageView.appTicket=(pageView.appTicket||0)+1,current=()=>valid()&&pageView.appTicket===ticket;
-    const repaired=reconcilePage(page,await canonicalFor(pdf,index+1,page));if(!current()||!pageView.canvas?.width||!pageView.canvas?.height)return;
+    // A page scrolled away loses its layer with the page's drawing (the viewer keeps only the pages near the view), and
+    // coming back to it built the layer again: the source page drawn once more for its pixels, every block's
+    // background, ink and room read from them, every text fitted (about 50 ms a page, felt as a stutter while both
+    // panes scroll). The finished layer is in the page's own coordinates, so it is kept and put back as it is.
+    const kept=layers.get(index);
+    if(kept?.dataset.stamp===stamp&&kept.dataset.ready==='true'){layers.delete(index);layers.set(index,kept);for(const previous of pageView.div.querySelectorAll(':scope>.translation-layer'))if(previous!==kept)previous.remove();kept.style.transform=`scale(${pageView.viewport.width/page.width})`;pageView.div.append(kept);unmatchLinks(pageView.div);retryButton(pageView,index);onPaint(index+1);return;}
+    const repaired=reconcilePage(page,await canonicalFor(pdf,index+1,page));if(!current()||!ahead&&(!pageView.canvas?.width||!pageView.canvas?.height))return;
     await document.fonts.load('16px "Noto Sans KR"',repaired.blocks.map(b=>b.translation||'').join('')).catch(()=>{});if(!current())return;
-    const layer=document.createElement('div');layer.className='translation-layer';layer.dataset.stamp=stamp;layer.dataset.sourceWidth=page.width;layer.style.width=page.width+'px';layer.style.height=page.height+'px';layer.style.transform=`scale(${pageView.viewport.width/page.width})`;
+    const layer=document.createElement('div');layer.className='translation-layer';layer.dataset.stamp=stamp;layer.dataset.sourceWidth=page.width;layer.style.width=page.width+'px';layer.style.height=page.height+'px';layer.style.transform=`scale(${pageView.viewport.width/page.width})`;if(ahead)layer.style.visibility='hidden';
     const pixels=await pagePixels(pdf,index+1),blocks=maskPads(repaired,expandLayoutBlocks({...repaired,blocks:markSame(repaired.blocks,repaired.width)},pixels),pixels),styled=pageTypography({...page,blocks}),collisions=layoutCollisions(blocks);if(!current())return;
     const styledById=new Map(styled.map(b=>[b.id,b]));
     const plan={width:page.width,height:page.height,blocks:[],stamp};
@@ -690,8 +699,8 @@ export async function paint(container,record,id,paperId,onVisible=()=>{},onPaint
         const least=Math.min(...ids.map(id=>plannedById.get(id).fitScale??1));
         for(const id of ids){const b=plannedById.get(id),node=nodes.get(id),base=parseFloat(node.dataset.baseSize);const own=b.fitScale??1,to=Math.max(least,own*SIBLING_FIT);if(!(base>0)||!(own>to+.005))continue;b.fitScale=to;node.dataset.fitScale=to;node.style.setProperty('--type-size',base*to+'px');node.style.fontSize=base*to+'px';}
       }}
-    await continuationFor(pdf,index,repaired,plan,controller,pageView,current);if(!current())return;
-    unmatchLinks(pageView.div);
+    await continuationFor(pdf,index,repaired,plan,controller,pageView,current);if(!current()){if(ahead)layer.remove();return;}
+    if(!ahead)unmatchLinks(pageView.div);
     // English-only results count as untranslated; pending paragraphs of a
     // streaming page are simply not there yet.
     const missing=plan.blocks.filter(b=>b.untranslated||b.englishOnly).length;
@@ -702,15 +711,40 @@ export async function paint(container,record,id,paperId,onVisible=()=>{},onPaint
     {const reasons={};for(const b of plan.blocks.filter(b=>!b.sourceOnly&&(b.preserveSource||b.clipped)))reasons[b.reason]=(reasons[b.reason]||0)+1;
       const english=plan.blocks.filter(b=>b.englishOnly).length;if(english)reasons.english=english;
       Object.assign(layer.dataset,{missing:String(missing),retained:String(retained),overflow:String(overflow),reasons:Object.entries(reasons).map(([k,n])=>`${k}:${n}`).join(' ')});}
-    layer.dataset.ready='true';controller.plans.set(index,plan);
+    layer.dataset.ready='true';controller.plans.set(index,plan);layers.delete(index);layers.set(index,layer);while(layers.size>KEPT_LAYERS)layers.delete(layers.keys().next().value);
+    // Made beforehand, it was on the page only to be measured: it waits in `layers` for the page to be drawn.
+    if(ahead){layer.remove();layer.style.visibility='';return;}
+    retryButton(pageView,index);onPaint(index+1);
+  }
+  function retryButton(pageView,index){
     const retry=document.createElement('button');retry.className='secondary small page-retranslate';retry.type='button';retry.dataset.retranslatePage=index+1;retry.textContent=tr('이 페이지 다시 번역');retry.disabled=Boolean(record.partial);
     // On the page itself, not in the layer: the layer is scaled to the page's width, and a small page (a slide) shown
     // large made the button large with it. Here it is the same size on the screen whatever the page's size or zoom.
-    for(const previous of pageView.div.querySelectorAll(':scope>.page-retranslate'))previous.remove();pageView.div.append(retry);onPaint(index+1);
+    for(const previous of pageView.div.querySelectorAll(':scope>.page-retranslate'))previous.remove();pageView.div.append(retry);
   }
   controller.onPage=(pageView,index)=>draw(pageView,index).catch(error=>{if(valid())console.error(error);});
   for(let i=0;i<controller.viewer.pagesCount;i++){const view=controller.viewer.getPageView(i);if(view.canvas)await draw(view,i);}
-  container.onscroll=perFrame(()=>{const bounds=container.getBoundingClientRect(),visible=[...container.querySelectorAll('[data-page]')].find(sheet=>sheet.getBoundingClientRect().bottom>bounds.top+20);if(visible)onVisible(Number(visible.dataset.page));});
+  // Layers beforehand. A page's layer takes about 50 ms to make, and made as the page scrolls in it is a stutter. While
+  // the pane rests (no scroll for 200 ms, the window idle) the pages around the one being read are made one at a time,
+  // the ones ahead first, and kept (`layers`); scrolling puts the next one off. A page that could not be made is not tried again.
+  const AHEAD=[1,2,-1,3,4,-2,5,6],tried=new Set();
+  let aheadTimer=0,aheadBusy=false;
+  async function buildAhead(){
+    if(aheadBusy||!valid())return;
+    const at=controller.viewer.currentPageNumber-1;
+    for(const step of AHEAD){
+      const i=at+step,page=record.pages[i],view=page&&!page.partial&&controller.viewer.getPageView(i);if(!view||view.canvas)continue;
+      const key=i+':'+stampOf(page);if(tried.has(key)||layers.get(i)?.dataset.stamp===stampOf(page))continue;
+      tried.add(key);aheadBusy=true;
+      try{await draw(view,i,true);}catch(error){if(valid())console.error(error);}finally{aheadBusy=false;}
+      aheadSoon(60);return;
+    }
+  }
+  const idle=globalThis.requestIdleCallback||(fn=>setTimeout(fn,0));
+  function aheadSoon(wait=200){clearTimeout(aheadTimer);aheadTimer=setTimeout(()=>idle(()=>buildAhead(),{timeout:600}),wait);}
+  const visibleSoon=perFrame(()=>{const bounds=container.getBoundingClientRect(),visible=[...container.querySelectorAll('[data-page]')].find(sheet=>sheet.getBoundingClientRect().bottom>bounds.top+20);if(visible)onVisible(Number(visible.dataset.page));});
+  container.onscroll=()=>{visibleSoon();aheadSoon();};
+  aheadSoon();
 
 }
 // The pages under a saved translation. Each page has its share of what the save still has room for (EXPORT_BYTES less

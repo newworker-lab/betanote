@@ -184,6 +184,8 @@ async function chatToMemo(ids,{picked='',into=null}={}){
   const p=selected();if(!p)return;let key=into&&memoKeysOf(p.id).includes(into)?into:null;
   if(key)setNote(key,(notes[key]?.trim()?notes[key]+'\n\n':'')+text);else key=newMemo(text,'Q. '+oneLine(rs[0].question,60));
   insightState.sentMemo.set(threadOf(rs[0]),key);await desktopNotes();
+  // An editor the memo is open in (its window) shows it from the top, as after an AI result is added there.
+  aiTakenTop([noteEditor,...noteWindows].filter(ed=>ed?.key===key),`.memo-card[data-memo="${CSS.escape(key)}"]`);
   toast(into&&key===into?tr('메모 ‘{title}’ 끝에 추가했습니다.',{title:noteLabel(key)}):tr('새 메모로 보냈습니다.'),6000);const t=document.querySelector('#toast');
   if(t)t.insertAdjacentHTML('beforeend',` <button type="button" class="toast-action" data-open-memo="${esc(key)}">${tr('메모 보기')}</button>`);
 }
@@ -388,7 +390,9 @@ async function adoptInsight(id,into='memo'){
   toast(tr('새 메모로 저장했습니다.'),6000);const t=document.querySelector('#toast');
   if(t&&memoKey){t.insertAdjacentHTML('beforeend',` <button type="button" class="toast-action" data-open-memo="${esc(memoKey)}">${tr('메모 보기')}</button>`);}
 }
-document.addEventListener('click',event=>{const b=event.target.closest?.('#toast [data-open-memo]');if(!b)return;document.querySelector('#toast')?.classList.remove('show');openMemoKey=b.dataset.openMemo;showPanelTab('메모');}); // i18n:keep — tab value
+// 메모 보기: the memo tab opens with that memo's card shown from its head (the panel was scrolled for the AI tab's
+// conversation, and kept that place: the middle of the memo, or another memo).
+document.addEventListener('click',event=>{const b=event.target.closest?.('#toast [data-open-memo]');if(!b)return;document.querySelector('#toast')?.classList.remove('show');openMemo(b.dataset.openMemo);});
 Object.assign(actions,{
   'ai-summary':runDesktop(()=>{const request=(insightState.summaryRequest.get(targetKey())||'').trim();return insightRun('summary',request?{request}:{});}),
   'ai-summary-open':()=>{insightState.summaryForm=!insightState.summaryForm;refreshInsightPanel();if(insightState.summaryForm)document.querySelector('#insight-summary-request')?.focus();},

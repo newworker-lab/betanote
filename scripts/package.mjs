@@ -17,6 +17,7 @@ const APP_ENTRIES = ['core', 'desktop', 'dist', 'node_modules', 'package.json'];
 // The app's name file (core/app-name.json): the folder and executable are its id, the settings folder its product name
 // (package.json productName, checked against the name file by tests/app-name.test.cjs), Windows' file details its name.
 const appName = JSON.parse(await readFile(new URL('../core/app-name.json', import.meta.url), 'utf8'));
+const { NODE_MODULES_UNUSED } = createRequire(import.meta.url)('./package-ignore.cjs');
 const outputs = await packager({
   dir: fileURLToPath(new URL('../', import.meta.url)),
   // No letter outside ASCII in a path: the id names the folder and the executable; the window, the menu and Windows'
@@ -31,6 +32,12 @@ const outputs = await packager({
     /^\/LICENSE$/, // the app's licence goes beside the executable (scripts/archive.py), not into app.asar
     /^\/\.(gitignore|gitattributes|editorconfig|npmrc|env[^/]*)$/,
     /^\/package-lock\.json$/,
+    // Production packages the running app never loads from node_modules (they are a large part of the package):
+    // what the build already copied or bundled into dist/ (PDF.js with its optional canvas binaries, the
+    // CodeMirror editor), and inside the packages it does load, the builds, sources, type files and source maps
+    // that `require` never reaches. OCR loads two of the four tesseract cores and the
+    // 4.0.0_best_int data (scripts/package-ignore.cjs). tests/package-contents.test.cjs keeps this list and the app's own requires in step.
+    ...NODE_MODULES_UNUSED,
   ],
   // OCR runs tesseract.js in a worker thread that loads its WASM core and
   // language data from disk; those cannot be read inside app.asar.

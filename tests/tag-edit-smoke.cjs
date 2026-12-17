@@ -60,6 +60,11 @@ const root = path.resolve(__dirname, '..');
   await rowMenu.locator('[data-set-tag-color="#e5484d"]').click(); await p.locator('#notes-panel .tag-chip[data-color="#e5484d"]').filter({ hasText: 'tag10' }).waitFor(); await kept('a colour from the sidebar', before);
   await p.locator('#notes-panel [data-remove-tag="tag07"]').click(); await p.waitForFunction(() => !document.querySelector('[data-remove-tag="tag07"]')); await p.waitForTimeout(700); assert.equal((await tops())[0], before[0], 'a tag taken off keeps the page'); before = await tops(); // a chip row and its sidebar row are gone, so those two lists are shorter
   await p.locator('#notes-panel [data-tag-form] input').fill('zz-new'); await p.locator('#notes-panel [data-tag-form] input').press('Enter'); await p.locator('#notes-panel [data-tag-edit="zz-new"]').waitFor(); await kept('a tag added', before);
+  // 태그 지정 (the head's button): a tag taken off and a new one given there keep the places too.
+  await p.locator('#notes-panel [data-tag-assign]').click(); await p.locator('#tag-assign-list').waitFor(); await place(); before = await tops();
+  await p.locator('[data-assign-tag="tag08"]').uncheck(); await p.locator('#tag-assign-search').fill('zz-assigned'); await p.locator('#tag-assign-create').click(); await p.locator('[data-assign-tag="zz-assigned"]:checked').waitFor();
+  await p.locator('[data-action="apply-tag-assign"]').click(); await p.locator('#notes-panel [data-tag-edit="zz-assigned"]').waitFor(); assert.equal(await p.locator('#notes-panel [data-tag-edit="tag08"]').count(), 0);
+  await p.waitForTimeout(700); assert.deepEqual(await tops(), before, '태그 지정 keeps every place'); assert.ok(before[0] > 0 && before[1] > 0, JSON.stringify(before));
   // In the list screen the detail panel and the list keep their place as well.
   await p.evaluate(() => { state.screen = 'library'; render(); }); await p.locator('.detail [data-tag-edit="tag12"]').waitFor();
   await p.evaluate(() => { document.querySelector('#notes-panel').scrollTop = 120; document.querySelector('[data-view-body="tags"]').scrollTop = 150; }); await p.waitForTimeout(300);

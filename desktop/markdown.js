@@ -20,7 +20,14 @@
   const AI_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>';
   const FIGURE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3z M3 16l6-6 5 5 3-3 4 4 M15 7h.01"/></svg>';
   let katexLib = null;
+  // A displayed formula stands on its own line, so the mark that ends its sentence is not drawn: a "." inside it at the
+  // end ("$$x = y.$$", "x = y \\,.") or right after it ("$$x = y$$.", which would otherwise sit alone on the next line).
+  // \right. and \big. are delimiters and stay. Mathematics in a sentence ($x$.) keeps the sentence's mark.
+  const displayTex = tex => /\\(?:right|[bB]igg?[lrm]?)\s*\.\s*$/.test(tex) ? tex : tex.replace(/(?:\s|\\[,;:!]|\\q?quad(?![a-zA-Z]))*[.,;。]\s*$/, '');
+  const SET_ASIDE = /(```[\s\S]*?```|`[^`\n]+`|\\\$|\$\$[^$]+?\$\$|\$(?=\S)[^$\n]+?(?<=\S)\$(?!\d))/;
+  const afterDisplay = text => text.includes('$$') ? text.split(SET_ASIDE).map((part, i, all) => i && !(i % 2) && all[i - 1].startsWith('$$') ? part.replace(/^[ \t]*[.,;:。](?=\s|$)/, '') : part).join('') : text;
   function math(tex, display) {
+    if (display) tex = displayTex(tex);
     katexLib ||= typeof require === 'function' && typeof window === 'undefined' ? require('katex') : getKatex();
     if (!katexLib) return `<code class="md-math-source">${esc(tex)}</code>`;
     try { return katexLib.renderToString(tex, { displayMode: display, throwOnError: false, trust: false, strict: 'ignore', output: 'html', maxSize: 50, maxExpand: 500 }); }
@@ -34,11 +41,12 @@
   // Code (a fence of another language, `inline code`) and what is already between dollar signs are left as they are.
   const TEX_COMMAND = /\\[a-zA-Z]{2,}/, ENVIRONMENT = 'equation\\*?|align\\*?|aligned|gather\\*?|gathered|multline\\*?|cases|split|array|matrix|[pbBvV]matrix';
   const oneLine = tex => tex.replace(/\s*\n\s*/g, ' ').trim();
-  function normalizeMath(source) {
+  const normalizeMath = source => afterDisplay(otherMath(source));
+  function otherMath(source) {
     const text = String(source ?? '');
     if (!/\\[(\[]|\\begin\{|```|[(\[] ?\\?[^\n]*\\[a-zA-Z]{2,}/.test(text)) return text;
     // Mathematics already in dollar signs is set aside with the code: a "( x )" or "[ \hat{x} ]" inside it is part of it.
-    return text.split(/(```[\s\S]*?```|`[^`\n]+`|\\\$|\$\$[^$]+?\$\$|\$(?=\S)[^$\n]+?(?<=\S)\$(?!\d))/).map((part, i) => {
+    return text.split(SET_ASIDE).map((part, i) => {
       if (i % 2) {
         const fence = /^```[ \t]*(?:latex|tex|math|katex)[ \t]*\n([\s\S]*?)\n?```$/i.exec(part);
         if (!fence) return part;

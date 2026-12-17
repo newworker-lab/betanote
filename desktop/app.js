@@ -106,7 +106,7 @@ function applyPanelWidth(width){const {max}=panelLimits();document.querySelector
 function setPanelWidth(value,persist=true){const {min,max}=panelLimits();state.panelWidth=Math.max(min,Math.min(max,Math.round(value)));applyPanelWidth(state.panelWidth);if(persist)try{localStorage.setItem('app-panel-width',String(state.panelWidth))}catch{}}
 // A window resize re-clamps the width on screen only; it never stores a width the user did not choose.
 window.addEventListener('resize',()=>applyPanelWidth(panelWidth()));
-function splitHandle(){return `<div class="split-handle" role="separator" tabindex="0" aria-label="${tr('좌우 문서 크기 조절')}" aria-orientation="vertical" aria-valuemin="20" aria-valuemax="80" aria-valuenow="${state.split}" title="${tr('드래그 또는 방향키로 조절 · 더블클릭으로 반반')}"><span></span></div>`}
+function splitHandle(){return `<div class="split-handle" role="separator" tabindex="0" aria-label="${tr('좌우 문서 크기 조절')}" aria-orientation="vertical" aria-valuemin="20" aria-valuemax="80" aria-valuenow="${state.split}" title="${tr('드래그 또는 방향키로 조절 · 더블클릭으로 반반')}"></div>`}
 function setSplit(value){state.split=Math.max(20,Math.min(80,Math.round(value)));const shell=document.querySelector('.shell');shell?.style.setProperty('--split-left',state.split+'fr');shell?.style.setProperty('--split-right',(100-state.split)+'fr');document.querySelector('.split-handle')?.setAttribute('aria-valuenow',state.split)}
 // Path on the left, the reader's view switch in the middle, search with the job and vault buttons on the right.
 function topbar(){return `<header class="topbar"><div class="topbar-leading">${sidebarOpener('left')}${state.screen==='reader'?`<button class="row small topbar-back" data-action="back" title="${tr('라이브러리로 돌아가기')}">${icon('back')}<span class="back-label">${tr('라이브러리')}</span></button>`:state.screen==='library'&&state.desktopTag?`<button class="row small topbar-back" data-action="tag-back" title="${tr('태그를 누르기 전 목록으로 돌아가기')}">${icon('back')}<span class="back-label">${tr('뒤로')}</span></button>`:''}</div><div class="topbar-center">${state.screen==='reader'?viewModes():''}</div><div class="topbar-trailing"><label class="search">${icon('search')}<input id="search" aria-label="${tr('현재 저장소 검색')}" placeholder="${tr('제목, 저자, 태그 검색')}" value="${esc(state.query)}"><kbd>Ctrl K</kbd></label><button class="round-button" data-action="jobs" title="${tr('작업')}" aria-label="${tr('작업')}">${icon('activity')}</button>${sidebarOpener('right')}</div></header>`}
@@ -116,7 +116,14 @@ const fullPdfs=new Map();
 function reader(){
  return `<div class="reader-toolbar reader-mode-toolbar"></div><div class="reader-layout">${sidebarEdges('right')}<div class="pdf-comparison ${state.mode==='dual'?'dual':''}">${state.mode==='dual'?pdfPane('original')+splitHandle()+pdfPane('translated'):pdfPane(state.mode==='translated'?'translated':'original')}</div>${panel()}</div>`;
 }
-function render(){app.innerHTML=state.screen==='welcome'?welcome():`<div class="shell ${state.leftCollapsed?'left-collapsed':''} ${state.rightCollapsed?'right-collapsed':''}" style="--navigation-width:${navigationWidth()}px;--panel-width:${panelWidth()}px;--split-left:${state.split}fr;--split-right:${100-state.split}fr">${state.screen!=='reader'?`<a class="skip-link" href="#paper-list" data-skip-list>${tr('자료 목록으로 건너뛰기')}</a>`:''}${sidebar()}${navigationResizeHandle()}${sidebarEdges('left')}<main class="main">${topbar()}${state.screen==='reader'?reader():library()}</main></div>`}
+// Names in Korean order, numbers by value (논문 2 before 논문 10). One collator: localeCompare with options makes one per call.
+const koOrder=new Intl.Collator('ko',{numeric:true}).compare,koPlainOrder=new Intl.Collator('ko').compare;
+// While one screen is being drawn the list of shown papers is worked out once (renderer.js filtered()): nothing
+// changes the state in the middle of a draw. Outside a draw it is worked out each time it is asked for.
+let drawingList=0,drawnList=null;
+function drawOnce(draw){drawingList++;try{return draw();}finally{if(!--drawingList)drawnList=null;}}
+function render(){drawOnce(renderScreen);}
+function renderScreen(){app.innerHTML=state.screen==='welcome'?welcome():`<div class="shell ${state.leftCollapsed?'left-collapsed':''} ${state.rightCollapsed?'right-collapsed':''}" style="--navigation-width:${navigationWidth()}px;--panel-width:${panelWidth()}px;--split-left:${state.split}fr;--split-right:${100-state.split}fr">${state.screen!=='reader'?`<a class="skip-link" href="#paper-list" data-skip-list>${tr('자료 목록으로 건너뛰기')}</a>`:''}${sidebar()}${navigationResizeHandle()}${sidebarEdges('left')}<main class="main">${topbar()}${state.screen==='reader'?reader():library()}</main></div>`}
 // The buttons' actions (data-action); the later scripts add theirs (Object.assign(actions,…)).
 const actions={
 close:()=>dialog.close(),

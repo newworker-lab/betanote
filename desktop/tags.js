@@ -28,7 +28,7 @@ const tagIcon=color=>`<svg class="tag-icon" data-color="${color}" viewBox="0 0 1
 function tagPill(tag,inner=esc(tag)){const color=tagColor(tag);return `<span class="pill ${color?'tag-pill':'gray'}" data-color="${color}"${tagStyle(color)}>${inner}</span>`;}
 // A list row shows its first tags; the rest are one +N chip that opens 태그 지정.
 function tagLine(paper,shown=3){const rest=paper.tags.slice(shown);return paper.tags.slice(0,shown).map(t=>tagPill(t)).join('')+(rest.length?`<button type="button" class="pill gray tag-more-pill" data-tag-assign="${paper.id}" title="${esc(rest.join(', '))}" aria-label="${tr('태그 {n}개 더 보기 · 태그 지정',{n:rest.length})}">+${rest.length}</button>`:'');}
-function tagCounts(){const counts=new Map(Object.keys(tagColors).map(t=>[t,0]));for(const p of availablePapers())for(const t of p.tags)counts.set(t,(counts.get(t)||0)+1);return [...counts].sort((a,b)=>a[0].localeCompare(b[0],'ko'));}
+function tagCounts(){const counts=new Map(Object.keys(tagColors).map(t=>[t,0]));for(const p of availablePapers())for(const t of p.tags)counts.set(t,(counts.get(t)||0)+1);return [...counts].sort((a,b)=>koPlainOrder(a[0],b[0]));}
 const tagMatches=(tag,query)=>!query||tag.toLocaleLowerCase().includes(query.toLocaleLowerCase());
 const sameTag=(a,b)=>a.trim().normalize('NFC')===b.trim().normalize('NFC');
 const chosenPapers=()=>[...batchSelection].filter(id=>papers.some(p=>p.id===id));
@@ -130,7 +130,8 @@ function tagMenuOpener(tag,from){return document.querySelector(from==='chip'?`[d
 // the panel and the list stay where they were; a whole redraw (the tag being viewed went away or changed its name)
 // keeps the list's and the panel's place.
 function applyTagSnapshot(snapshot,{whole=false}={}){
-  if(whole&&state.screen!=='reader'){const places='.library,#notes-panel',tops=[...document.querySelectorAll(places)].map(n=>n.scrollTop);applyItemSnapshot(snapshot);document.querySelectorAll(places).forEach((n,i)=>{if(tops[i])n.scrollTop=tops[i];});return;}
+  // (while a tag's papers are listed, a change can alter that list and its count, so the list screen is drawn whole)
+  if((whole||state.desktopTag)&&state.screen!=='reader'){const places='.library,#notes-panel',tops=[...document.querySelectorAll(places)].map(n=>n.scrollTop);applyItemSnapshot(snapshot);document.querySelectorAll(places).forEach((n,i)=>{if(tops[i])n.scrollTop=tops[i];});return;}
   applyItemSnapshot(snapshot,{draw(){
     refreshVaultSidebar();
     for(const node of document.querySelectorAll('[data-tag-editor]')){const paper=papers.find(p=>String(p.id)===node.dataset.tagEditor);if(paper)node.outerHTML=tagEditor(paper);}
@@ -216,7 +217,7 @@ async function applyTagAssign(){
   for(const box of dialog.querySelectorAll('[data-assign-tag]')){if(box.indeterminate)continue;const tag=box.dataset.assignTag,was=box.dataset.state;if(box.checked&&was!=='on')add.push(tag);if(!box.checked&&was!=='off'&&was!=='new')remove.push(tag);}
   if(!add.length&&!remove.length){dialog.close();return;}
   await desktopNotes();const snapshot=await window.appApi.batchUpdate(id,ids,{...(add.length?{addTags:add}:{}),...(remove.length?{removeTags:remove}:{})});if(state.storageKey!==id)return;
-  dialog.close();applyItemSnapshot(snapshot);toast(`${ids.length>1?tr('자료 {n}개의 태그를 바꿨습니다',{n:ids.length}):tr('태그를 바꿨습니다')}${add.length?` · ${tr('추가 {n}',{n:add.length})}`:''}${remove.length?` · ${tr('제거 {n}',{n:remove.length})}`:''}.`);
+  dialog.close();applyTagSnapshot(snapshot);toast(`${ids.length>1?tr('자료 {n}개의 태그를 바꿨습니다',{n:ids.length}):tr('태그를 바꿨습니다')}${add.length?` · ${tr('추가 {n}',{n:add.length})}`:''}${remove.length?` · ${tr('제거 {n}',{n:remove.length})}`:''}.`);
 }
 
 // ---- Events ----
@@ -300,7 +301,7 @@ async function tagAiApply(){
   const names=[...document.querySelectorAll('[data-tag-ai-pick]:checked')].map(box=>pending.tags[Number(box.dataset.tagAiPick)]?.name).filter(Boolean);
   const id=state.storageKey;dialog.close();tagAi=null;if(!names.length)return;
   await desktopNotes();const snapshot=await window.appApi.batchUpdate(id,[pending.paperId],{addTags:names});
-  if(state.storageKey!==id)return;applyItemSnapshot(snapshot);toast(tr('태그 {n}개를 추가했습니다.',{n:names.length}));
+  if(state.storageKey!==id)return;applyTagSnapshot(snapshot);toast(tr('태그 {n}개를 추가했습니다.',{n:names.length}));
 }
 document.addEventListener('click',event=>{const button=event.target.closest?.('[data-tag-ai]');if(button){event.preventDefault();runDesktop(tagAiConfirm)(Number(button.dataset.tagAi));}});
 Object.assign(actions,{

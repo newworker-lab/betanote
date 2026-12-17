@@ -1218,7 +1218,8 @@
         // Ordinary word spaces are narrow. A larger allowance is only for
         // superscripts, never two body runs on either side of a column gutter.
         const gap=size*(ratio<.7?1.4:.8);
-        return !separated(l,run)&&!cellEdge(l,run)&&Math.abs(l.baseline-run.baseline)<=size*.5&&run.x<=l.x+l.width+gap&&run.x+run.width>=l.x-gap&&ratio>=.45;
+        // The baseline and reach are tested first: most lines fail there at once, and the two tests after them read text.
+        return Math.abs(l.baseline-run.baseline)<=size*.5&&run.x<=l.x+l.width+gap&&run.x+run.width>=l.x-gap&&ratio>=.45&&!separated(l,run)&&!cellEdge(l,run);
       });
       if(!line){lines.push({...run,parts:[run]});continue;}
       line.parts.push(run);

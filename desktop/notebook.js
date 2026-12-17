@@ -69,7 +69,7 @@ function nbRender(){
   for(const el of body.querySelectorAll('.nb-page'))nbBindPage(el);nbMarkFocus();
   // The place read last here (the app started again, the file opened again) once its notebook's pages are drawn.
   if(list&&nbResume&&nbResume.key===nb.key){const resume=nbResume;nbResume=null;if(nbPlaceAt(resume.place)){nbPlace=resume.place;nbPlaceUntil=performance.now()+400;}}
-  if(list){let queued=false;list.addEventListener('scroll',()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;nbPageNav();nbBoardsFollow();nbPlaceKeep();});});if(nbPlace?.notebook!==nb.id)nbPlace=nbPlaceNow();}nbPageNav();
+  if(list){let queued=false;list.addEventListener('scroll',()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;nbPageNav();nbBoardsFollow();nbPagesFollow();nbPlaceKeep();});});if(nbPlace?.notebook!==nb.id)nbPlace=nbPlaceNow();}nbPageNav();
   // Each page is watched: the pane's width and the zoom both change a page's size, and its ink is redrawn sharp.
   nbResize.disconnect();for(const el of body.querySelectorAll('.nb-page'))nbResize.observe(el);
   // The view's own height can change without any page's (a taller window): a whiteboard's band follows it.
@@ -180,8 +180,20 @@ function nbBand(el){
   return {top,height:bottom-top};
 }
 function nbBandHost(el){let host=el.querySelector(':scope>.nb-band');if(!host){host=document.createElement('div');host.className='nb-band';host.setAttribute('aria-hidden','true');el.append(host);}Object.assign(host.style,{top:el._band.top+'px',height:el._band.height+'px'});return host;}
+// A page's ink canvas holds pixels only near the view: a page further than a view away gives its canvas up (one
+// pixel), and is drawn again when scrolling brings it within a view (nbPagesFollow). A canvas per page at full size
+// was 18 MB a page on a dense screen (half a gigabyte for thirty pages), and scrolling up and down stuttered as
+// the pictures were thrown away and made again. A whiteboard keeps its own band (nbBand).
+function nbNear(el,views){const list=el.closest('.nb-pages');if(!list)return true;const r=el.getBoundingClientRect(),v=list.getBoundingClientRect(),m=Math.max(200,v.bottom-v.top)*views;return r.bottom>=v.top-m&&r.top<=v.bottom+m;}
+function nbInkOff(el){const canvas=el.querySelector('.nb-ink');if(canvas&&!el._inkOff){canvas.width=canvas.height=1;el._inkOff=true;}}
+function nbPagesFollow(){
+  const pages=[...document.querySelectorAll('.notebook-pane .nb-page:not([data-board])')],near=pages.map(el=>el._inkOff?nbNear(el,1):nbNear(el,2));
+  pages.forEach((el,i)=>{if(el._inkOff){if(near[i])nbDrawPage(el);}else if(!near[i])nbInkOff(el);});
+}
 function nbDrawPage(el){
   const page=nbPage(el.dataset.pageId);if(!page)return;const canvas=el.querySelector('.nb-ink'),dpr=Math.min(2,window.devicePixelRatio||1);
+  if(!page.board&&!nbNear(el,1)){nbInkOff(el);return;}
+  el._inkOff=false;
   if(page.board){el._band=nbBand(el);Object.assign(canvas.style,{top:el._band.top+'px',height:el._band.height+'px'});if(el.querySelector(':scope>.nb-band'))nbBandHost(el);}else el._band=null;
   canvas.width=Math.max(1,Math.round(el.clientWidth*dpr));canvas.height=Math.max(1,Math.round((el._band?.height??el.clientHeight)*dpr));
   nbPaint(el,page.strokes);
@@ -196,6 +208,7 @@ function nbBoardsFollow(){
 }
 // Strokes drawn on a page's canvas (highlighters under the pen); `after` draws on top.
 function nbPaint(el,strokes,after){
+  if(el._inkOff)return; // far from the view: drawn when it comes near
   const canvas=el.querySelector('.nb-ink'),dpr=canvas.width/Math.max(1,el.clientWidth),ctx=canvas.getContext('2d');ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,canvas.width,canvas.height);
   // On a whiteboard only the strokes that reach into the band (in page points, with their width) are drawn.
   const b=el._band,k=nbScale(el);if(b)strokes=strokes.filter(st=>{const box=nbStrokeBox(st);return box.y1*k>=b.top&&box.y0*k<=b.top+b.height;});
